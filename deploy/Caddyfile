@@ -1,0 +1,10 @@
+{$DOMAIN} {
+	encode gzip
+	reverse_proxy web:3000
+
+	# 可选：HTTP Basic Auth（V1 不做登录，建议公网部署时启用）
+	# 生成 bcrypt 哈希：docker run --rm caddy:2 caddy hash-password
+	# basic_auth {
+	# 	admin <bcrypt-hash>
+	# }
+}

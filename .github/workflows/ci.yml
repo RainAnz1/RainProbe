@@ -1,0 +1,37 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+      - name: Worker 冒烟测试（跑一轮任务循环后由 timeout 结束，非 124 退出码视为失败）
+        run: |
+          timeout 30 npm run worker || code=$?
+          if [ -n "${code:-}" ] && [ "$code" -ne 124 ]; then exit "$code"; fi
+          echo "worker smoke ok"
+      - run: npm run build
+
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/build-push-action@v6
+        with:
+          context: .
+          push: false
+          tags: server-ssl:ci

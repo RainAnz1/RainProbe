@@ -1,0 +1,132 @@
+"use client";
+
+import { useEffect, useState } from "react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { formatDateTime, formatUptime } from "@/lib/format";
+
+type SeriesPoint = { ts: number; latencyMs: number | null; okCount: number; failCount: number };
+type ApiData = { range: string; uptime: number | null; series: SeriesPoint[] };
+
+const RANGES: Array<{ value: string; label: string }> = [
+  { value: "24h", label: "24 小时" },
+  { value: "7d", label: "7 天" },
+  { value: "30d", label: "30 天" },
+];
+
+export function LatencyChart({ targetId }: { targetId: number }) {
+  const [range, setRange] = useState("24h");
+  const [data, setData] = useState<ApiData | null>(null);
+  const [loading, setLoading] = useState(true);
+
+  useEffect(() => {
+    let active = true;
+    setLoading(true);
+    fetch(`/api/targets/${targetId}/probes?range=${range}`)
+      .then((res) => res.json())
+      .then((d: ApiData) => {
+        if (active) {
+          setData(d);
+          setLoading(false);
+        }
+      })
+      .catch(() => {
+        if (active) setLoading(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [targetId, range]);
+
+  const series = data?.series ?? [];
+  const hasData = series.some((p) => p.latencyMs !== null);
+
+  return (
+    <section className="card">
+      <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-sm font-semibold text-zinc-200">延迟趋势</h2>
+          <p className="mt-0.5 text-xs text-zinc-500">区间可用率 {formatUptime(data?.uptime ?? null)}</p>
+        </div>
+        <div className="flex gap-1 rounded-lg border border-zinc-800 p-1">
+          {RANGES.map((r) => (
+            <button
+              key={r.value}
+              type="button"
+              onClick={() => setRange(r.value)}
+              className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
+                range === r.value ? "bg-emerald-500/15 text-emerald-300" : "text-zinc-400 hover:text-zinc-200"
+              }`}
+            >
+              {r.label}
+            </button>
+          ))}
+        </div>
+      </div>
+      <div className="h-64">
+        {loading ? (
+          <div className="flex h-full items-center justify-center text-sm text-zinc-500">加载中…</div>
+        ) : !hasData ? (
+          <div className="flex h-full items-center justify-center text-sm text-zinc-500">
+            暂无探测数据，等待探测任务运行（每 5 分钟一次）。
+          </div>
+        ) : (
+          <ResponsiveContainer width="100%" height="100%">
+            <AreaChart data={series} margin={{ top: 5, right: 8, bottom: 0, left: 0 }}>
+              <defs>
+                <linearGradient id="latencyFill" x1="0" y1="0" x2="0" y2="1">
+                  <stop offset="0%" stopColor="#34d399" stopOpacity={0.35} />
+                  <stop offset="100%" stopColor="#34d399" stopOpacity={0} />
+                </linearGradient>
+              </defs>
+              <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+              <XAxis
+                dataKey="ts"
+                type="number"
+                domain={["dataMin", "dataMax"]}
+                tickFormatter={(ts: number) =>
+                  new Date(ts * 1000).toLocaleTimeString("zh-CN", {
+                    timeZone: "Asia/Shanghai",
+                    hour: "2-digit",
+                    minute: "2-digit",
+                    hour12: false,
+                  })
+                }
+                stroke="#52525b"
+                tick={{ fontSize: 11 }}
+                tickLine={false}
+                minTickGap={48}
+              />
+              <YAxis
+                stroke="#52525b"
+                tick={{ fontSize: 11 }}
+                tickLine={false}
+                axisLine={false}
+                width={56}
+                unit="ms"
+              />
+              <Tooltip
+                contentStyle={{
+                  background: "#18181b",
+                  border: "1px solid #3f3f46",
+                  borderRadius: 8,
+                  fontSize: 12,
+                }}
+                labelFormatter={(ts) => formatDateTime(Number(ts))}
+                formatter={(value) => [`${value} ms`, "延迟"]}
+              />
+              <Area
+                type="monotone"
+                dataKey="latencyMs"
+                stroke="#34d399"
+                strokeWidth={1.5}
+                fill="url(#latencyFill)"
+                connectNulls={false}
+                isAnimationActive={false}
+              />
+            </AreaChart>
+          </ResponsiveContainer>
+        )}
+      </div>
+    </section>
+  );
+}

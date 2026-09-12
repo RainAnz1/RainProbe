@@ -1,0 +1,121 @@
+import Link from "next/link";
+import { AutoRefresh } from "@/components/AutoRefresh";
+import { Badge, StatCard, StatusBadge } from "@/components/ui";
+import { formatLatency, formatUptime } from "@/lib/format";
+import { GFW_VERDICT_LABEL, type GfwVerdict } from "@/lib/probes/classify";
+import { getTargetsWithStatus, summarize } from "@/lib/queries";
+
+export const dynamic = "force-dynamic";
+
+export default function OverviewPage() {
+  const rows = getTargetsWithStatus();
+  const s = summarize(rows);
+
+  return (
+    <div className="space-y-6">
+      <AutoRefresh seconds={60} />
+
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        <StatCard label="监控目标" value={s.total} />
+        <StatCard label="正常" value={s.up} tone="emerald" />
+        <StatCard label="宕机" value={s.down} tone="red" />
+        <StatCard label="不稳定" value={s.degraded} tone="amber" />
+        <StatCard label="证书临期" value={s.sslExpiring} tone="amber" hint="≤ 30 天" />
+        <StatCard label="疑似被墙" value={s.gfwSuspected} tone="red" hint="启发式判定" />
+      </div>
+
+      <div className="card overflow-hidden !p-0">
+        <div className="flex flex-wrap items-center justify-between gap-2 border-b border-zinc-800 px-5 py-4">
+          <h2 className="text-sm font-semibold">监控目标</h2>
+          <span className="text-xs text-zinc-500">每 5 分钟自动探测 · 页面 60 秒自动刷新</span>
+        </div>
+        {rows.length === 0 ? (
+          <div className="px-5 py-16 text-center text-sm text-zinc-500">
+            还没有监控目标，点击右上角「添加监控」开始。
+          </div>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full min-w-[760px]">
+              <thead className="border-b border-zinc-800">
+                <tr>
+                  <th className="table-th">状态</th>
+                  <th className="table-th">目标</th>
+                  <th className="table-th">检测方式</th>
+                  <th className="table-th">延迟</th>
+                  <th className="table-th">24h 可用率</th>
+                  <th className="table-th">证书</th>
+                  <th className="table-th">被墙检测</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((r) => (
+                  <tr
+                    key={r.target.id}
+                    className="border-b border-zinc-800/60 last:border-0 hover:bg-zinc-800/30"
+                  >
+                    <td className="table-td">
+                      <StatusBadge status={r.status} />
+                    </td>
+                    <td className="table-td">
+                      <Link
+                        href={`/targets/${r.target.id}`}
+                        className="font-medium text-zinc-100 hover:text-emerald-400"
+                      >
+                        {r.target.name}
+                      </Link>
+                      <div className="font-mono text-xs text-zinc-500">
+                        {r.target.host}:{r.target.port}
+                        {r.target.groupName ? (
+                          <span className="ml-2 text-zinc-600">{r.target.groupName}</span>
+                        ) : null}
+                      </div>
+                    </td>
+                    <td className="table-td">
+                      <Badge tone="zinc">{r.target.checkMethod.toUpperCase()}</Badge>
+                    </td>
+                    <td className="table-td font-mono">{formatLatency(r.lastLatencyMs)}</td>
+                    <td className="table-td font-mono">{formatUptime(r.uptime24h)}</td>
+                    <td className="table-td">
+                      {r.sslDaysLeft === null ? (
+                        <span className="text-zinc-600">—</span>
+                      ) : (
+                        <span
+                          className={`font-mono ${
+                            r.sslDaysLeft <= 7
+                              ? "text-red-400"
+                              : r.sslDaysLeft <= 30
+                                ? "text-amber-400"
+                                : "text-zinc-300"
+                          }`}
+                        >
+                          {r.sslDaysLeft} 天
+                        </span>
+                      )}
+                    </td>
+                    <td className="table-td">
+                      {r.gfwVerdict === null ? (
+                        <span className="text-zinc-600">—</span>
+                      ) : (
+                        <Badge
+                          tone={
+                            r.gfwVerdict === "ok"
+                              ? "emerald"
+                              : r.gfwVerdict === "suspected_blocked"
+                                ? "red"
+                                : "zinc"
+                          }
+                        >
+                          {GFW_VERDICT_LABEL[r.gfwVerdict as GfwVerdict] ?? r.gfwVerdict}
+                        </Badge>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+    </div>
+  );
+}

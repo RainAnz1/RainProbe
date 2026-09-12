@@ -1,0 +1,40 @@
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/lib/db";
+import { getTargetById } from "@/lib/queries";
+import { validateTargetInput } from "@/lib/validate";
+
+export const dynamic = "force-dynamic";
+
+type Ctx = { params: Promise<{ id: string }> };
+
+export async function PATCH(req: Request, { params }: Ctx) {
+  const { id: idRaw } = await params;
+  const id = Number(idRaw);
+  if (!Number.isInteger(id)) {
+    return Response.json({ error: "invalid id" }, { status: 400 });
+  }
+  const existing = getTargetById(id);
+  if (!existing) {
+    return Response.json({ error: "目标不存在" }, { status: 404 });
+  }
+  const body = await req.json().catch(() => null);
+  const parsed = validateTargetInput(body);
+  if (!parsed.ok) {
+    return Response.json({ error: parsed.error }, { status: 400 });
+  }
+  db.update(schema.targets).set({ ...parsed.value }).where(eq(schema.targets.id, id)).run();
+  return Response.json({ ok: true });
+}
+
+export async function DELETE(_req: Request, { params }: Ctx) {
+  const { id: idRaw } = await params;
+  const id = Number(idRaw);
+  if (!Number.isInteger(id)) {
+    return Response.json({ error: "invalid id" }, { status: 400 });
+  }
+  const result = db.delete(schema.targets).where(eq(schema.targets.id, id)).run();
+  if (result.changes === 0) {
+    return Response.json({ error: "目标不存在" }, { status: 404 });
+  }
+  return Response.json({ ok: true });
+}
