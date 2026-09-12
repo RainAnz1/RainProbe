@@ -1,11 +1,47 @@
-// M1 占位入口：探测调度在 M2 实现（见 docs/development-plan.md 里程碑）。
-// 保持进程存活，使 Docker 编排与 CI 冒烟测试可提前验证。
-console.log("[worker] started (idle) — 探测调度将在 M2 实现");
+import cron from "node-cron";
+import { runGfwCycle } from "@/lib/jobs/gfw";
+import { runMaintenance } from "@/lib/jobs/maintenance";
+import { runProbeCycle } from "@/lib/jobs/probe";
+import { runRoutesCycle } from "@/lib/jobs/routes";
+import { runSslCycle } from "@/lib/jobs/ssl";
 
-const keepAlive = setInterval(() => {}, 60_000);
+async function safe(name: string, fn: () => unknown): Promise<void> {
+  try {
+    await fn();
+  } catch (err) {
+    console.error(`[job:${name}] 执行失败:`, err);
+  }
+}
+
+async function main(): Promise<void> {
+  console.log("[worker] 启动，先执行一轮完整探测…");
+  await safe("probe", runProbeCycle);
+  await safe("ssl", runSslCycle);
+  await safe("gfw", runGfwCycle);
+  await safe("maintenance", runMaintenance);
+
+  // 延迟探测：每 5 分钟
+  cron.schedule("*/5 * * * *", () => safe("probe", runProbeCycle));
+  // SSL 证书检查：每日 04:00（容器本地时区）
+  cron.schedule("0 4 * * *", () => safe("ssl", runSslCycle));
+  // 被墙启发式检测：每 30 分钟
+  cron.schedule("*/30 * * * *", () => safe("gfw", runGfwCycle));
+  // 三网/第三方节点延迟：每 6 小时
+  cron.schedule("0 */6 * * *", () => safe("routes", runRoutesCycle));
+  // 数据聚合与清理：每小时第 5 分钟
+  cron.schedule("5 * * * *", () => safe("maintenance", runMaintenance));
+
+  console.log(
+    "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，维护每小时",
+  );
+}
+
+main().catch((err) => {
+  console.error("[worker] 启动失败:", err);
+  process.exit(1);
+});
 
 function shutdown() {
-  clearInterval(keepAlive);
   process.exit(0);
 }
 process.on("SIGINT", shutdown);

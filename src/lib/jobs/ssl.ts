@@ -1,0 +1,108 @@
+import { and, eq, isNull } from "drizzle-orm";
+import { db, schema } from "@/lib/db";
+import { sendAlert } from "@/lib/alerts";
+import { errorText } from "@/lib/errors";
+import { formatDateTime } from "@/lib/format";
+import { sslCheck } from "@/lib/probes/ssl";
+import type { SslOutcome } from "@/lib/probes/ssl";
+
+/** 到期分级告警：daysLeft 落入区间即告警，同一桶 10 天内不重复 */
+const THRESHOLD_BANDS: Array<{ max: number; band: string; label: string }> = [
+  { max: 0, band: "expired", label: "证书已过期" },
+  { max: 1, band: "d1", label: "证书 1 天内到期" },
+  { max: 3, band: "d3", label: "证书 3 天内到期" },
+  { max: 7, band: "d7", label: "证书 7 天内到期" },
+  { max: 14, band: "d14", label: "证书 14 天内到期" },
+  { max: 30, band: "d30", label: "证书 30 天内到期" },
+];
+
+const SSL_INCIDENT_DAYS = 7;
+
+function failOutcome(error: string): SslOutcome {
+  return {
+    ok: false,
+    latencyMs: null,
+    issuer: null,
+    subject: null,
+    notBefore: null,
+    notAfter: null,
+    daysLeft: null,
+    error,
+  };
+}
+
+/** 每日 SSL 检查：拉取证书、落库、分级告警、维护证书事件 */
+export async function runSslCycle(): Promise<void> {
+  const list = db
+    .select()
+    .from(schema.targets)
+    .where(and(eq(schema.targets.enabled, true), eq(schema.targets.sslMonitor, true)))
+    .all();
+  if (list.length === 0) return;
+
+  const now = Math.floor(Date.now() / 1000);
+
+  for (const target of list) {
+    let result: SslOutcome;
+    try {
+      result = await sslCheck(target.host, target.port);
+    } catch (err) {
+      result = failOutcome(errorText(err));
+    }
+
+    db.insert(schema.sslChecks)
+      .values({
+        targetId: target.id,
+        ts: now,
+        issuer: result.issuer,
+        subject: result.subject,
+        notBefore: result.notBefore,
+        notAfter: result.notAfter,
+        daysLeft: result.daysLeft,
+        valid: result.ok,
+        error: result.error ?? null,
+      })
+      .run();
+
+    if (!result.ok || result.daysLeft === null) continue;
+    const daysLeft = result.daysLeft;
+
+    // 证书事件：≤ 7 天未闭合则开事件，续期后自动关闭
+    const open = db
+      .select()
+      .from(schema.incidents)
+      .where(
+        and(
+          eq(schema.incidents.targetId, target.id),
+          eq(schema.incidents.kind, "ssl"),
+          isNull(schema.incidents.resolvedAt),
+        ),
+      )
+      .get();
+    if (daysLeft <= SSL_INCIDENT_DAYS && !open) {
+      db.insert(schema.incidents)
+        .values({
+          targetId: target.id,
+          kind: "ssl",
+          summary: `SSL 证书剩余 ${daysLeft} 天`,
+          startedAt: now,
+        })
+        .run();
+    } else if (daysLeft > SSL_INCIDENT_DAYS && open) {
+      db.update(schema.incidents)
+        .set({ resolvedAt: now })
+        .where(eq(schema.incidents.id, open.id))
+        .run();
+    }
+
+    const band = THRESHOLD_BANDS.find((b) => daysLeft <= b.max);
+    if (!band) continue;
+
+    await sendAlert({
+      title: `⚠️ ${target.name} ${band.label}`,
+      body: `${target.host} 证书剩余 ${daysLeft} 天（${result.issuer ?? "未知签发者"}，到期 ${formatDateTime(result.notAfter)}）`,
+      dedupKey: `ssl:${target.id}:${band.band}`,
+      dedupWindowSec: 10 * 86_400,
+    });
+  }
+}

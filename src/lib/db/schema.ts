@@ -7,10 +7,12 @@ export const targets = sqliteTable("targets", {
   host: text("host").notNull(),
   port: integer("port").notNull().default(443),
   /** domain | ip（由 host 自动识别） */
-  kind: text("kind").notNull().default("domain"),
+  kind: text("kind", { enum: ["domain", "ip"] }).notNull().default("domain"),
   groupName: text("group_name").notNull().default(""),
   /** tcp | icmp | http */
-  checkMethod: text("check_method").notNull().default("tcp"),
+  checkMethod: text("check_method", { enum: ["tcp", "icmp", "http"] })
+    .notNull()
+    .default("tcp"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   sslMonitor: integer("ssl_monitor", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at").notNull(),

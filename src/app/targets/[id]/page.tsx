@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { DeleteTargetButton } from "@/components/DeleteTargetButton";
 import { CheckNowButton } from "@/components/CheckNowButton";
@@ -89,9 +90,9 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         {!target.enabled ? <Badge tone="zinc">已停用</Badge> : null}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <CheckNowButton targetId={target.id} />
-          <a href={`/targets/${target.id}/edit`} className="btn btn-ghost">
+          <Link href={`/targets/${target.id}/edit`} className="btn btn-ghost">
             编辑
-          </a>
+          </Link>
           <DeleteTargetButton targetId={target.id} name={target.name} />
         </div>
       </div>
