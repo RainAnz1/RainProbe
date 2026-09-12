@@ -1,17 +1,94 @@
 # server-ssl
 
-服务器 & SSL 证书探针平台（规划中，未开始编码）。
+自托管的「服务器可用性 + SSL 证书」监控探针网站。
+
+![CI](https://github.com/xiaoyu-rainy-studio/server-ssl/actions/workflows/ci.yml/badge.svg)
 
 ## 核心能力
 
 - **延迟监控**：每 5 分钟对目标服务器探测一次（TCPing / ICMP / HTTP），记录延迟历史与可用率
-- **SSL 证书监控**：自动跟踪证书有效期，到期前分级告警（30/14/7/3/1 天）
-- **被墙检测**：判断服务器是否被 GFW 封锁（V1 启发式判定，后续多探测点确认）
-- **三网路由与延迟**：电信 / 联通 / 移动三网视角的 ping 与 traceroute
-- **健康状态与告警**：状态面板、事件历史、Telegram / 邮件 / Webhook 通知
+- **SSL 证书监控**：每日跟踪证书有效期，到期前分级告警（30/14/7/3/1 天）
+- **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
+- **三网/节点延迟（实验）**：通过 check-host.net 公共接口获取中国节点 ping 数据（参考值，不对应具体运营商）
+- **事件与告警**：宕机/恢复、证书临期、疑似被墙自动生成事件流，通过 Telegram / 邮件 / Webhook 通知
+- **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 
-部署形态：自托管网站（Dashboard），部署在自己的 VPS 上。
+## 技术栈
+
+Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS · SQLite (better-sqlite3) + Drizzle ORM · node-cron 独立 worker · Recharts · Docker Compose + Caddy
+
+## 快速部署（Docker Compose，推荐）
+
+在一台 VPS 上（建议海外，探测视角说明见下）：
+
+```bash
+git clone https://github.com/xiaoyu-rainy-studio/server-ssl.git
+cd server-ssl
+cp .env.example .env        # 按需填写告警渠道与域名
+docker compose up -d --build
+```
+
+- Web 运行在容器内 3000 端口，Caddy 反代 80/443
+- `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
+- 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
+- 公网部署建议在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录）
+
+### 探测视角说明
+
+平台从**部署位置**发起探测：
+
+- 部署在海外：延迟/可用率反映海外视角；「被墙检测」可发现国内不可达迹象（单点启发式，需国内网络复核）
+- 部署在国内：视角反转，判定逻辑需自行调整
+- 三网延迟来自第三方公共接口，仅作参考；V1.5 计划支持自建国内探测节点
+
+## 告警渠道配置（.env）
+
+| 变量 | 说明 |
+|---|---|
+| `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID` | Telegram Bot 通知 |
+| `ALERT_SMTP_HOST/PORT/USER/PASS/FROM/TO` | 邮件通知（465 端口走 SSL） |
+| `ALERT_WEBHOOK_URL` | 通用 Webhook，POST `{title, body, ts}` |
+
+未配置的渠道自动跳过；同一事件内置去重（宕机 1 小时、证书分级 10 天、被墙 6 小时）。
+
+## 本地开发
+
+```bash
+npm install
+npm run dev        # Web: http://localhost:3000
+npm run worker     # 探测调度进程（另一个终端）
+npm test           # 单元测试
+npm run typecheck && npm run lint
+```
+
+需要 Node.js ≥ 22。ICMP 探测依赖系统 `ping` 命令。
+
+## 调度任务
+
+| 任务 | 周期 | 说明 |
+|---|---|---|
+| 延迟探测 | 每 5 分钟 | TCPing（可选 ICMP/HTTP），超时 3s，连续 3 次失败判定宕机 |
+| SSL 检查 | 每日 04:00 | 读取证书链，记录签发者/有效期，分级告警 |
+| 被墙检测 | 每 30 分钟 | TCP 80/443 + HTTP + ICMP，全部超时计 1 次，连续 3 次判疑似被墙 |
+| 三网节点延迟 | 每 6 小时 | check-host.net 中国节点 ping，失败静默跳过 |
+| 数据维护 | 每小时 | 原始数据聚合成小时均值并按保留策略清理（原始 30 天 / 聚合 1 年） |
+
+## API 概览
+
+```
+GET    /api/health                              健康检查
+GET    /api/overview                            总览统计
+GET    /api/targets                             目标列表（含状态/延迟/证书摘要）
+POST   /api/targets                             新建目标
+PATCH  /api/targets/:id                         编辑目标
+DELETE /api/targets/:id                         删除目标
+POST   /api/targets/:id/check                   立即探测一次
+GET    /api/targets/:id/probes?range=24h|7d|30d 延迟序列（分桶）
+GET    /api/targets/:id/ssl                     证书历史
+GET    /api/targets/:id/incidents               事件列表
+GET    /api/targets/:id/routes                  三网记录
+```
 
 ## 文档
 
-- 📋 [开发计划 V1](docs/development-plan.md) — 技术栈、架构、数据模型、里程碑、待评审问题
+- 📋 [开发计划 V1](docs/development-plan.md) — 技术选型、架构、数据模型、里程碑与实施记录

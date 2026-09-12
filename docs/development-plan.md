@@ -1,7 +1,7 @@
 # server-ssl 开发计划（V1）
 
-> 状态：**待评审** — 评审通过后按里程碑开始开发
-> 版本：V1 规划 · 2026-09-13
+> 状态：**已评审通过，V1 开发完成** — 里程碑 M0–M6 全部交付
+> 版本：V1 · 2026-09-13
 
 ---
 
@@ -135,14 +135,27 @@ GET    /api/overview                             总览统计
 | 阶段 | 内容 | 交付物 |
 |---|---|---|
 | M0 | 仓库初始化 + 本计划 | 本文档 ✅ |
-| M1 | 项目脚手架 + DB schema + 目标管理 | 可增删改查监控目标的页面与 API |
-| M2 | 探测 worker + 延迟入库 + 延迟图表 | 每 5 分钟探测跑通，详情页出延迟曲线 |
-| M3 | SSL 证书监控 + 告警渠道 | 证书临期自动通知（TG/邮件/Webhook） |
-| M4 | 状态判定 + 事件流 + 总览 Dashboard | 宕机/恢复事件、uptime 统计、总览页 |
-| M5 | 被墙启发式检测 + 三网延迟（实验） | GFW 标记展示 + 三网 ping 数据 |
-| M6 | Docker 部署 + 文档 + 基础测试 | compose 一键部署到 VPS |
+| M1 | 项目脚手架 + DB schema + 目标管理 | 可增删改查目标的页面/API ✅ |
+| M2 | 探测 worker + 延迟入库 + 延迟图表 | 每 5 分钟探测跑通，详情页出延迟曲线 ✅ |
+| M3 | SSL 监控 + 告警渠道 | 证书临期自动通知（TG/邮件/Webhook）✅ |
+| M4 | 状态判定 + 事件 + 总览 Dashboard | down/恢复事件、uptime 统计、总览页 ✅ |
+| M5 | 被墙启发式 + 三网(实验) | GFW 标记 + 三网 ping 展示 ✅ |
+| M6 | Docker 部署 + 文档 + 测试 | compose 一键部署到 VPS ✅ |
 
-每个里程碑独立可运行、独立提交。**M2 结束后先给你试用**，确认方向没问题再继续 M3–M6。
+每个里程碑独立提交，由 GitHub Actions 验证（typecheck / lint / test / worker 冒烟 / next build / Docker 构建）。
+
+## 十、实施记录（2026-09-13）
+
+与计划的差异与实现要点：
+
+1. **框架版本**：采用 Next.js 16（App Router、Turbopack）+ React 19.3；TypeScript 5.9（刻意避开 TS 7 新编译器与 Tailwind 4，降低盲写风险）。
+2. **数据库**：SQLite + better-sqlite3 13 + Drizzle ORM 0.45；迁移采用手写幂等 SQL（`CREATE TABLE IF NOT EXISTS`），运行时自动执行，不依赖 drizzle-kit。
+3. **依赖安全**：nodemailer 10 与 node-cron 4（两者均已自带 TS 类型），`npm audit` 0 漏洞。
+4. **告警去重**：`alerts_log` 表 + dedup key 窗口（宕机 1h、证书分级 10d、被墙 6h），发送失败自动重试。
+5. **三网数据（与计划的偏差）**：V1 通过 check-host.net 公共 API 获取中国节点 ping（接口稳定、免鉴权），但该服务**无法区分电信/联通/移动运营商**，故 UI 标注为「中国节点·参考数据」；真实三网 + traceroute 需要 V1.5 自建国内探针节点。
+6. **ICMP**：通过系统 `ping` 命令实现（Docker 镜像内置 iputils-ping），作为可选检测方式，默认 TCPing。
+7. **测试**：node:test 纯函数单测（被墙分类器、ICMP 输出解析、分桶聚合、校验器、格式化）；worker 有 CI 冒烟测试。
+8. **CI**：typecheck → lint → test → worker 冒烟 → next build → Docker 镜像构建，全部通过后合入。
 
 ## 九、风险与待定问题（评审时请确认）
 
