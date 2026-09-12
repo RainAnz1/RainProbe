@@ -53,6 +53,8 @@ export function runMigrations(sqlite: Database.Database): void {
       resolved_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_incidents_target_started ON incidents (target_id, started_at);
+    -- 同一目标同一类型只允许存在一个未恢复事件（防并发重复开启）
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_open ON incidents (target_id, kind) WHERE resolved_at IS NULL;
 
     CREATE TABLE IF NOT EXISTS gfw_checks (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,14 +87,5 @@ export function runMigrations(sqlite: Database.Database): void {
       ts INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_alerts_dedup_ts ON alerts_log (dedup_key, ts);
-
-    CREATE TABLE IF NOT EXISTS aggregates_hourly (
-      target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
-      hour_ts INTEGER NOT NULL,
-      ok_count INTEGER NOT NULL,
-      fail_count INTEGER NOT NULL,
-      avg_latency_ms INTEGER,
-      PRIMARY KEY (target_id, hour_ts)
-    );
   `);
 }

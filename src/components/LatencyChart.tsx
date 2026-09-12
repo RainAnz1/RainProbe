@@ -20,25 +20,32 @@ export function LatencyChart({ targetId }: { targetId: number }) {
 
   useEffect(() => {
     let active = true;
-    setLoading(true);
-    fetch(`/api/targets/${targetId}/probes?range=${range}`)
-      .then((res) => res.json())
-      .then((d: ApiData) => {
-        if (active) {
-          setData(d);
-          setLoading(false);
-        }
-      })
-      .catch(() => {
-        if (active) setLoading(false);
-      });
+    const load = () => {
+      setLoading(true);
+      fetch(`/api/targets/${targetId}/probes?range=${range}`)
+        .then((res) => res.json())
+        .then((d: ApiData) => {
+          if (active) {
+            setData(d);
+            setLoading(false);
+          }
+        })
+        .catch(() => {
+          if (active) setLoading(false);
+        });
+    };
+    load();
+    // 与总览页的 AutoRefresh 节奏一致，保持曲线新鲜
+    const timer = setInterval(load, 60_000);
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, [targetId, range]);
 
   const series = data?.series ?? [];
   const hasData = series.some((p) => p.latencyMs !== null);
+  const hasFailures = series.some((p) => p.failCount > 0);
 
   return (
     <section className="card">
@@ -65,9 +72,16 @@ export function LatencyChart({ targetId }: { targetId: number }) {
       <div className="h-64">
         {loading ? (
           <div className="flex h-full items-center justify-center text-sm text-zinc-500">加载中…</div>
-        ) : !hasData ? (
+        ) : !hasData && !hasFailures ? (
           <div className="flex h-full items-center justify-center text-sm text-zinc-500">
             暂无探测数据，等待探测任务运行（每 5 分钟一次）。
+          </div>
+        ) : !hasData ? (
+          <div className="flex h-full flex-col items-center justify-center text-sm text-red-400">
+            区间内所有探测均失败
+            <span className="mt-1 text-xs text-zinc-500">
+              目标在此区间持续不可达（宕机或疑似被墙），无可用延迟样本。
+            </span>
           </div>
         ) : (
           <ResponsiveContainer width="100%" height="100%">

@@ -2,7 +2,10 @@ import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { thirdPartyPing } from "@/lib/probes/routes";
 
-/** 每 6 小时通过第三方公共接口获取一次中国节点延迟（实验性，失败静默跳过） */
+/**
+ * 每 6 小时通过第三方公共接口获取一次亚太参考节点延迟（实验性，失败静默跳过）。
+ * check-host.net 没有中国大陆节点，数据为香港/新加坡/东京等最接近的观察点，仅作参考。
+ */
 export async function runRoutesCycle(): Promise<void> {
   const list = db
     .select()
@@ -19,7 +22,7 @@ export async function runRoutesCycle(): Promise<void> {
           .values({
             targetId: target.id,
             ts,
-            isp: "中国节点·参考",
+            isp: s.label,
             node: s.node,
             method: "ping",
             ok: s.ok,

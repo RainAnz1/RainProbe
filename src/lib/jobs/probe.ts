@@ -1,5 +1,6 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { errorText } from "@/lib/errors";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
@@ -39,9 +40,17 @@ export async function runProbeCycle(): Promise<void> {
   await reconcileDownIncidents();
 }
 
-/** 根据最近探测结果开/合宕机事件，并在状态翻转时发送告警 */
+/**
+ * 根据最近探测结果开/合宕机事件。
+ * 告警去重键绑定事件 id：事件存续期内若所有渠道都发送失败，会在后续每轮自动重试；
+ * 一旦某个渠道发送成功，30 天窗口内不再重复通知。
+ */
 export async function reconcileDownIncidents(): Promise<void> {
-  const list = db.select().from(schema.targets).all();
+  const list = db
+    .select()
+    .from(schema.targets)
+    .where(eq(schema.targets.enabled, true))
+    .all();
   const now = Math.floor(Date.now() / 1000);
 
   for (const target of list) {
@@ -65,23 +74,28 @@ export async function reconcileDownIncidents(): Promise<void> {
       )
       .get();
 
-    if (isDown && !open) {
-      const lastError = recent.find((r) => r.error)?.error ?? null;
-      db.insert(schema.incidents)
-        .values({
-          targetId: target.id,
-          kind: "down",
-          summary: lastError ?? "连续 3 次探测失败",
-          startedAt: now,
-        })
-        .run();
+    if (isDown) {
+      let incidentId = open?.id;
+      if (!incidentId) {
+        const lastError = recent.find((r) => r.error)?.error ?? null;
+        const result = db
+          .insert(schema.incidents)
+          .values({
+            targetId: target.id,
+            kind: "down",
+            summary: lastError ?? "连续 3 次探测失败",
+            startedAt: now,
+          })
+          .run();
+        incidentId = Number(result.lastInsertRowid);
+      }
       await sendAlert({
         title: `🔴 ${target.name} 不可用`,
-        body: `${target.host}:${target.port} 连续 3 次探测失败${lastError ? `：${lastError}` : ""}`,
-        dedupKey: `down:open:${target.id}:${now}`,
-        dedupWindowSec: 3600,
+        body: `${target.host}:${target.port} 连续 3 次探测失败${recent.find((r) => r.error)?.error ? `：${recent.find((r) => r.error)?.error}` : ""}`,
+        dedupKey: `down:open:${incidentId}`,
+        dedupWindowSec: 30 * 86_400,
       });
-    } else if (!isDown && open && recent[0]?.ok) {
+    } else if (open && recent[0]?.ok) {
       db.update(schema.incidents)
         .set({ resolvedAt: now })
         .where(eq(schema.incidents.id, open.id))

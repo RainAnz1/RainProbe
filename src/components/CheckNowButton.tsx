@@ -14,7 +14,13 @@ export function CheckNowButton({ targetId }: { targetId: number }) {
     try {
       const res = await fetch(`/api/targets/${targetId}/check`, { method: "POST" });
       const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string };
-      setResult(res.ok && data.ok ? `延迟 ${data.latencyMs} ms` : `失败：${data.error ?? "未知错误"}`);
+      setResult(
+        res.ok && data.ok
+          ? data.latencyMs !== null && data.latencyMs !== undefined
+            ? `延迟 ${data.latencyMs} ms`
+            : "可达"
+          : `失败：${data.error ?? "未知错误"}`,
+      );
       router.refresh();
     } catch {
       setResult("请求失败");

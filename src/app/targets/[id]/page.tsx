@@ -174,6 +174,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
               </div>
               <p className="text-xs leading-relaxed text-zinc-500">
                 单探测点启发式判定：「疑似被墙」也可能是服务器宕机，需国内探测点确认（V1.5）。
+                本检测固定探测 80/443 与 ICMP，不使用目标配置的端口；若对端以 RST 方式阻断，会被判为「服务无响应」。
               </p>
               {evidence.length > 0 ? (
                 <ul className="mt-3 space-y-1 font-mono text-xs text-zinc-400">
@@ -191,17 +192,21 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
           )}
         </Card>
 
-        <Card title="三网 / 节点延迟（实验）" extra={<Badge tone="sky">参考数据</Badge>}>
+        <Card title="亚太节点延迟（实验）" extra={<Badge tone="sky">第三方参考 · 非大陆视角</Badge>}>
           {latestRouteRows.length === 0 ? (
             <p className="text-sm text-zinc-500">
-              暂无第三方节点数据（每 6 小时更新，依赖第三方接口可用性）。
+              暂无第三方节点数据（每 6 小时更新，依赖第三方接口可用性）。check-host.net
+              无中国大陆节点，此处为香港/新加坡/东京等最接近的观察点。
             </p>
           ) : (
             <ul className="space-y-2">
               {latestRouteRows.map((r) => (
                 <li key={r.id} className="flex items-center justify-between gap-4 text-sm">
-                  <span className="font-mono text-xs text-zinc-400">{r.node}</span>
-                  <span className="flex items-center gap-3">
+                  <span className="min-w-0">
+                    <Badge tone="sky">{r.isp}</Badge>
+                    <span className="ml-2 font-mono text-xs text-zinc-500">{r.node}</span>
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
                     <span className={`font-mono ${r.ok ? "text-zinc-200" : "text-red-400"}`}>
                       {r.ok ? formatLatency(r.avgLatencyMs) : "失败"}
                     </span>

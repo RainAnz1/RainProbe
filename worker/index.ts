@@ -20,16 +20,17 @@ async function main(): Promise<void> {
   await safe("gfw", runGfwCycle);
   await safe("maintenance", runMaintenance);
 
+  // noOverlap：上一轮任务未结束时跳过本次触发，避免周期重叠导致重复开事件
   // 延迟探测：每 5 分钟
-  cron.schedule("*/5 * * * *", () => safe("probe", runProbeCycle));
+  cron.schedule("*/5 * * * *", () => safe("probe", runProbeCycle), { noOverlap: true });
   // SSL 证书检查：每日 04:00（容器本地时区）
-  cron.schedule("0 4 * * *", () => safe("ssl", runSslCycle));
+  cron.schedule("0 4 * * *", () => safe("ssl", runSslCycle), { noOverlap: true });
   // 被墙启发式检测：每 30 分钟
-  cron.schedule("*/30 * * * *", () => safe("gfw", runGfwCycle));
-  // 三网/第三方节点延迟：每 6 小时
-  cron.schedule("0 */6 * * *", () => safe("routes", runRoutesCycle));
-  // 数据聚合与清理：每小时第 5 分钟
-  cron.schedule("5 * * * *", () => safe("maintenance", runMaintenance));
+  cron.schedule("*/30 * * * *", () => safe("gfw", runGfwCycle), { noOverlap: true });
+  // 三网/亚太参考节点延迟：每 6 小时
+  cron.schedule("0 */6 * * *", () => safe("routes", runRoutesCycle), { noOverlap: true });
+  // 数据清理：每小时第 5 分钟
+  cron.schedule("5 * * * *", () => safe("maintenance", runMaintenance), { noOverlap: true });
 
   console.log(
     "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，维护每小时",

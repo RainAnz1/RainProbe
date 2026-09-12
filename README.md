@@ -9,7 +9,7 @@
 - **延迟监控**：每 5 分钟对目标服务器探测一次（TCPing / ICMP / HTTP），记录延迟历史与可用率
 - **SSL 证书监控**：每日跟踪证书有效期，到期前分级告警（30/14/7/3/1 天）
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
-- **三网/节点延迟（实验）**：通过 check-host.net 公共接口获取中国节点 ping 数据（参考值，不对应具体运营商）
+- **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
 - **事件与告警**：宕机/恢复、证书临期、疑似被墙自动生成事件流，通过 Telegram / 邮件 / Webhook 通知
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 
@@ -31,7 +31,8 @@ docker compose up -d --build
 - Web 运行在容器内 3000 端口，Caddy 反代 80/443
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
 - 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
-- 公网部署建议在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录）
+- 公网部署务必做访问控制：在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录），
+  并在 `.env` 中设置 `ADMIN_TOKEN` 保护变更类 API（添加/删除目标、立即检测）
 
 ### 探测视角说明
 
@@ -39,17 +40,19 @@ docker compose up -d --build
 
 - 部署在海外：延迟/可用率反映海外视角；「被墙检测」可发现国内不可达迹象（单点启发式，需国内网络复核）
 - 部署在国内：视角反转，判定逻辑需自行调整
-- 三网延迟来自第三方公共接口，仅作参考；V1.5 计划支持自建国内探测节点
+- 亚太节点延迟来自 check-host.net 公共接口（香港/新加坡/东京等观察点），仅作参考；
+  真实三网运营商视角的 ping/traceroute 需要 V1.5 自建国内探针节点
 
-## 告警渠道配置（.env）
+## 访问控制与告警配置
 
 | 变量 | 说明 |
 |---|---|
+| `ADMIN_TOKEN` | 设置后，添加/编辑/删除/立即检测等变更类 API 需请求头 `Authorization: Bearer <token>` |
 | `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID` | Telegram Bot 通知 |
 | `ALERT_SMTP_HOST/PORT/USER/PASS/FROM/TO` | 邮件通知（465 端口走 SSL） |
 | `ALERT_WEBHOOK_URL` | 通用 Webhook，POST `{title, body, ts}` |
 
-未配置的渠道自动跳过；同一事件内置去重（宕机 1 小时、证书分级 10 天、被墙 6 小时）。
+未配置的渠道自动跳过；同一事件内置去重（宕机/被墙事件存续期内发送失败自动重试，成功后 30 天内不重复；证书按分级 10 天一次）。
 
 ## 本地开发
 
@@ -70,8 +73,8 @@ npm run typecheck && npm run lint
 | 延迟探测 | 每 5 分钟 | TCPing（可选 ICMP/HTTP），超时 3s，连续 3 次失败判定宕机 |
 | SSL 检查 | 每日 04:00 | 读取证书链，记录签发者/有效期，分级告警 |
 | 被墙检测 | 每 30 分钟 | TCP 80/443 + HTTP + ICMP，全部超时计 1 次，连续 3 次判疑似被墙 |
-| 三网节点延迟 | 每 6 小时 | check-host.net 中国节点 ping，失败静默跳过 |
-| 数据维护 | 每小时 | 原始数据聚合成小时均值并按保留策略清理（原始 30 天 / 聚合 1 年） |
+| 亚太节点延迟 | 每 6 小时 | check-host.net 亚太观察点 ping，失败静默跳过 |
+| 数据清理 | 每小时 | 按保留策略清理：探测原始数据 30 天、事件 90 天、GFW/节点 180 天、SSL 快照 1 年 |
 
 ## API 概览
 

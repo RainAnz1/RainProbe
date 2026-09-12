@@ -20,7 +20,7 @@ jobs:
       - run: npm test
       - name: Worker 冒烟测试（跑一轮任务循环后由 timeout 结束，非 124 退出码视为失败）
         run: |
-          timeout 30 npm run worker || code=$?
+          timeout 30 npx tsx worker/index.ts || code=$?
           if [ -n "${code:-}" ] && [ "$code" -ne 124 ]; then exit "$code"; fi
           echo "worker smoke ok"
       - run: npm run build

@@ -1,5 +1,6 @@
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetById } from "@/lib/queries";
 import { validateTargetInput } from "@/lib/validate";
 
@@ -8,6 +9,9 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function PATCH(req: Request, { params }: Ctx) {
+  if (!isAuthorizedMutation(req)) {
+    return Response.json({ error: "未授权" }, { status: 401 });
+  }
   const { id: idRaw } = await params;
   const id = Number(idRaw);
   if (!Number.isInteger(id)) {
@@ -26,7 +30,10 @@ export async function PATCH(req: Request, { params }: Ctx) {
   return Response.json({ ok: true });
 }
 
-export async function DELETE(_req: Request, { params }: Ctx) {
+export async function DELETE(req: Request, { params }: Ctx) {
+  if (!isAuthorizedMutation(req)) {
+    return Response.json({ error: "未授权" }, { status: 401 });
+  }
   const { id: idRaw } = await params;
   const id = Number(idRaw);
   if (!Number.isInteger(id)) {

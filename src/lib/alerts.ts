@@ -72,6 +72,9 @@ async function sendEmail(title: string, body: string): Promise<void> {
     port,
     secure: port === 465,
     auth: user ? { user, pass: process.env.ALERT_SMTP_PASS ?? "" } : undefined,
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 20_000,
   });
   await transport.sendMail({
     from: process.env.ALERT_SMTP_FROM ?? user ?? "server-ssl",

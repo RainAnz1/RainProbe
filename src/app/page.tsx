@@ -54,7 +54,10 @@ export default function OverviewPage() {
                     className="border-b border-zinc-800/60 last:border-0 hover:bg-zinc-800/30"
                   >
                     <td className="table-td">
-                      <StatusBadge status={r.status} />
+                      <span className="flex flex-wrap items-center gap-1.5">
+                        <StatusBadge status={r.status} />
+                        {!r.target.enabled ? <Badge tone="zinc">已停用</Badge> : null}
+                      </span>
                     </td>
                     <td className="table-td">
                       <Link

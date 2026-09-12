@@ -1,4 +1,5 @@
 import { db, schema } from "@/lib/db";
+import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetsWithStatus, summarize } from "@/lib/queries";
 import { validateTargetInput } from "@/lib/validate";
 
@@ -10,6 +11,9 @@ export async function GET() {
 }
 
 export async function POST(req: Request) {
+  if (!isAuthorizedMutation(req)) {
+    return Response.json({ error: "未授权" }, { status: 401 });
+  }
   const body = await req.json().catch(() => null);
   const parsed = validateTargetInput(body);
   if (!parsed.ok) {

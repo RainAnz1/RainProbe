@@ -1,4 +1,4 @@
-import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /** 监控目标 */
 export const targets = sqliteTable("targets", {
@@ -120,19 +120,4 @@ export const alertsLog = sqliteTable(
     ts: integer("ts").notNull(),
   },
   (t) => [index("idx_alerts_dedup_ts").on(t.dedupKey, t.ts)],
-);
-
-/** 小时级聚合（原始数据 30 天，聚合保留 1 年） */
-export const aggregatesHourly = sqliteTable(
-  "aggregates_hourly",
-  {
-    targetId: integer("target_id")
-      .notNull()
-      .references(() => targets.id, { onDelete: "cascade" }),
-    hourTs: integer("hour_ts").notNull(),
-    okCount: integer("ok_count").notNull(),
-    failCount: integer("fail_count").notNull(),
-    avgLatencyMs: integer("avg_latency_ms"),
-  },
-  (t) => [primaryKey({ columns: [t.targetId, t.hourTs] })],
 );

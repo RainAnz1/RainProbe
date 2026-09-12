@@ -144,18 +144,7 @@ GET    /api/overview                             总览统计
 
 每个里程碑独立提交，由 GitHub Actions 验证（typecheck / lint / test / worker 冒烟 / next build / Docker 构建）。
 
-## 十、实施记录（2026-09-13）
-
-与计划的差异与实现要点：
-
-1. **框架版本**：采用 Next.js 16（App Router、Turbopack）+ React 19.3；TypeScript 5.9（刻意避开 TS 7 新编译器与 Tailwind 4，降低盲写风险）。
-2. **数据库**：SQLite + better-sqlite3 13 + Drizzle ORM 0.45；迁移采用手写幂等 SQL（`CREATE TABLE IF NOT EXISTS`），运行时自动执行，不依赖 drizzle-kit。
-3. **依赖安全**：nodemailer 10 与 node-cron 4（两者均已自带 TS 类型），`npm audit` 0 漏洞。
-4. **告警去重**：`alerts_log` 表 + dedup key 窗口（宕机 1h、证书分级 10d、被墙 6h），发送失败自动重试。
-5. **三网数据（与计划的偏差）**：V1 通过 check-host.net 公共 API 获取中国节点 ping（接口稳定、免鉴权），但该服务**无法区分电信/联通/移动运营商**，故 UI 标注为「中国节点·参考数据」；真实三网 + traceroute 需要 V1.5 自建国内探针节点。
-6. **ICMP**：通过系统 `ping` 命令实现（Docker 镜像内置 iputils-ping），作为可选检测方式，默认 TCPing。
-7. **测试**：node:test 纯函数单测（被墙分类器、ICMP 输出解析、分桶聚合、校验器、格式化）；worker 有 CI 冒烟测试。
-8. **CI**：typecheck → lint → test → worker 冒烟 → next build → Docker 镜像构建，全部通过后合入。
+## 九、风险与待定问题（评审时确认）
 
 ## 九、风险与待定问题（评审时请确认）
 
@@ -166,3 +155,18 @@ GET    /api/overview                             总览统计
 5. **数据库**：SQLite 是否 OK？（数据量小、单机部署，我认为是最优解；如有 Postgres 偏好请提出）
 6. **仓库名**：当前仓库名为 `server-ssl`，是否需要改成更贴切的名字（如 `server-probe`）？
 7. **ICMP 权限**：容器内 ICMP 探测需要额外权限（CAP_NET_RAW）；V1 默认只用 TCPing，ICMP 作为可选开关。
+
+## 十、实施记录（2026-09-13，V1 交付）
+
+与计划的差异与实现要点（含代码评审后的修正）：
+
+1. **框架版本**：采用 Next.js 16（App Router、Turbopack）+ React 19.3 + TypeScript 5.9（刻意避开 TS 7 新编译器与 Tailwind 4，降低一次性交付风险）；ESLint 9 + eslint-config-next 原生 flat config（ESLint 10 与 eslint-plugin-react 7 存在兼容问题）。
+2. **数据库**：SQLite + better-sqlite3 13 + Drizzle ORM 0.45；迁移为手写幂等 SQL（`CREATE TABLE IF NOT EXISTS`），运行时自动执行，不依赖 drizzle-kit。`incidents` 表带偏唯一索引 `(target_id, kind) WHERE resolved_at IS NULL`，结构上杜绝同一事件重复开启。
+3. **依赖安全**：nodemailer 10 与 node-cron 4（均自带 TS 类型），`npm audit` 0 漏洞；所有 cron 任务启用 `noOverlap` 防止周期重叠。
+4. **三网数据（与计划的重大偏差）**：实测 check-host.net **没有任何中国大陆节点**（56 个节点中最近为香港/新加坡/东京），故 V1 实现为「亚太参考节点延迟」：通过 API 显式选择亚太观察点 ping 目标，UI 明确标注「第三方参考 · 非大陆视角」。真实三网运营商 ping/traceroute 需 V1.5 自建国内探针节点后才有。
+5. **告警语义**：宕机/被墙事件的告警去重键绑定事件 id——事件存续期内若所有渠道发送失败会每轮自动重试，一旦成功 30 天内不重复；证书按分级桶 10 天一次。发送日志记录于 `alerts_log`。
+6. **写入模型**：web 进程（目标 CRUD + 立即检测）与 worker 进程（定时探测）都会写 SQLite，通过 WAL + busy_timeout 支持双写；V1.5 可改为队列式由 worker 独占写入。
+7. **数据保留**：探测原始数据 30 天、事件 90 天（未恢复事件保留）、GFW/节点记录 180 天、SSL 快照 1 年、告警日志 90 天；原计划的「小时聚合表」在 V1 无消费场景（图表范围 ≤ 30 天），已移除，待 1 年跨度视图需求出现时再引入。
+8. **访问控制**：V1 无登录（计划即如此），提供两层可选防护：Caddy Basic Auth（部署层）+ `ADMIN_TOKEN` 变更类 API 令牌（应用层，设置后增删改与立即检测需 Bearer 头）。
+9. **其他实现说明**：ICMP 通过系统 `ping` 命令实现（镜像内置 iputils-ping）；「错峰探测」简化为并发 8 的单轮探测；单次探测无重试，以「连续 3 次失败」作为宕机判定；测试覆盖纯函数（被墙分类、ICMP 解析、分桶聚合、校验器、格式化）+ 内存 SQLite 的事件状态机与清理策略。
+10. **CI**：typecheck → lint → test → worker 冒烟（timeout 结束）→ next build → Docker 镜像构建，全部通过后合入。

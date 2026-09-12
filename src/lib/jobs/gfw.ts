@@ -48,6 +48,10 @@ export async function runGfwCycle(): Promise<void> {
   });
 }
 
+/**
+ * 被墙事件开/合。告警去重键绑定事件 id：发送失败会在后续每轮自动重试，
+ * 成功后 30 天内不重复通知。
+ */
 async function reconcileGfwIncident(target: Target, verdict: string, now: number): Promise<void> {
   const recent = db
     .select({ verdict: schema.gfwChecks.verdict })
@@ -71,20 +75,25 @@ async function reconcileGfwIncident(target: Target, verdict: string, now: number
     )
     .get();
 
-  if (suspected && !open) {
-    db.insert(schema.incidents)
-      .values({
-        targetId: target.id,
-        kind: "gfw",
-        summary: "连续多次探测（TCP/HTTP/ICMP）全部超时，疑似被墙",
-        startedAt: now,
-      })
-      .run();
+  if (suspected) {
+    let incidentId = open?.id;
+    if (!incidentId) {
+      const result = db
+        .insert(schema.incidents)
+        .values({
+          targetId: target.id,
+          kind: "gfw",
+          summary: "连续多次探测（TCP/HTTP/ICMP）全部超时，疑似被墙",
+          startedAt: now,
+        })
+        .run();
+      incidentId = Number(result.lastInsertRowid);
+    }
     await sendAlert({
       title: `🚫 ${target.name} 疑似被墙`,
       body: `${target.host} 连续 ${GFW_CONFIRM_COUNT} 次探测全部超时。单点判定仅供参考，请用国内网络手动验证。`,
-      dedupKey: `gfw:open:${target.id}:${now}`,
-      dedupWindowSec: 6 * 3600,
+      dedupKey: `gfw:open:${incidentId}`,
+      dedupWindowSec: 30 * 86_400,
     });
   } else if (verdict === "ok" && open) {
     db.update(schema.incidents)

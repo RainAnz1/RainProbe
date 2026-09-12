@@ -63,7 +63,9 @@ export function validateTargetInput(
       groupName,
       checkMethod: checkMethodRaw,
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
-      sslMonitor: b.sslMonitor === undefined ? true : b.sslMonitor === true || b.sslMonitor === "true",
+      // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
+      sslMonitor:
+        b.sslMonitor === undefined ? port === 443 || port === 8443 : b.sslMonitor === true || b.sslMonitor === "true",
     },
   };
 }

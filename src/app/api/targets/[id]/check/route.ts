@@ -1,4 +1,5 @@
 import { db, schema } from "@/lib/db";
+import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetById } from "@/lib/queries";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
 import { errorText } from "@/lib/errors";
@@ -8,7 +9,10 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 /** 立即对目标执行一次探测（不等 5 分钟周期） */
-export async function POST(_req: Request, { params }: Ctx) {
+export async function POST(req: Request, { params }: Ctx) {
+  if (!isAuthorizedMutation(req)) {
+    return Response.json({ error: "未授权" }, { status: 401 });
+  }
   const { id: idRaw } = await params;
   const id = Number(idRaw);
   if (!Number.isInteger(id)) {

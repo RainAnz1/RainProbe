@@ -157,7 +157,7 @@ export function TargetForm({
             onChange={(e) => setSslMonitor(e.target.checked)}
             className="size-4 accent-emerald-500"
           />
-          监控 SSL 证书（每日检查 host:port 的证书到期时间）
+          监控 SSL 证书（每日检查 host:port 的证书到期时间，仅对 443/8443 等 TLS 端口有意义）
         </label>
         <label className="flex items-center gap-2.5 text-sm text-zinc-300">
           <input

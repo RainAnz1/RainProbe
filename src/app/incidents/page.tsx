@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import { desc } from "drizzle-orm";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge } from "@/components/ui";
 import { db, schema } from "@/lib/db";
@@ -17,10 +18,9 @@ export default function IncidentsPage() {
   const rows = db
     .select()
     .from(schema.incidents)
-    .orderBy(schema.incidents.startedAt)
-    .all()
-    .reverse()
-    .slice(0, 100);
+    .orderBy(desc(schema.incidents.startedAt))
+    .limit(100)
+    .all();
   const names = new Map<number, string>();
   for (const t of db.select().from(schema.targets).all()) {
     names.set(t.id, t.name);
