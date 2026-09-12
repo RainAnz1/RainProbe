@@ -53,6 +53,13 @@ export function runMigrations(sqlite: Database.Database): void {
       resolved_at INTEGER
     );
     CREATE INDEX IF NOT EXISTS idx_incidents_target_started ON incidents (target_id, started_at);
+    -- 历史版本可能在并发下产生重复的未恢复事件：建偏唯一索引前先合并（保留最早一条，其余立即置为已恢复）
+    UPDATE incidents
+    SET resolved_at = started_at
+    WHERE resolved_at IS NULL
+      AND id NOT IN (
+        SELECT MIN(id) FROM incidents WHERE resolved_at IS NULL GROUP BY target_id, kind
+      );
     -- 同一目标同一类型只允许存在一个未恢复事件（防并发重复开启）
     CREATE UNIQUE INDEX IF NOT EXISTS idx_incidents_open ON incidents (target_id, kind) WHERE resolved_at IS NULL;
 

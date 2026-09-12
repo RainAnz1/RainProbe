@@ -29,9 +29,16 @@ export function TargetForm({
     initial?.checkMethod ?? "tcp",
   );
   const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
+  const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+
+  /** 用户未手动改过 SSL 复选框时，跟随端口自动给默认值（仅 443/8443 默认开启） */
+  function onPortChange(v: string) {
+    setPort(v);
+    if (!sslTouched) setSslMonitor(Number(v) === 443 || Number(v) === 8443);
+  }
 
   const hostHint = /^[0-9.]+$/.test(host.trim())
     ? "识别为 IP"
@@ -111,7 +118,7 @@ export function TargetForm({
             id="tf-port"
             className="input font-mono"
             value={port}
-            onChange={(e) => setPort(e.target.value)}
+            onChange={(e) => onPortChange(e.target.value)}
             inputMode="numeric"
             required
           />
@@ -154,7 +161,10 @@ export function TargetForm({
           <input
             type="checkbox"
             checked={sslMonitor}
-            onChange={(e) => setSslMonitor(e.target.checked)}
+            onChange={(e) => {
+              setSslMonitor(e.target.checked);
+              setSslTouched(true);
+            }}
             className="size-4 accent-emerald-500"
           />
           监控 SSL 证书（每日检查 host:port 的证书到期时间，仅对 443/8443 等 TLS 端口有意义）

@@ -34,4 +34,19 @@ jobs:
         with:
           context: .
           push: false
+          load: true
           tags: server-ssl:ci
+      - name: 镜像运行时冒烟（启动容器请求 /api/overview，验证运行依赖与 DB 初始化）
+        run: |
+          docker run -d --name smoke -p 3000:3000 -e DATA_DIR=/app/data server-ssl:ci
+          for i in $(seq 1 45); do
+            if curl -sf http://127.0.0.1:3000/api/overview | grep -q '"summary"'; then
+              echo "image runtime smoke ok"
+              docker rm -f smoke
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs smoke
+          docker rm -f smoke
+          exit 1

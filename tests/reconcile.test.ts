@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
+import http from "node:http";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -102,4 +103,47 @@ test("已停用目标不参与事件判定", async () => {
   await reconcileDownIncidents();
 
   assert.equal(openIncidents(id).length, 0);
+});
+
+test("告警重试：发送失败后按事件重试，成功后静默", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = insertTarget(true, "alert-retry");
+  insertProbe(id, now - 30, false);
+  insertProbe(id, now - 20, false);
+  insertProbe(id, now - 10, false);
+
+  // 不可达端口：发送失败
+  process.env.ALERT_WEBHOOK_URL = "http://127.0.0.1:9/hook";
+  await reconcileDownIncidents();
+  let logs = db.select().from(schema.alertsLog).all();
+  assert.ok(logs.length >= 1, "失败应有发送记录");
+  assert.ok(logs.every((l) => !l.ok));
+  const key = logs[0].dedupKey;
+
+  await reconcileDownIncidents();
+  logs = db.select().from(schema.alertsLog).all();
+  assert.ok(logs.length >= 2, "失败后应自动重试");
+  assert.ok(logs.every((l) => l.dedupKey === key), "同一事件的去重键应稳定");
+
+  // 本地起一个真实 HTTP 服务模拟成功渠道
+  const server = http.createServer((_req, res) => {
+    res.statusCode = 200;
+    res.end("ok");
+  });
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  try {
+    const port = (server.address() as { port: number }).port;
+    process.env.ALERT_WEBHOOK_URL = `http://127.0.0.1:${port}/hook`;
+    await reconcileDownIncidents();
+    logs = db.select().from(schema.alertsLog).all();
+    assert.ok(logs.some((l) => l.ok), "应有成功发送记录");
+    const countAfterSuccess = logs.length;
+
+    await reconcileDownIncidents();
+    logs = db.select().from(schema.alertsLog).all();
+    assert.equal(logs.length, countAfterSuccess, "成功后同一事件应静默");
+  } finally {
+    server.close();
+    delete process.env.ALERT_WEBHOOK_URL;
+  }
 });

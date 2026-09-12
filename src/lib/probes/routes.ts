@@ -67,7 +67,11 @@ async function selectNodes(): Promise<NodeInfo[]> {
     const cc = loc[0].toLowerCase();
     if (!PREFERRED_LOCATIONS.includes(cc)) continue;
     const zh = LOCATION_ZH[cc] ?? loc[1] ?? cc;
-    const city = typeof loc[2] === "string" && loc[2].trim() ? `·${loc[2].trim()}` : "";
+    // 城市与国家同名时（如香港）不重复展示
+    const city =
+      typeof loc[2] === "string" && loc[2].trim() && loc[2].trim() !== loc[1]
+        ? `·${loc[2].trim()}`
+        : "";
     picked.push({ name, label: `${zh}${city}`, mainland: MAINLAND_PRIORITY.includes(cc) });
   }
   picked.sort((a, b) => Number(b.mainland) - Number(a.mainland) || a.name.localeCompare(b.name));

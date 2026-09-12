@@ -47,7 +47,7 @@ docker compose up -d --build
 
 | 变量 | 说明 |
 |---|---|
-| `ADMIN_TOKEN` | 设置后，添加/编辑/删除/立即检测等变更类 API 需请求头 `Authorization: Bearer <token>` |
+| `ADMIN_TOKEN` | 设置后，添加/编辑/删除/立即检测等变更类 API 需授权；网页端在 `/login` 页输入该令牌解锁（HttpOnly Cookie 保存 30 天） |
 | `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID` | Telegram Bot 通知 |
 | `ALERT_SMTP_HOST/PORT/USER/PASS/FROM/TO` | 邮件通知（465 端口走 SSL） |
 | `ALERT_WEBHOOK_URL` | 通用 Webhook，POST `{title, body, ts}` |
