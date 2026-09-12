@@ -1,6 +1,5 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { errorText } from "@/lib/errors";
 import { runProbeForTarget } from "@/lib/probes/dispatch";

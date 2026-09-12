@@ -14,6 +14,12 @@ const KIND_META: Record<string, { label: string; tone: "red" | "amber" | "sky" }
   gfw: { label: "被墙", tone: "sky" },
 };
 
+/** 计算事件持续时长文案（resolvedAt 为空表示进行中，取当前时间） */
+function durationText(startedAt: number, resolvedAt: number | null): string {
+  const end = resolvedAt ?? Math.floor(Date.now() / 1000);
+  return formatDuration(Math.max(1, end - startedAt));
+}
+
 export default function IncidentsPage() {
   const rows = db
     .select()
@@ -25,7 +31,6 @@ export default function IncidentsPage() {
   for (const t of db.select().from(schema.targets).all()) {
     names.set(t.id, t.name);
   }
-  const now = Math.floor(Date.now() / 1000);
 
   return (
     <div className="space-y-6">
@@ -49,7 +54,6 @@ export default function IncidentsPage() {
               <tbody>
                 {rows.map((i) => {
                   const kind = KIND_META[i.kind] ?? { label: i.kind, tone: "sky" as const };
-                  const durationSec = (i.resolvedAt ?? now) - i.startedAt;
                   return (
                     <tr
                       key={i.id}
@@ -64,11 +68,11 @@ export default function IncidentsPage() {
                       <td className="table-td">
                         {i.resolvedAt ? (
                           <span className="text-zinc-500">
-                            已恢复 · 持续 {formatDuration(durationSec)}
+                            已恢复 · 持续 {durationText(i.startedAt, i.resolvedAt)}
                           </span>
                         ) : (
                           <span className="text-red-400">
-                            进行中 · 已持续 {formatDuration(durationSec)}
+                            进行中 · 已持续 {durationText(i.startedAt, null)}
                           </span>
                         )}
                       </td>
