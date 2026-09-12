@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,10 +8,21 @@ import { eq } from "drizzle-orm";
 // 必须在动态导入 db 模块之前设置 DATA_DIR（模块初始化时读取一次）
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-maint-"));
 
-const { db, schema } = await import("@/lib/db");
-const { runMaintenance } = await import("@/lib/jobs/maintenance");
+type DbModule = typeof import("@/lib/db");
+type MaintenanceModule = typeof import("@/lib/jobs/maintenance");
+
+let db: DbModule["db"];
+let schema: DbModule["schema"];
+let runMaintenance: MaintenanceModule["runMaintenance"];
 
 const DAY = 86_400;
+
+before(async () => {
+  const dbMod = await import("@/lib/db");
+  db = dbMod.db;
+  schema = dbMod.schema;
+  runMaintenance = (await import("@/lib/jobs/maintenance")).runMaintenance;
+});
 
 function insertTarget(): number {
   const now = Math.floor(Date.now() / 1000);

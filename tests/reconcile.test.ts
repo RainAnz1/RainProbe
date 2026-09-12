@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { test } from "node:test";
+import { before, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -8,8 +8,19 @@ import { eq } from "drizzle-orm";
 // 必须在动态导入 db 模块之前设置 DATA_DIR（模块初始化时读取一次）
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-reconcile-"));
 
-const { db, schema } = await import("@/lib/db");
-const { reconcileDownIncidents } = await import("@/lib/jobs/probe");
+type DbModule = typeof import("@/lib/db");
+type ProbeModule = typeof import("@/lib/jobs/probe");
+
+let db: DbModule["db"];
+let schema: DbModule["schema"];
+let reconcileDownIncidents: ProbeModule["reconcileDownIncidents"];
+
+before(async () => {
+  const dbMod = await import("@/lib/db");
+  db = dbMod.db;
+  schema = dbMod.schema;
+  reconcileDownIncidents = (await import("@/lib/jobs/probe")).reconcileDownIncidents;
+});
 
 function insertTarget(enabled: boolean, name: string): number {
   const now = Math.floor(Date.now() / 1000);
