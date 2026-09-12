@@ -20,8 +20,8 @@ export function LatencyChart({ targetId }: { targetId: number }) {
 
   useEffect(() => {
     let active = true;
-    const load = () => {
-      setLoading(true);
+    const load = (showLoading: boolean) => {
+      if (showLoading) setLoading(true);
       fetch(`/api/targets/${targetId}/probes?range=${range}`)
         .then((res) => res.json())
         .then((d: ApiData) => {
@@ -34,9 +34,9 @@ export function LatencyChart({ targetId }: { targetId: number }) {
           if (active) setLoading(false);
         });
     };
-    load();
-    // 与总览页的 AutoRefresh 节奏一致，保持曲线新鲜
-    const timer = setInterval(load, 60_000);
+    load(true);
+    // 与总览页的 AutoRefresh 节奏一致；静默轮询，避免每分钟闪现加载态
+    const timer = setInterval(() => load(false), 60_000);
     return () => {
       active = false;
       clearInterval(timer);

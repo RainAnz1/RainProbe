@@ -59,7 +59,7 @@ export function TargetForm({
       });
       const data = (await res.json()) as { id?: number; error?: string };
       if (!res.ok) {
-        setError(data.error ?? "保存失败");
+        setError(res.status === 401 ? "需要管理授权：请先在 /login 页输入 ADMIN_TOKEN" : (data.error ?? "保存失败"));
         return;
       }
       router.push(targetId ? `/targets/${targetId}` : `/targets/${data.id}`);

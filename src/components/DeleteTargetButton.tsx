@@ -19,7 +19,11 @@ export function DeleteTargetButton({ targetId, name }: { targetId: number; name:
         router.refresh();
       } else {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
-        setError(data.error ?? "删除失败");
+        setError(
+          res.status === 401
+            ? "需要管理授权：请先在 /login 页输入 ADMIN_TOKEN"
+            : (data.error ?? "删除失败"),
+        );
       }
     } catch {
       setError("网络错误，请重试");

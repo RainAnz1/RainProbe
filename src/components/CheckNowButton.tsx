@@ -14,6 +14,10 @@ export function CheckNowButton({ targetId }: { targetId: number }) {
     try {
       const res = await fetch(`/api/targets/${targetId}/check`, { method: "POST" });
       const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string };
+      if (res.status === 401) {
+        setResult("需要管理授权（/login）");
+        return;
+      }
       setResult(
         res.ok && data.ok
           ? data.latencyMs !== null && data.latencyMs !== undefined

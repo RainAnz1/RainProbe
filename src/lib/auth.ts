@@ -1,9 +1,35 @@
 import { timingSafeEqual } from "node:crypto";
 
+function safeEqual(a: string, b: string): boolean {
+  const bufA = Buffer.from(a);
+  const bufB = Buffer.from(b);
+  return bufA.length === bufB.length && timingSafeEqual(bufA, bufB);
+}
+
+export function adminTokenConfigured(): boolean {
+  return Boolean(process.env.ADMIN_TOKEN);
+}
+
+export function verifyAdminToken(provided: string | null | undefined): boolean {
+  const token = process.env.ADMIN_TOKEN;
+  if (!token || !provided) return false;
+  return safeEqual(provided, token);
+}
+
+function readCookie(req: Request, name: string): string | null {
+  const cookie = req.headers.get("cookie");
+  if (!cookie) return null;
+  for (const part of cookie.split(";")) {
+    const [key, ...rest] = part.trim().split("=");
+    if (key === name) return decodeURIComponent(rest.join("="));
+  }
+  return null;
+}
+
 /**
  * 可选的变更类 API 保护：设置 ADMIN_TOKEN 后，POST/PATCH/DELETE 接口需要
- * `Authorization: Bearer <token>` 或 `x-admin-token` 头；未设置时放行（本地开发/内网部署）。
- * 公网部署建议同时启用 Caddy Basic Auth 与该令牌。
+ * `Authorization: Bearer <token>`、`x-admin-token` 头，或登录页写入的
+ * HttpOnly Cookie（供网页端 Dashboard 使用）。未设置时放行（本地开发/内网部署）。
  */
 export function isAuthorizedMutation(req: Request): boolean {
   const token = process.env.ADMIN_TOKEN;
@@ -11,9 +37,7 @@ export function isAuthorizedMutation(req: Request): boolean {
   const header = req.headers.get("authorization") ?? "";
   const provided = header.startsWith("Bearer ")
     ? header.slice(7).trim()
-    : (req.headers.get("x-admin-token") ?? "");
+    : (req.headers.get("x-admin-token") ?? readCookie(req, "admin_token") ?? "");
   if (!provided) return false;
-  const a = Buffer.from(provided);
-  const b = Buffer.from(token);
-  return a.length === b.length && timingSafeEqual(a, b);
+  return safeEqual(provided, token);
 }

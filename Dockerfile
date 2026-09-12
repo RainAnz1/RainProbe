@@ -27,11 +27,13 @@ RUN apt-get update \
   && apt-get install -y --no-install-recommends iputils-ping tzdata ca-certificates \
   && rm -rf /var/lib/apt/lists/*
 COPY --from=deps /app/node_modules ./node_modules
+# npm prune 依赖 package.json 判定哪些是 devDependencies，必须先于 prune 复制
+COPY package.json package-lock.json ./
 # 运行镜像裁剪：移除 devDependencies（tsx 在 dependencies 中，保留）
 RUN npm prune --omit=dev
 COPY --from=build /app/.next ./.next
 COPY --from=build /app/public ./public
-COPY package.json package-lock.json next.config.ts tsconfig.json next-env.d.ts ./
+COPY next.config.ts tsconfig.json next-env.d.ts ./
 COPY src ./src
 COPY worker ./worker
 RUN mkdir -p /app/data

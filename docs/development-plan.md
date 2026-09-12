@@ -91,7 +91,7 @@ server-ssl/
 | `gfw_checks` | target_id, ts, verdict(unknown/ok/suspected_blocked), evidence |
 | `route_checks` | target_id, ts, isp(电信/联通/移动), method(ping/traceroute), result_json |
 
-**数据保留策略**：5 分钟原始探测数据保留 30 天，聚合成小时均值保留 1 年。
+**数据保留策略**：5 分钟原始探测数据保留 30 天（小时级聚合表待 1 年跨度视图需求出现时再引入，见实施记录 7）。
 
 ## 五、API 设计（REST）
 
@@ -139,14 +139,12 @@ GET    /api/overview                             总览统计
 | M2 | 探测 worker + 延迟入库 + 延迟图表 | 每 5 分钟探测跑通，详情页出延迟曲线 ✅ |
 | M3 | SSL 监控 + 告警渠道 | 证书临期自动通知（TG/邮件/Webhook）✅ |
 | M4 | 状态判定 + 事件 + 总览 Dashboard | down/恢复事件、uptime 统计、总览页 ✅ |
-| M5 | 被墙启发式 + 三网(实验) | GFW 标记 + 三网 ping 展示 ✅ |
+| M5 | 被墙启发式 + 亚太参考节点(实验) | GFW 标记 + 亚太节点延迟展示 ✅ |
 | M6 | Docker 部署 + 文档 + 测试 | compose 一键部署到 VPS ✅ |
 
 每个里程碑独立提交，由 GitHub Actions 验证（typecheck / lint / test / worker 冒烟 / next build / Docker 构建）。
 
 ## 九、风险与待定问题（评审时确认）
-
-## 九、风险与待定问题（评审时请确认）
 
 1. **部署位置**：建议部署在**海外 VPS**。若部署在国内，探测视角反转，「被墙检测」的逻辑需要重新设计。
 2. **被墙检测准确性**：单探测点只能给「疑似被墙」，无法区分「被墙」和「服务器宕机」；要确认必须依赖国内探测点。V1 先上启发式版本、V1.5 再自建国内节点，是否接受？

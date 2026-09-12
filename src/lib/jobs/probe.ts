@@ -88,9 +88,10 @@ export async function reconcileDownIncidents(): Promise<void> {
           .run();
         incidentId = Number(result.lastInsertRowid);
       }
+      const lastError = recent.find((r) => r.error)?.error ?? null;
       await sendAlert({
         title: `🔴 ${target.name} 不可用`,
-        body: `${target.host}:${target.port} 连续 3 次探测失败${recent.find((r) => r.error)?.error ? `：${recent.find((r) => r.error)?.error}` : ""}`,
+        body: `${target.host}:${target.port} 连续 3 次探测失败${lastError ? `：${lastError}` : ""}`,
         dedupKey: `down:open:${incidentId}`,
         dedupWindowSec: 30 * 86_400,
       });
