@@ -1,0 +1,34 @@
+# dependencies
+node_modules/
+
+# next.js
+.next/
+out/
+
+# build
+build/
+dist/
+
+# env & secrets
+.env
+.env.*
+!.env.example
+
+# local data (sqlite 等)
+data/
+*.db
+*.db-journal
+*.sqlite*
+
+# logs
+*.log
+logs/
+
+# test coverage
+coverage/
+
+# misc
+.DS_Store
+.vercel
+.turbo
+*.tsbuildinfo
