@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import { TargetForm } from "@/components/TargetForm";
 
+export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "添加监控" };
 
 export default function NewTargetPage() {
