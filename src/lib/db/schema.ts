@@ -121,3 +121,11 @@ export const alertsLog = sqliteTable(
   },
   (t) => [index("idx_alerts_dedup_ts").on(t.dedupKey, t.ts)],
 );
+
+/** Web/worker 等后台服务的最后存活时间，用于部署健康检查。 */
+export const serviceHeartbeats = sqliteTable("service_heartbeats", {
+  service: text("service").primaryKey(),
+  /** Unix 秒 */
+  ts: integer("ts").notNull(),
+  details: text("details"),
+});

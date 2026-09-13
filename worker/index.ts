@@ -4,6 +4,7 @@ import { runMaintenance } from "@/lib/jobs/maintenance";
 import { runProbeCycle } from "@/lib/jobs/probe";
 import { runRoutesCycle } from "@/lib/jobs/routes";
 import { runSslCycle } from "@/lib/jobs/ssl";
+import { recordServiceHeartbeat } from "@/lib/health";
 
 async function safe(name: string, fn: () => unknown): Promise<void> {
   try {
@@ -14,11 +15,13 @@ async function safe(name: string, fn: () => unknown): Promise<void> {
 }
 
 async function main(): Promise<void> {
+  recordServiceHeartbeat("worker", { pid: process.pid, state: "starting" });
   console.log("[worker] 启动，先执行一轮完整探测…");
   await safe("probe", runProbeCycle);
   await safe("ssl", runSslCycle);
   await safe("gfw", runGfwCycle);
   await safe("maintenance", runMaintenance);
+  recordServiceHeartbeat("worker", { pid: process.pid, state: "running" });
 
   // noOverlap：上一轮任务未结束时跳过本次触发，避免周期重叠导致重复开事件
   // 延迟探测：每 5 分钟
@@ -31,6 +34,12 @@ async function main(): Promise<void> {
   cron.schedule("0 */6 * * *", () => safe("routes", runRoutesCycle), { noOverlap: true });
   // 数据清理：每小时第 5 分钟
   cron.schedule("5 * * * *", () => safe("maintenance", runMaintenance), { noOverlap: true });
+  // worker 存活心跳：供健康接口和容器健康检查识别调度进程卡死/退出。
+  cron.schedule(
+    "* * * * *",
+    () => safe("heartbeat", () => recordServiceHeartbeat("worker", { pid: process.pid, state: "running" })),
+    { noOverlap: true },
+  );
 
   console.log(
     "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，维护每小时",

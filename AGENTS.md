@@ -1,0 +1,52 @@
+# server-ssl Agent 开发说明
+
+本文件供后续在其他设备上参与开发的 Agent/开发者阅读。开始修改前，请同时阅读
+`README.md`、`docs/development-plan.md` 和 `docs/roadmap.md`。
+
+## 当前状态
+
+- V1 核心功能已经完成：目标 CRUD、TCP/ICMP/HTTP 探测、SSL 检查、事件、告警、
+  GFW 启发式检查、亚太第三方节点延迟、Dashboard、Docker Compose 部署。
+- Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
+- worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
+- Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
+- `docs/roadmap.md` 是后续开发优先级和验收标准的唯一主路线图。
+
+## 开发约束
+
+- Node.js 版本必须不低于 22。
+- 数据库结构以 `src/lib/db/migrate.ts` 的幂等 SQL 为准，
+  `src/lib/db/schema.ts` 必须与其保持一致。修改结构时必须兼容已有数据库，不能只改
+  `CREATE TABLE IF NOT EXISTS`。
+- 不能破坏未恢复事件的唯一约束：同一目标、同一事件类型最多一个未恢复事件。
+- 探测失败必须返回可展示的错误文本，不能让单个目标异常终止整轮 worker。
+- 新管理员类 API 必须继续经过 `isAuthorizedMutation`。
+- GFW 和第三方节点结果只能标注为实验性参考，不能宣称为中国三网的确定结论。
+- 新功能需要同步更新 README、API/部署文档和相关测试。
+
+## 必须执行的验证
+
+```bash
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+docker compose config -q
+docker compose up -d --build
+curl -fsS http://127.0.0.1/api/health
+```
+
+如果 `npm run typecheck` 被修改，必须同步更新本文件和 CI。部署验收还应完成一次
+“新增目标 → 立即探测 → 查询数据 → 删除测试目标”的闭环。
+
+## 当前优先级
+
+1. HTTP 精细监控：显式协议、路径、请求方法、期望状态码、超时与重试。
+2. SSL 正确性：分别呈现过期、域名不匹配、证书链不可信和自签名等状态。
+3. SQLite 自动备份、恢复演练和版本化迁移。
+4. 登录限流、管理员状态提示、令牌轮换和只读/管理权限分离。
+5. 告警渠道测试、静默时段、维护窗口和升级策略。
+6. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
+
+更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。

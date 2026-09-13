@@ -138,7 +138,7 @@ export function TargetForm({
           >
             <option value="tcp">TCP 端口探测（默认）</option>
             <option value="icmp">ICMP Ping（容器需支持 ping）</option>
-            <option value="http">HTTP 请求（443 端口走 HTTPS）</option>
+            <option value="http">HTTP 请求（443/8443/9443 端口走 HTTPS）</option>
           </select>
         </div>
         <div>

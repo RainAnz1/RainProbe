@@ -3,6 +3,7 @@ import { db, schema } from "@/lib/db";
 import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetById } from "@/lib/queries";
 import { validateTargetInput } from "@/lib/validate";
+import { resolveIncidentsForTargetSettings } from "@/lib/jobs/incidents";
 
 export const dynamic = "force-dynamic";
 
@@ -27,6 +28,7 @@ export async function PATCH(req: Request, { params }: Ctx) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
   db.update(schema.targets).set({ ...parsed.value }).where(eq(schema.targets.id, id)).run();
+  resolveIncidentsForTargetSettings(id, parsed.value);
   return Response.json({ ok: true });
 }
 

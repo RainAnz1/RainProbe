@@ -94,5 +94,11 @@ export function runMigrations(sqlite: Database.Database): void {
       ts INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_alerts_dedup_ts ON alerts_log (dedup_key, ts);
+
+    CREATE TABLE IF NOT EXISTS service_heartbeats (
+      service TEXT PRIMARY KEY,
+      ts INTEGER NOT NULL,
+      details TEXT
+    );
   `);
 }

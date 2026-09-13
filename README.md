@@ -12,6 +12,7 @@
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
 - **事件与告警**：宕机/恢复、证书临期、疑似被墙自动生成事件流，通过 Telegram / 邮件 / Webhook 通知
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
+- **运行健康**：数据库连通性与后台调度 worker 心跳可观测，Docker Compose 自动执行健康检查
 
 ## 技术栈
 
@@ -29,6 +30,7 @@ docker compose up -d --build
 ```
 
 - Web 运行在容器内 3000 端口，Caddy 反代 80/443
+- `web` 健康后才启动 `worker` 与 Caddy；总览页会显示后台调度服务的实时心跳状态
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
 - 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
 - 公网部署务必做访问控制：在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录），
@@ -95,3 +97,5 @@ GET    /api/targets/:id/routes                  三网记录
 ## 文档
 
 - 📋 [开发计划 V1](docs/development-plan.md) — 技术选型、架构、数据模型、里程碑与实施记录
+- 🧭 [后续开发路线图](docs/roadmap.md) — V1.1 至 V2 的优先级、范围与验收标准
+- 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

@@ -1,7 +1,8 @@
 import Link from "next/link";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, StatCard, StatusBadge } from "@/components/ui";
-import { formatLatency, formatUptime } from "@/lib/format";
+import { formatDuration, formatLatency, formatUptime } from "@/lib/format";
+import { getWorkerHealth } from "@/lib/health";
 import { GFW_VERDICT_LABEL, type GfwVerdict } from "@/lib/probes/classify";
 import { getTargetsWithStatus, summarize } from "@/lib/queries";
 
@@ -10,10 +11,28 @@ export const dynamic = "force-dynamic";
 export default function OverviewPage() {
   const rows = getTargetsWithStatus();
   const s = summarize(rows);
+  const worker = getWorkerHealth();
 
   return (
     <div className="space-y-6">
       <AutoRefresh seconds={60} />
+
+      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/50 px-4 py-3 text-sm">
+        <span className="text-zinc-400">后台调度服务</span>
+        <span className="flex items-center gap-2">
+          <Badge tone={worker.status === "healthy" ? "emerald" : worker.status === "stale" ? "red" : "zinc"}>
+            {worker.status === "healthy" ? "运行正常" : worker.status === "stale" ? "心跳异常" : "等待启动"}
+          </Badge>
+          {worker.lastSeenAt ? (
+            <span className="text-xs text-zinc-500">
+              最后心跳{" "}
+              {worker.ageSeconds !== null && worker.ageSeconds < 60
+                ? "刚刚"
+                : `${formatDuration(worker.ageSeconds ?? 0)}前`}
+            </span>
+          ) : null}
+        </span>
+      </div>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
         <StatCard label="监控目标" value={s.total} />
