@@ -13,6 +13,17 @@ export const targets = sqliteTable("targets", {
   checkMethod: text("check_method", { enum: ["tcp", "icmp", "http"] })
     .notNull()
     .default("tcp"),
+  /** auto | http | https；仅 HTTP 探测使用 */
+  httpScheme: text("http_scheme", { enum: ["auto", "http", "https"] })
+    .notNull()
+    .default("auto"),
+  httpPath: text("http_path").notNull().default("/"),
+  httpMethod: text("http_method", { enum: ["GET", "HEAD"] }).notNull().default("GET"),
+  httpHostHeader: text("http_host_header").notNull().default(""),
+  expectedStatusMin: integer("expected_status_min").notNull().default(200),
+  expectedStatusMax: integer("expected_status_max").notNull().default(399),
+  timeoutMs: integer("timeout_ms").notNull().default(3000),
+  retries: integer("retries").notNull().default(0),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   sslMonitor: integer("ssl_monitor", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at").notNull(),

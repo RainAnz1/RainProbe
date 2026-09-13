@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { httpSchemeForPort } from "@/lib/probes/dispatch";
+import { buildHttpProbeUrl, httpSchemeForPort } from "@/lib/probes/dispatch";
 
 test("HTTP 探测在常见 TLS 端口使用 HTTPS", () => {
   assert.equal(httpSchemeForPort(443), "https");
@@ -8,4 +8,11 @@ test("HTTP 探测在常见 TLS 端口使用 HTTPS", () => {
   assert.equal(httpSchemeForPort(9443), "https");
   assert.equal(httpSchemeForPort(80), "http");
   assert.equal(httpSchemeForPort(8080), "http");
+});
+
+test("HTTP URL 支持显式协议、非标准端口、路径和 IPv6", () => {
+  assert.equal(buildHttpProbeUrl("example.com", 443, "http", "/ready"), "http://example.com:443/ready");
+  assert.equal(buildHttpProbeUrl("example.com", 10443, "https", "/health?q=1"), "https://example.com:10443/health?q=1");
+  assert.equal(buildHttpProbeUrl("::1", 80, "http", "/"), "http://[::1]/");
+  assert.equal(buildHttpProbeUrl("example.com", 9443, "auto", "/"), "https://example.com:9443/");
 });

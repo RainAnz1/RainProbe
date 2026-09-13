@@ -6,7 +6,7 @@ export const metadata: Metadata = { title: "添加监控" };
 
 export default function NewTargetPage() {
   return (
-    <div className="mx-auto max-w-xl">
+    <div className="mx-auto max-w-2xl">
       <h1 className="mb-6 text-lg font-semibold">添加监控目标</h1>
       <TargetForm />
       <p className="mt-4 text-xs leading-relaxed text-zinc-500">

@@ -7,6 +7,8 @@
 
 - V1 核心功能已经完成：目标 CRUD、TCP/ICMP/HTTP 探测、SSL 检查、事件、告警、
   GFW 启发式检查、亚太第三方节点延迟、Dashboard、Docker Compose 部署。
+- V1.1 HTTP 精细配置已支持显式协议、路径、GET/HEAD、期望状态码、Host 请求头、
+  每目标超时与重试；旧 SQLite 数据库会幂等补列并保留已有目标。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
 - worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
@@ -42,7 +44,7 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. HTTP 精细监控：显式协议、路径、请求方法、期望状态码、超时与重试。
+1. 完成 HTTP 精细监控：错误分类展示、每目标连续成功恢复阈值。
 2. SSL 正确性：分别呈现过期、域名不匹配、证书链不可信和自签名等状态。
 3. SQLite 自动备份、恢复演练和版本化迁移。
 4. 登录限流、管理员状态提示、令牌轮换和只读/管理权限分离。

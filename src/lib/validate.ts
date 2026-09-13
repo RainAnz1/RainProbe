@@ -7,6 +7,14 @@ export interface TargetInput {
   kind: "domain" | "ip";
   groupName: string;
   checkMethod: "tcp" | "icmp" | "http";
+  httpScheme: "auto" | "http" | "https";
+  httpPath: string;
+  httpMethod: "GET" | "HEAD";
+  httpHostHeader: string;
+  expectedStatusMin: number;
+  expectedStatusMax: number;
+  timeoutMs: number;
+  retries: number;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -48,6 +56,48 @@ export function validateTargetInput(
     return { ok: false, error: "检测方式只能是 tcp / icmp / http" };
   }
 
+  const httpSchemeRaw = typeof b.httpScheme === "string" ? b.httpScheme : "auto";
+  if (httpSchemeRaw !== "auto" && httpSchemeRaw !== "http" && httpSchemeRaw !== "https") {
+    return { ok: false, error: "HTTP 协议只能是 auto / http / https" };
+  }
+
+  const httpPath = typeof b.httpPath === "string" ? b.httpPath.trim() : "/";
+  if (!httpPath.startsWith("/") || httpPath.length > 512 || /[\r\n]/.test(httpPath)) {
+    return { ok: false, error: "HTTP 路径必须以 / 开头，且不超过 512 个字符" };
+  }
+
+  const httpMethodRaw = typeof b.httpMethod === "string" ? b.httpMethod.toUpperCase() : "GET";
+  if (httpMethodRaw !== "GET" && httpMethodRaw !== "HEAD") {
+    return { ok: false, error: "HTTP 请求方法只能是 GET / HEAD" };
+  }
+
+  const httpHostHeader = typeof b.httpHostHeader === "string" ? b.httpHostHeader.trim() : "";
+  if (httpHostHeader.length > 255 || /[\r\n]/.test(httpHostHeader)) {
+    return { ok: false, error: "Host 请求头不超过 255 个字符且不能包含换行" };
+  }
+
+  const expectedStatusMin = Number(b.expectedStatusMin ?? 200);
+  const expectedStatusMax = Number(b.expectedStatusMax ?? 399);
+  if (
+    !Number.isInteger(expectedStatusMin) ||
+    !Number.isInteger(expectedStatusMax) ||
+    expectedStatusMin < 100 ||
+    expectedStatusMax > 599 ||
+    expectedStatusMin > expectedStatusMax
+  ) {
+    return { ok: false, error: "期望状态码必须是 100-599 的有效区间" };
+  }
+
+  const timeoutMs = Number(b.timeoutMs ?? 3000);
+  if (!Number.isInteger(timeoutMs) || timeoutMs < 500 || timeoutMs > 30_000) {
+    return { ok: false, error: "探测超时必须是 500-30000 毫秒的整数" };
+  }
+
+  const retries = Number(b.retries ?? 0);
+  if (!Number.isInteger(retries) || retries < 0 || retries > 3) {
+    return { ok: false, error: "重试次数必须是 0-3 的整数" };
+  }
+
   const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";
   if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
@@ -62,6 +112,14 @@ export function validateTargetInput(
       kind,
       groupName,
       checkMethod: checkMethodRaw,
+      httpScheme: httpSchemeRaw,
+      httpPath,
+      httpMethod: httpMethodRaw,
+      httpHostHeader,
+      expectedStatusMin,
+      expectedStatusMax,
+      timeoutMs,
+      retries,
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
       // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
       sslMonitor:

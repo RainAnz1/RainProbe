@@ -12,7 +12,7 @@ export default async function EditTargetPage({ params }: { params: Promise<{ id:
   if (!target) notFound();
 
   return (
-    <div className="mx-auto max-w-xl">
+    <div className="mx-auto max-w-2xl">
       <h1 className="mb-6 text-lg font-semibold">编辑：{target.name}</h1>
       <TargetForm targetId={target.id} initial={target} />
     </div>

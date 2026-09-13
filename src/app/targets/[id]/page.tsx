@@ -80,6 +80,10 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
   const sslDaysLeft = lastSsl?.daysLeft ?? null;
   const gfwVerdict = (lastGfw?.verdict ?? null) as GfwVerdict | null;
   const evidence = parseEvidence(lastGfw?.evidence ?? null);
+  const httpDescription =
+    target.checkMethod === "http"
+      ? ` · ${target.httpMethod} ${target.httpScheme.toUpperCase()} ${target.httpPath} · 期望 ${target.expectedStatusMin}-${target.expectedStatusMax}`
+      : "";
 
   return (
     <div className="space-y-6">
@@ -98,6 +102,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
       </div>
       <div className="font-mono text-sm text-zinc-500">
         {target.host}:{target.port} · {target.checkMethod.toUpperCase()}
+        {httpDescription} · 超时 {target.timeoutMs}ms · 重试 {target.retries} 次
       </div>
 
       <LatencyChart targetId={target.id} />

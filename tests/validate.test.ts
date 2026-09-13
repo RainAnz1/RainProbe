@@ -32,8 +32,47 @@ test("validate: 缺省值", () => {
   assert.ok(r.ok);
   assert.equal(r.value.port, 443);
   assert.equal(r.value.checkMethod, "tcp");
+  assert.equal(r.value.httpScheme, "auto");
+  assert.equal(r.value.httpPath, "/");
+  assert.equal(r.value.httpMethod, "GET");
+  assert.equal(r.value.httpHostHeader, "");
+  assert.equal(r.value.expectedStatusMin, 200);
+  assert.equal(r.value.expectedStatusMax, 399);
+  assert.equal(r.value.timeoutMs, 3000);
+  assert.equal(r.value.retries, 0);
   assert.equal(r.value.enabled, true);
   assert.equal(r.value.sslMonitor, true);
+});
+
+test("validate: HTTP 精细配置", () => {
+  const r = validateTargetInput({
+    name: "health",
+    host: "example.com",
+    port: 10443,
+    checkMethod: "http",
+    httpScheme: "https",
+    httpPath: "/health?full=1",
+    httpMethod: "head",
+    httpHostHeader: "app.example.com",
+    expectedStatusMin: 200,
+    expectedStatusMax: 299,
+    timeoutMs: 5000,
+    retries: 2,
+  });
+  assert.ok(r.ok);
+  assert.equal(r.value.httpMethod, "HEAD");
+  assert.equal(r.value.httpPath, "/health?full=1");
+});
+
+test("validate: 拒绝非法 HTTP 配置", () => {
+  const base = { name: "a", host: "example.com", checkMethod: "http" };
+  assert.ok(!validateTargetInput({ ...base, httpScheme: "ftp" }).ok);
+  assert.ok(!validateTargetInput({ ...base, httpPath: "health" }).ok);
+  assert.ok(!validateTargetInput({ ...base, httpMethod: "POST" }).ok);
+  assert.ok(!validateTargetInput({ ...base, httpHostHeader: "good\r\nX-Bad: 1" }).ok);
+  assert.ok(!validateTargetInput({ ...base, expectedStatusMin: 400, expectedStatusMax: 299 }).ok);
+  assert.ok(!validateTargetInput({ ...base, timeoutMs: 499 }).ok);
+  assert.ok(!validateTargetInput({ ...base, retries: 4 }).ok);
 });
 
 test("validate: 非对象请求体", () => {

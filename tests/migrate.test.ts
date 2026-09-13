@@ -1,0 +1,62 @@
+import assert from "node:assert/strict";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import path from "node:path";
+import { test } from "node:test";
+import Database from "better-sqlite3";
+import { runMigrations } from "@/lib/db/migrate";
+
+test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "server-ssl-migrate-"));
+  const sqlite = new Database(path.join(dir, "old.db"));
+  try {
+    sqlite.exec(`
+      CREATE TABLE targets (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        name TEXT NOT NULL,
+        host TEXT NOT NULL,
+        port INTEGER NOT NULL DEFAULT 443,
+        kind TEXT NOT NULL DEFAULT 'domain',
+        group_name TEXT NOT NULL DEFAULT '',
+        check_method TEXT NOT NULL DEFAULT 'tcp',
+        enabled INTEGER NOT NULL DEFAULT 1,
+        ssl_monitor INTEGER NOT NULL DEFAULT 1,
+        created_at INTEGER NOT NULL
+      );
+      INSERT INTO targets (name, host, created_at) VALUES ('legacy', 'example.com', 1);
+    `);
+
+    runMigrations(sqlite);
+    runMigrations(sqlite);
+
+    const columns = sqlite.pragma("table_info(targets)") as Array<{ name: string }>;
+    const names = new Set(columns.map((column) => column.name));
+    for (const name of [
+      "http_scheme",
+      "http_path",
+      "http_method",
+      "http_host_header",
+      "expected_status_min",
+      "expected_status_max",
+      "timeout_ms",
+      "retries",
+    ]) {
+      assert.ok(names.has(name), `缺少迁移列 ${name}`);
+    }
+
+    const row = sqlite.prepare("SELECT * FROM targets WHERE name = 'legacy'").get() as Record<
+      string,
+      unknown
+    >;
+    assert.equal(row.http_scheme, "auto");
+    assert.equal(row.http_path, "/");
+    assert.equal(row.http_method, "GET");
+    assert.equal(row.expected_status_min, 200);
+    assert.equal(row.expected_status_max, 399);
+    assert.equal(row.timeout_ms, 3000);
+    assert.equal(row.retries, 0);
+  } finally {
+    sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

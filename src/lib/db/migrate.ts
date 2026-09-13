@@ -14,6 +14,14 @@ export function runMigrations(sqlite: Database.Database): void {
       kind TEXT NOT NULL DEFAULT 'domain',
       group_name TEXT NOT NULL DEFAULT '',
       check_method TEXT NOT NULL DEFAULT 'tcp',
+      http_scheme TEXT NOT NULL DEFAULT 'auto',
+      http_path TEXT NOT NULL DEFAULT '/',
+      http_method TEXT NOT NULL DEFAULT 'GET',
+      http_host_header TEXT NOT NULL DEFAULT '',
+      expected_status_min INTEGER NOT NULL DEFAULT 200,
+      expected_status_max INTEGER NOT NULL DEFAULT 399,
+      timeout_ms INTEGER NOT NULL DEFAULT 3000,
+      retries INTEGER NOT NULL DEFAULT 0,
       enabled INTEGER NOT NULL DEFAULT 1,
       ssl_monitor INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL
@@ -101,4 +109,24 @@ export function runMigrations(sqlite: Database.Database): void {
       details TEXT
     );
   `);
+
+  // CREATE TABLE IF NOT EXISTS 不会给历史数据库补列；逐列检测以兼容已有 V1 数据。
+  const targetColumns = new Set(
+    (sqlite.pragma("table_info(targets)") as Array<{ name: string }>).map((column) => column.name),
+  );
+  const additions: Array<[string, string]> = [
+    ["http_scheme", "TEXT NOT NULL DEFAULT 'auto'"],
+    ["http_path", "TEXT NOT NULL DEFAULT '/'"],
+    ["http_method", "TEXT NOT NULL DEFAULT 'GET'"],
+    ["http_host_header", "TEXT NOT NULL DEFAULT ''"],
+    ["expected_status_min", "INTEGER NOT NULL DEFAULT 200"],
+    ["expected_status_max", "INTEGER NOT NULL DEFAULT 399"],
+    ["timeout_ms", "INTEGER NOT NULL DEFAULT 3000"],
+    ["retries", "INTEGER NOT NULL DEFAULT 0"],
+  ];
+  for (const [name, definition] of additions) {
+    if (!targetColumns.has(name)) {
+      sqlite.exec(`ALTER TABLE targets ADD COLUMN ${name} ${definition}`);
+    }
+  }
 }

@@ -9,6 +9,14 @@ export interface TargetFormValues {
   port: number;
   groupName: string;
   checkMethod: "tcp" | "icmp" | "http";
+  httpScheme: "auto" | "http" | "https";
+  httpPath: string;
+  httpMethod: "GET" | "HEAD";
+  httpHostHeader: string;
+  expectedStatusMin: number;
+  expectedStatusMax: number;
+  timeoutMs: number;
+  retries: number;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -28,6 +36,22 @@ export function TargetForm({
   const [checkMethod, setCheckMethod] = useState<TargetFormValues["checkMethod"]>(
     initial?.checkMethod ?? "tcp",
   );
+  const [httpScheme, setHttpScheme] = useState<TargetFormValues["httpScheme"]>(
+    initial?.httpScheme ?? "auto",
+  );
+  const [httpPath, setHttpPath] = useState(initial?.httpPath ?? "/");
+  const [httpMethod, setHttpMethod] = useState<TargetFormValues["httpMethod"]>(
+    initial?.httpMethod ?? "GET",
+  );
+  const [httpHostHeader, setHttpHostHeader] = useState(initial?.httpHostHeader ?? "");
+  const [expectedStatusMin, setExpectedStatusMin] = useState(
+    String(initial?.expectedStatusMin ?? 200),
+  );
+  const [expectedStatusMax, setExpectedStatusMax] = useState(
+    String(initial?.expectedStatusMax ?? 399),
+  );
+  const [timeoutMs, setTimeoutMs] = useState(String(initial?.timeoutMs ?? 3000));
+  const [retries, setRetries] = useState(String(initial?.retries ?? 0));
   const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
   const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
@@ -60,6 +84,14 @@ export function TargetForm({
           port: Number(port),
           groupName,
           checkMethod,
+          httpScheme,
+          httpPath,
+          httpMethod,
+          httpHostHeader,
+          expectedStatusMin: Number(expectedStatusMin),
+          expectedStatusMax: Number(expectedStatusMax),
+          timeoutMs: Number(timeoutMs),
+          retries: Number(retries),
           enabled,
           sslMonitor,
         }),
@@ -138,7 +170,7 @@ export function TargetForm({
           >
             <option value="tcp">TCP 端口探测（默认）</option>
             <option value="icmp">ICMP Ping（容器需支持 ping）</option>
-            <option value="http">HTTP 请求（443/8443/9443 端口走 HTTPS）</option>
+            <option value="http">HTTP 请求（协议、路径和状态码可配置）</option>
           </select>
         </div>
         <div>
@@ -153,6 +185,136 @@ export function TargetForm({
             placeholder="例如：生产环境"
             maxLength={32}
           />
+        </div>
+      </div>
+
+      {checkMethod === "http" ? (
+        <div className="space-y-4 rounded-lg border border-zinc-800 bg-zinc-950/40 p-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="label" htmlFor="tf-http-scheme">
+                HTTP 协议
+              </label>
+              <select
+                id="tf-http-scheme"
+                className="input"
+                value={httpScheme}
+                onChange={(e) => setHttpScheme(e.target.value as TargetFormValues["httpScheme"])}
+              >
+                <option value="auto">自动（按端口）</option>
+                <option value="http">HTTP</option>
+                <option value="https">HTTPS</option>
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="tf-http-method">
+                请求方法
+              </label>
+              <select
+                id="tf-http-method"
+                className="input"
+                value={httpMethod}
+                onChange={(e) => setHttpMethod(e.target.value as TargetFormValues["httpMethod"])}
+              >
+                <option value="GET">GET</option>
+                <option value="HEAD">HEAD</option>
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="tf-http-path">
+                请求路径
+              </label>
+              <input
+                id="tf-http-path"
+                className="input font-mono"
+                value={httpPath}
+                onChange={(e) => setHttpPath(e.target.value)}
+                placeholder="/health"
+                maxLength={512}
+                required
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+            <div>
+              <label className="label" htmlFor="tf-http-status-min">
+                最小状态码
+              </label>
+              <input
+                id="tf-http-status-min"
+                className="input font-mono"
+                value={expectedStatusMin}
+                onChange={(e) => setExpectedStatusMin(e.target.value)}
+                type="number"
+                min={100}
+                max={599}
+                required
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="tf-http-status-max">
+                最大状态码
+              </label>
+              <input
+                id="tf-http-status-max"
+                className="input font-mono"
+                value={expectedStatusMax}
+                onChange={(e) => setExpectedStatusMax(e.target.value)}
+                type="number"
+                min={100}
+                max={599}
+                required
+              />
+            </div>
+            <div>
+              <label className="label" htmlFor="tf-http-host">
+                Host 请求头（可选）
+              </label>
+              <input
+                id="tf-http-host"
+                className="input font-mono"
+                value={httpHostHeader}
+                onChange={(e) => setHttpHostHeader(e.target.value)}
+                placeholder="app.example.com"
+                maxLength={255}
+              />
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <div>
+          <label className="label" htmlFor="tf-timeout">
+            单次超时（毫秒）
+          </label>
+          <input
+            id="tf-timeout"
+            className="input font-mono"
+            value={timeoutMs}
+            onChange={(e) => setTimeoutMs(e.target.value)}
+            type="number"
+            min={500}
+            max={30000}
+            step={100}
+            required
+          />
+        </div>
+        <div>
+          <label className="label" htmlFor="tf-retries">
+            失败重试次数
+          </label>
+          <select
+            id="tf-retries"
+            className="input"
+            value={retries}
+            onChange={(e) => setRetries(e.target.value)}
+          >
+            <option value="0">不重试</option>
+            <option value="1">1 次</option>
+            <option value="2">2 次</option>
+            <option value="3">3 次</option>
+          </select>
         </div>
       </div>
 
