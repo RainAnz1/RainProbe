@@ -19,8 +19,18 @@ export interface TargetWithStatus {
 /** 连续失败次数达到该值判定为 down 并触发告警 */
 export const DOWN_THRESHOLD = 3;
 
-export function statusFromRecentProbes(recent: { ok: boolean }[]): TargetStatus {
+export function statusFromRecentProbes(
+  recent: { ok: boolean }[],
+  recoveryThreshold = 1,
+  hasOpenDownIncident = false,
+): TargetStatus {
   if (recent.length === 0) return "pending";
+  if (hasOpenDownIncident) {
+    const successCount = recent.findIndex((probe) => !probe.ok);
+    const leadingSuccesses = successCount === -1 ? recent.length : successCount;
+    if (leadingSuccesses >= recoveryThreshold) return "up";
+    return recent[0].ok ? "degraded" : "down";
+  }
   if (recent[0].ok) return "up";
   if (recent.length >= DOWN_THRESHOLD && recent.every((r) => !r.ok)) return "down";
   return "degraded";
@@ -45,7 +55,7 @@ export function getTargetsWithStatus(): TargetWithStatus[] {
       .from(schema.probeResults)
       .where(eq(schema.probeResults.targetId, t.id))
       .orderBy(desc(schema.probeResults.ts))
-      .limit(DOWN_THRESHOLD)
+      .limit(Math.max(DOWN_THRESHOLD, t.recoveryThreshold))
       .all();
     const dayProbes = db
       .select({ ok: schema.probeResults.ok })
@@ -72,7 +82,12 @@ export function getTargetsWithStatus(): TargetWithStatus[] {
       .where(and(eq(schema.incidents.targetId, t.id), isNull(schema.incidents.resolvedAt)))
       .all();
 
-    const status = statusFromRecentProbes(recent);
+    const hasOpenDownIncident = openIncidents.some((incident) => incident.kind === "down");
+    const status = statusFromRecentProbes(
+      recent,
+      t.recoveryThreshold,
+      hasOpenDownIncident,
+    );
     const okCount = dayProbes.reduce((s, p) => s + (p.ok ? 1 : 0), 0);
     const last = recent[0];
 

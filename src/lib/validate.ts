@@ -15,6 +15,7 @@ export interface TargetInput {
   expectedStatusMax: number;
   timeoutMs: number;
   retries: number;
+  recoveryThreshold: number;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -98,6 +99,11 @@ export function validateTargetInput(
     return { ok: false, error: "重试次数必须是 0-3 的整数" };
   }
 
+  const recoveryThreshold = Number(b.recoveryThreshold ?? 1);
+  if (!Number.isInteger(recoveryThreshold) || recoveryThreshold < 1 || recoveryThreshold > 10) {
+    return { ok: false, error: "连续成功恢复阈值必须是 1-10 的整数" };
+  }
+
   const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";
   if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
@@ -120,6 +126,7 @@ export function validateTargetInput(
       expectedStatusMax,
       timeoutMs,
       retries,
+      recoveryThreshold,
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
       // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
       sslMonitor:

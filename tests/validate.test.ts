@@ -40,6 +40,7 @@ test("validate: 缺省值", () => {
   assert.equal(r.value.expectedStatusMax, 399);
   assert.equal(r.value.timeoutMs, 3000);
   assert.equal(r.value.retries, 0);
+  assert.equal(r.value.recoveryThreshold, 1);
   assert.equal(r.value.enabled, true);
   assert.equal(r.value.sslMonitor, true);
 });
@@ -58,10 +59,12 @@ test("validate: HTTP 精细配置", () => {
     expectedStatusMax: 299,
     timeoutMs: 5000,
     retries: 2,
+    recoveryThreshold: 3,
   });
   assert.ok(r.ok);
   assert.equal(r.value.httpMethod, "HEAD");
   assert.equal(r.value.httpPath, "/health?full=1");
+  assert.equal(r.value.recoveryThreshold, 3);
 });
 
 test("validate: 拒绝非法 HTTP 配置", () => {
@@ -73,6 +76,8 @@ test("validate: 拒绝非法 HTTP 配置", () => {
   assert.ok(!validateTargetInput({ ...base, expectedStatusMin: 400, expectedStatusMax: 299 }).ok);
   assert.ok(!validateTargetInput({ ...base, timeoutMs: 499 }).ok);
   assert.ok(!validateTargetInput({ ...base, retries: 4 }).ok);
+  assert.ok(!validateTargetInput({ ...base, recoveryThreshold: 0 }).ok);
+  assert.ok(!validateTargetInput({ ...base, recoveryThreshold: 11 }).ok);
 });
 
 test("validate: 非对象请求体", () => {

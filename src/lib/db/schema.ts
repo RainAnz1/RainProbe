@@ -24,6 +24,7 @@ export const targets = sqliteTable("targets", {
   expectedStatusMax: integer("expected_status_max").notNull().default(399),
   timeoutMs: integer("timeout_ms").notNull().default(3000),
   retries: integer("retries").notNull().default(0),
+  recoveryThreshold: integer("recovery_threshold").notNull().default(1),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   sslMonitor: integer("ssl_monitor", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at").notNull(),
@@ -43,6 +44,9 @@ export const probeResults = sqliteTable(
     ok: integer("ok", { mode: "boolean" }).notNull(),
     latencyMs: integer("latency_ms"),
     error: text("error"),
+    errorKind: text("error_kind", {
+      enum: ["dns", "timeout", "connection_refused", "tls", "http_status", "network", "unknown"],
+    }),
   },
   (t) => [index("idx_probe_target_ts").on(t.targetId, t.ts)],
 );

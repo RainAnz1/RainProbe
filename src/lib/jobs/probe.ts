@@ -1,8 +1,11 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { errorText } from "@/lib/errors";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
+import { classifyProbeError } from "@/lib/probes/probe-error";
+import type { PingOutcome } from "@/lib/probes/tcp";
 import { sendAlert } from "@/lib/alerts";
 
 const PROBE_CONCURRENCY = 8;
@@ -18,11 +21,12 @@ export async function runProbeCycle(): Promise<void> {
 
   await mapWithConcurrency(list, PROBE_CONCURRENCY, async (target) => {
     const ts = Math.floor(Date.now() / 1000);
-    let outcome;
+    let outcome: PingOutcome;
     try {
       outcome = await runProbeForTarget(target);
     } catch (err) {
-      outcome = { ok: false, latencyMs: null, error: errorText(err) };
+      const error = errorText(err);
+      outcome = { ok: false, latencyMs: null, error, errorKind: classifyProbeError(error) };
     }
     db.insert(schema.probeResults)
       .values({
@@ -32,6 +36,7 @@ export async function runProbeCycle(): Promise<void> {
         ok: outcome.ok,
         latencyMs: outcome.latencyMs,
         error: outcome.error ?? null,
+        errorKind: outcome.ok ? null : (outcome.errorKind ?? classifyProbeError(outcome.error)),
       })
       .run();
   });
@@ -50,62 +55,70 @@ export async function reconcileDownIncidents(): Promise<void> {
     .from(schema.targets)
     .where(eq(schema.targets.enabled, true))
     .all();
-  const now = Math.floor(Date.now() / 1000);
-
   for (const target of list) {
-    const recent = db
-      .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
-      .from(schema.probeResults)
-      .where(eq(schema.probeResults.targetId, target.id))
-      .orderBy(desc(schema.probeResults.ts))
-      .limit(3)
-      .all();
-    const isDown = recent.length >= 3 && recent.every((r) => !r.ok);
-    const open = db
-      .select()
-      .from(schema.incidents)
-      .where(
-        and(
-          eq(schema.incidents.targetId, target.id),
-          eq(schema.incidents.kind, "down"),
-          isNull(schema.incidents.resolvedAt),
-        ),
-      )
-      .get();
+    await reconcileDownIncident(target);
+  }
+}
 
-    if (isDown) {
-      let incidentId = open?.id;
-      if (!incidentId) {
-        const lastError = recent.find((r) => r.error)?.error ?? null;
-        const result = db
-          .insert(schema.incidents)
-          .values({
-            targetId: target.id,
-            kind: "down",
-            summary: lastError ?? "连续 3 次探测失败",
-            startedAt: now,
-          })
-          .run();
-        incidentId = Number(result.lastInsertRowid);
-      }
+/** 只刷新一个目标，供“立即探测”接口使用，避免扫描和告警其他目标。 */
+export async function reconcileDownIncident(target: Target): Promise<void> {
+  const now = Math.floor(Date.now() / 1000);
+  const recentLimit = Math.max(3, target.recoveryThreshold);
+  const recent = db
+    .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
+    .from(schema.probeResults)
+    .where(eq(schema.probeResults.targetId, target.id))
+    .orderBy(desc(schema.probeResults.ts))
+    .limit(recentLimit)
+    .all();
+  const isDown = recent.length >= 3 && recent.slice(0, 3).every((r) => !r.ok);
+  const hasRecovered =
+    recent.length >= target.recoveryThreshold &&
+    recent.slice(0, target.recoveryThreshold).every((r) => r.ok);
+  const open = db
+    .select()
+    .from(schema.incidents)
+    .where(
+      and(
+        eq(schema.incidents.targetId, target.id),
+        eq(schema.incidents.kind, "down"),
+        isNull(schema.incidents.resolvedAt),
+      ),
+    )
+    .get();
+
+  if (isDown) {
+    let incidentId = open?.id;
+    if (!incidentId) {
       const lastError = recent.find((r) => r.error)?.error ?? null;
-      await sendAlert({
-        title: `🔴 ${target.name} 不可用`,
-        body: `${target.host}:${target.port} 连续 3 次探测失败${lastError ? `：${lastError}` : ""}`,
-        dedupKey: `down:open:${incidentId}`,
-        dedupWindowSec: 30 * 86_400,
-      });
-    } else if (open && recent[0]?.ok) {
-      db.update(schema.incidents)
-        .set({ resolvedAt: now })
-        .where(eq(schema.incidents.id, open.id))
+      const result = db
+        .insert(schema.incidents)
+        .values({
+          targetId: target.id,
+          kind: "down",
+          summary: lastError ?? "连续 3 次探测失败",
+          startedAt: now,
+        })
         .run();
-      await sendAlert({
-        title: `🟢 ${target.name} 已恢复`,
-        body: `${target.host}:${target.port} 恢复可达，本次故障持续 ${Math.max(1, Math.round((now - open.startedAt) / 60))} 分钟`,
-        dedupKey: `down:resolved:${open.id}`,
-        dedupWindowSec: 3600,
-      });
+      incidentId = Number(result.lastInsertRowid);
     }
+    const lastError = recent.find((r) => r.error)?.error ?? null;
+    await sendAlert({
+      title: `🔴 ${target.name} 不可用`,
+      body: `${target.host}:${target.port} 连续 3 次探测失败${lastError ? `：${lastError}` : ""}`,
+      dedupKey: `down:open:${incidentId}`,
+      dedupWindowSec: 30 * 86_400,
+    });
+  } else if (open && hasRecovered) {
+    db.update(schema.incidents)
+      .set({ resolvedAt: now })
+      .where(eq(schema.incidents.id, open.id))
+      .run();
+    await sendAlert({
+      title: `🟢 ${target.name} 已恢复`,
+      body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次故障持续 ${Math.max(1, Math.round((now - open.startedAt) / 60))} 分钟`,
+      dedupKey: `down:resolved:${open.id}`,
+      dedupWindowSec: 3600,
+    });
   }
 }

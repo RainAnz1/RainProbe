@@ -8,8 +8,13 @@ import { Badge, Card, StatusBadge } from "@/components/ui";
 import { db, schema } from "@/lib/db";
 import { formatDateTime, formatLatency } from "@/lib/format";
 import { DOWN_THRESHOLD, getTargetById, statusFromRecentProbes } from "@/lib/queries";
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNull } from "drizzle-orm";
 import { GFW_VERDICT_LABEL, type GfwItem, type GfwVerdict } from "@/lib/probes/classify";
+import {
+  classifyProbeError,
+  PROBE_ERROR_LABELS,
+  type ProbeErrorKind,
+} from "@/lib/probes/probe-error";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "监控详情" };
@@ -36,9 +41,8 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
     .from(schema.probeResults)
     .where(eq(schema.probeResults.targetId, id))
     .orderBy(desc(schema.probeResults.ts))
-    .limit(DOWN_THRESHOLD)
+    .limit(Math.max(10, target.recoveryThreshold, DOWN_THRESHOLD))
     .all();
-  const status = statusFromRecentProbes(recent);
 
   const lastSsl = db
     .select()
@@ -68,6 +72,24 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
     .orderBy(desc(schema.incidents.startedAt))
     .limit(10)
     .all();
+  const hasOpenDownIncident = Boolean(
+    db
+      .select({ id: schema.incidents.id })
+      .from(schema.incidents)
+      .where(
+        and(
+          eq(schema.incidents.targetId, id),
+          eq(schema.incidents.kind, "down"),
+          isNull(schema.incidents.resolvedAt),
+        ),
+      )
+      .get(),
+  );
+  const status = statusFromRecentProbes(
+    recent,
+    target.recoveryThreshold,
+    hasOpenDownIncident,
+  );
 
   // 每个节点只保留最新一条
   const seenNodes = new Set<string>();
@@ -102,10 +124,47 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
       </div>
       <div className="font-mono text-sm text-zinc-500">
         {target.host}:{target.port} · {target.checkMethod.toUpperCase()}
-        {httpDescription} · 超时 {target.timeoutMs}ms · 重试 {target.retries} 次
+        {httpDescription} · 超时 {target.timeoutMs}ms · 重试 {target.retries} 次 · 恢复阈值{" "}
+        {target.recoveryThreshold} 次
       </div>
 
       <LatencyChart targetId={target.id} />
+
+      <Card title="最近探测诊断" extra={<span className="text-xs text-zinc-500">最近 {recent.length} 次</span>}>
+        {recent.length === 0 ? (
+          <p className="text-sm text-zinc-500">暂无探测数据。</p>
+        ) : (
+          <ul className="divide-y divide-zinc-800/70">
+            {recent.map((probe) => {
+              const errorKind = probe.ok
+                ? null
+                : ((probe.errorKind ?? classifyProbeError(probe.error)) as ProbeErrorKind);
+              return (
+                <li
+                  key={probe.id}
+                  className="flex flex-wrap items-start justify-between gap-3 py-2.5 first:pt-0 last:pb-0"
+                >
+                  <span>
+                    <span className="font-mono text-xs text-zinc-500">
+                      {formatDateTime(probe.ts)} · {probe.method.toUpperCase()}
+                    </span>
+                    {!probe.ok && probe.error ? (
+                      <span className="mt-1 block max-w-3xl break-words font-mono text-xs text-zinc-400">
+                        {probe.error}
+                      </span>
+                    ) : null}
+                  </span>
+                  {probe.ok ? (
+                    <Badge tone="emerald">正常 · {formatLatency(probe.latencyMs)}</Badge>
+                  ) : (
+                    <Badge tone="red">{PROBE_ERROR_LABELS[errorKind ?? "unknown"]}</Badge>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </Card>
 
       <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
         <Card

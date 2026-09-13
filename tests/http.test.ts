@@ -76,6 +76,7 @@ test("目标探测按配置重试并可在后续尝试恢复", async () => {
       expectedStatusMax: 299,
       timeoutMs: 1000,
       retries: 1,
+      recoveryThreshold: 1,
       enabled: true,
       sslMonitor: false,
       createdAt: 1,

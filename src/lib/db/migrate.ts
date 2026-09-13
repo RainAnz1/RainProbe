@@ -22,6 +22,7 @@ export function runMigrations(sqlite: Database.Database): void {
       expected_status_max INTEGER NOT NULL DEFAULT 399,
       timeout_ms INTEGER NOT NULL DEFAULT 3000,
       retries INTEGER NOT NULL DEFAULT 0,
+      recovery_threshold INTEGER NOT NULL DEFAULT 1,
       enabled INTEGER NOT NULL DEFAULT 1,
       ssl_monitor INTEGER NOT NULL DEFAULT 1,
       created_at INTEGER NOT NULL
@@ -34,7 +35,8 @@ export function runMigrations(sqlite: Database.Database): void {
       method TEXT NOT NULL,
       ok INTEGER NOT NULL,
       latency_ms INTEGER,
-      error TEXT
+      error TEXT,
+      error_kind TEXT
     );
     CREATE INDEX IF NOT EXISTS idx_probe_target_ts ON probe_results (target_id, ts);
 
@@ -123,10 +125,20 @@ export function runMigrations(sqlite: Database.Database): void {
     ["expected_status_max", "INTEGER NOT NULL DEFAULT 399"],
     ["timeout_ms", "INTEGER NOT NULL DEFAULT 3000"],
     ["retries", "INTEGER NOT NULL DEFAULT 0"],
+    ["recovery_threshold", "INTEGER NOT NULL DEFAULT 1"],
   ];
   for (const [name, definition] of additions) {
     if (!targetColumns.has(name)) {
       sqlite.exec(`ALTER TABLE targets ADD COLUMN ${name} ${definition}`);
     }
+  }
+
+  const probeColumns = new Set(
+    (sqlite.pragma("table_info(probe_results)") as Array<{ name: string }>).map(
+      (column) => column.name,
+    ),
+  );
+  if (!probeColumns.has("error_kind")) {
+    sqlite.exec("ALTER TABLE probe_results ADD COLUMN error_kind TEXT");
   }
 }

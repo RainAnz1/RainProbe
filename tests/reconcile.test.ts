@@ -15,15 +15,17 @@ type ProbeModule = typeof import("@/lib/jobs/probe");
 let db: DbModule["db"];
 let schema: DbModule["schema"];
 let reconcileDownIncidents: ProbeModule["reconcileDownIncidents"];
+let statusFromRecentProbes: typeof import("@/lib/queries")["statusFromRecentProbes"];
 
 before(async () => {
   const dbMod = await import("@/lib/db");
   db = dbMod.db;
   schema = dbMod.schema;
   reconcileDownIncidents = (await import("@/lib/jobs/probe")).reconcileDownIncidents;
+  statusFromRecentProbes = (await import("@/lib/queries")).statusFromRecentProbes;
 });
 
-function insertTarget(enabled: boolean, name: string): number {
+function insertTarget(enabled: boolean, name: string, recoveryThreshold = 1): number {
   const now = Math.floor(Date.now() / 1000);
   const r = db
     .insert(schema.targets)
@@ -34,6 +36,7 @@ function insertTarget(enabled: boolean, name: string): number {
       kind: "domain",
       groupName: "",
       checkMethod: "tcp",
+      recoveryThreshold,
       enabled,
       sslMonitor: true,
       createdAt: now,
@@ -91,6 +94,33 @@ test("两次失败不触发宕机（阈值为连续 3 次）", async () => {
   await reconcileDownIncidents();
 
   assert.equal(openIncidents(id).length, 0);
+});
+
+test("宕机事件达到目标连续成功阈值后才恢复", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = insertTarget(true, "recovery-threshold", 3);
+  insertProbe(id, now - 30, false);
+  insertProbe(id, now - 20, false);
+  insertProbe(id, now - 10, false);
+  await reconcileDownIncidents();
+
+  insertProbe(id, now, true);
+  await reconcileDownIncidents();
+  assert.equal(openIncidents(id)[0].resolvedAt, null);
+
+  insertProbe(id, now + 1, true);
+  await reconcileDownIncidents();
+  assert.equal(openIncidents(id)[0].resolvedAt, null);
+
+  insertProbe(id, now + 2, true);
+  await reconcileDownIncidents();
+  assert.ok(openIncidents(id)[0].resolvedAt !== null);
+});
+
+test("状态在恢复阈值满足前显示为不稳定", () => {
+  assert.equal(statusFromRecentProbes([{ ok: true }, { ok: false }], 3, true), "degraded");
+  assert.equal(statusFromRecentProbes([{ ok: true }, { ok: true }, { ok: true }], 3, true), "up");
+  assert.equal(statusFromRecentProbes([{ ok: false }], 3, true), "down");
 });
 
 test("已停用目标不参与事件判定", async () => {

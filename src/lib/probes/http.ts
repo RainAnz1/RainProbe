@@ -1,6 +1,7 @@
 import http from "node:http";
 import https from "node:https";
 import { errorText } from "@/lib/errors";
+import { classifyProbeError } from "./probe-error";
 import type { PingOutcome } from "./tcp";
 
 export interface HttpCheckOptions {
@@ -72,8 +73,10 @@ export async function httpCheck(
       ok: false,
       latencyMs,
       error: `HTTP ${status}（期望 ${expectedStatusMin}-${expectedStatusMax}）`,
+      errorKind: "http_status",
     };
   } catch (err) {
-    return { ok: false, latencyMs: null, error: errorText(err) };
+    const error = errorText(err);
+    return { ok: false, latencyMs: null, error, errorKind: classifyProbeError(error) };
   }
 }

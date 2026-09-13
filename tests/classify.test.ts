@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classifyGfw, parseIcmpLatencyMs } from "@/lib/probes/classify";
+import { classifyProbeError } from "@/lib/probes/probe-error";
 
 test("classifyGfw: 任一探测成功即 ok", () => {
   assert.equal(
@@ -57,4 +58,14 @@ test("parseIcmpLatencyMs: linux iputils 格式", () => {
 
 test("parseIcmpLatencyMs: 无匹配返回 null", () => {
   assert.equal(parseIcmpLatencyMs("Request timeout for icmp_seq 0"), null);
+});
+
+test("classifyProbeError: 常见探测错误分类", () => {
+  assert.equal(classifyProbeError("getaddrinfo ENOTFOUND missing.example"), "dns");
+  assert.equal(classifyProbeError("connect ETIMEDOUT 1.2.3.4:443"), "timeout");
+  assert.equal(classifyProbeError("connect ECONNREFUSED 1.2.3.4:80"), "connection_refused");
+  assert.equal(classifyProbeError("self-signed certificate"), "tls");
+  assert.equal(classifyProbeError("HTTP 503（期望 200-299）"), "http_status");
+  assert.equal(classifyProbeError("connect ENETUNREACH"), "network");
+  assert.equal(classifyProbeError("unexpected failure"), "unknown");
 });

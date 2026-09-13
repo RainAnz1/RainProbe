@@ -23,6 +23,15 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
         ssl_monitor INTEGER NOT NULL DEFAULT 1,
         created_at INTEGER NOT NULL
       );
+      CREATE TABLE probe_results (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+        ts INTEGER NOT NULL,
+        method TEXT NOT NULL,
+        ok INTEGER NOT NULL,
+        latency_ms INTEGER,
+        error TEXT
+      );
       INSERT INTO targets (name, host, created_at) VALUES ('legacy', 'example.com', 1);
     `);
 
@@ -40,6 +49,7 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
       "expected_status_max",
       "timeout_ms",
       "retries",
+      "recovery_threshold",
     ]) {
       assert.ok(names.has(name), `缺少迁移列 ${name}`);
     }
@@ -55,6 +65,10 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     assert.equal(row.expected_status_max, 399);
     assert.equal(row.timeout_ms, 3000);
     assert.equal(row.retries, 0);
+    assert.equal(row.recovery_threshold, 1);
+
+    const probeColumns = sqlite.pragma("table_info(probe_results)") as Array<{ name: string }>;
+    assert.ok(probeColumns.some((column) => column.name === "error_kind"));
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

@@ -1,9 +1,11 @@
 import net from "node:net";
+import { classifyProbeError, type ProbeErrorKind } from "./probe-error";
 
 export interface PingOutcome {
   ok: boolean;
   latencyMs: number | null;
   error?: string;
+  errorKind?: ProbeErrorKind;
 }
 
 /** TCP 握手耗时（tcping） */
@@ -16,7 +18,12 @@ export function tcpPing(host: string, port: number, timeoutMs = 3000): Promise<P
       if (settled) return;
       settled = true;
       socket.destroy();
-      resolve({ ok, latencyMs: ok ? Date.now() - start : null, error });
+      resolve({
+        ok,
+        latencyMs: ok ? Date.now() - start : null,
+        error,
+        errorKind: ok ? undefined : classifyProbeError(error),
+      });
     };
     socket.setTimeout(timeoutMs);
     socket.on("connect", () => done(true));

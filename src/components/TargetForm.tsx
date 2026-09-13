@@ -17,6 +17,7 @@ export interface TargetFormValues {
   expectedStatusMax: number;
   timeoutMs: number;
   retries: number;
+  recoveryThreshold: number;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -52,6 +53,9 @@ export function TargetForm({
   );
   const [timeoutMs, setTimeoutMs] = useState(String(initial?.timeoutMs ?? 3000));
   const [retries, setRetries] = useState(String(initial?.retries ?? 0));
+  const [recoveryThreshold, setRecoveryThreshold] = useState(
+    String(initial?.recoveryThreshold ?? 1),
+  );
   const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
   const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
@@ -92,6 +96,7 @@ export function TargetForm({
           expectedStatusMax: Number(expectedStatusMax),
           timeoutMs: Number(timeoutMs),
           retries: Number(retries),
+          recoveryThreshold: Number(recoveryThreshold),
           enabled,
           sslMonitor,
         }),
@@ -283,7 +288,7 @@ export function TargetForm({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="tf-timeout">
             单次超时（毫秒）
@@ -315,6 +320,21 @@ export function TargetForm({
             <option value="2">2 次</option>
             <option value="3">3 次</option>
           </select>
+        </div>
+        <div>
+          <label className="label" htmlFor="tf-recovery-threshold">
+            连续成功恢复阈值
+          </label>
+          <input
+            id="tf-recovery-threshold"
+            className="input font-mono"
+            value={recoveryThreshold}
+            onChange={(e) => setRecoveryThreshold(e.target.value)}
+            type="number"
+            min={1}
+            max={10}
+            required
+          />
         </div>
       </div>
 
