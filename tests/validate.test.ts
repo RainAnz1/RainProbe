@@ -78,6 +78,8 @@ test("validate: 拒绝非法 HTTP 配置", () => {
   assert.ok(!validateTargetInput({ ...base, retries: 4 }).ok);
   assert.ok(!validateTargetInput({ ...base, recoveryThreshold: 0 }).ok);
   assert.ok(!validateTargetInput({ ...base, recoveryThreshold: 11 }).ok);
+  assert.ok(!validateTargetInput({ ...base, tagId: 0 }).ok);
+  assert.ok(!validateTargetInput({ ...base, tagId: "not-a-number" }).ok);
 });
 
 test("validate: 非对象请求体", () => {

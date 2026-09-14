@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { useEffect } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
 export interface TargetFormValues {
@@ -8,6 +10,7 @@ export interface TargetFormValues {
   host: string;
   port: number;
   groupName: string;
+  tagId: number | null;
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -33,7 +36,8 @@ export function TargetForm({
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(String(initial?.port ?? 443));
-  const [groupName, setGroupName] = useState(initial?.groupName ?? "");
+  const [tagId, setTagId] = useState(initial?.tagId ? String(initial.tagId) : "");
+  const [tags, setTags] = useState<Array<{ id: number; name: string }>>([]);
   const [checkMethod, setCheckMethod] = useState<TargetFormValues["checkMethod"]>(
     initial?.checkMethod ?? "tcp",
   );
@@ -62,6 +66,13 @@ export function TargetForm({
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
 
+  useEffect(() => {
+    fetch("/api/tags", { cache: "no-store" })
+      .then((response) => response.json())
+      .then((data: { tags?: Array<{ id: number; name: string }> }) => setTags(data.tags ?? []))
+      .catch(() => setTags([]));
+  }, []);
+
   /** 用户未手动改过 SSL 复选框时，跟随端口自动给默认值（仅 443/8443 默认开启） */
   function onPortChange(v: string) {
     setPort(v);
@@ -89,7 +100,7 @@ export function TargetForm({
           name,
           host,
           port: Number(port),
-          groupName,
+          tagId: tagId ? Number(tagId) : null,
           checkMethod,
           httpScheme,
           httpPath,
@@ -182,17 +193,22 @@ export function TargetForm({
           </select>
         </div>
         <div>
-          <label className="label" htmlFor="tf-group">
-            分组（可选）
-          </label>
-          <input
-            id="tf-group"
-            className="input"
-            value={groupName}
-            onChange={(e) => setGroupName(e.target.value)}
-            placeholder="例如：生产环境"
-            maxLength={32}
-          />
+          <div className="flex items-center justify-between gap-2">
+            <label className="label" htmlFor="tf-tag">
+              标签（可选）
+            </label>
+            <Link href="/tags" className="text-xs text-sky-400 hover:text-sky-300">
+              管理标签
+            </Link>
+          </div>
+          <select id="tf-tag" className="input" value={tagId} onChange={(e) => setTagId(e.target.value)}>
+            <option value="">无标签</option>
+            {tags.map((tag) => (
+              <option key={tag.id} value={tag.id}>
+                {tag.name}
+              </option>
+            ))}
+          </select>
         </div>
       </div>
 

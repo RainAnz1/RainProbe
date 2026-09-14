@@ -4,6 +4,7 @@ import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetById } from "@/lib/queries";
 import { validateTargetInput } from "@/lib/validate";
 import { resolveIncidentsForTargetSettings } from "@/lib/jobs/incidents";
+import { resolveTargetTag } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
@@ -27,7 +28,9 @@ export async function PATCH(req: Request, { params }: Ctx) {
   if (!parsed.ok) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
-  db.update(schema.targets).set({ ...parsed.value }).where(eq(schema.targets.id, id)).run();
+  const tag = resolveTargetTag(parsed.value.tagId, parsed.value.groupName);
+  if (!tag) return Response.json({ error: "标签不存在" }, { status: 400 });
+  db.update(schema.targets).set({ ...parsed.value, ...tag }).where(eq(schema.targets.id, id)).run();
   resolveIncidentsForTargetSettings(id, parsed.value);
   return Response.json({ ok: true });
 }

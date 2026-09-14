@@ -9,6 +9,7 @@
 - **延迟监控**：每 5 分钟对目标服务器探测一次（TCPing / ICMP / HTTP），支持每目标超时与重试，记录延迟历史与可用率
 - **HTTP 精细监控**：可显式选择 HTTP/HTTPS，配置路径、GET/HEAD、期望状态码范围和可选 Host 请求头
 - **IPv4/IPv6 双栈**：域名、IPv4 和纯 IPv6 目标均可执行 TCP、ICMP、HTTP 与 SSL 探测
+- **标签管理**：顶部标签管理支持新建、重命名和删除，新增或编辑目标时可直接选择
 - **故障诊断与恢复**：区分 DNS、超时、拒绝连接、TLS、HTTP 状态和网络错误；恢复连续成功阈值可按目标配置
 - **SSL 证书监控**：分别验证有效期、域名、信任链与自签名状态，展示 SAN、SHA-256 指纹和证书链摘要，到期前分级告警
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
@@ -16,6 +17,7 @@
 - **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流，通过 Telegram / 邮件 / Webhook 通知
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 - **运行健康**：数据库连通性与后台调度 worker 心跳可观测，Docker Compose 自动执行健康检查
+- **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
 
 ## 技术栈
 
@@ -84,11 +86,20 @@ npm run typecheck && npm run lint
 | 被墙检测 | 每 30 分钟 | TCP 80/443 + HTTP + ICMP，全部超时计 1 次，连续 3 次判疑似被墙 |
 | 亚太节点延迟 | 每 6 小时 | check-host.net 亚太观察点 ping，失败静默跳过 |
 | 数据清理 | 每小时 | 按保留策略清理：探测原始数据 30 天、事件 90 天、GFW/节点 180 天、SSL 快照 1 年 |
+| SQLite 备份 | 每日 03:00 | 在线生成一致性快照，立即校验，默认保留最近 14 份 |
 
 ## API 概览
 
 ```
 GET    /api/health                              健康检查
+GET    /api/admin/backups                       备份列表（需管理授权）
+POST   /api/admin/backups                       立即创建备份（需管理授权）
+GET    /api/admin/backups/:name                 下载备份（需管理授权）
+POST   /api/admin/backups/:name/verify          校验备份（需管理授权）
+GET    /api/tags                                标签列表
+POST   /api/tags                                新建标签（需管理授权）
+PATCH  /api/tags/:id                            重命名标签（需管理授权）
+DELETE /api/tags/:id                            删除标签并解除目标关联（需管理授权）
 GET    /api/overview                            总览统计
 GET    /api/targets                             目标列表（含状态/延迟/证书摘要）
 POST   /api/targets                             新建目标
@@ -105,4 +116,5 @@ GET    /api/targets/:id/routes                  三网记录
 
 - 📋 [开发计划 V1](docs/development-plan.md) — 技术选型、架构、数据模型、里程碑与实施记录
 - 🧭 [后续开发路线图](docs/roadmap.md) — V1.1 至 V2 的优先级、范围与验收标准
+- 💾 [SQLite 备份与恢复](docs/backup-restore.md) — 自动备份配置、下载、校验与恢复演练
 - 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

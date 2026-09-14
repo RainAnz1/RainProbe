@@ -1,14 +1,15 @@
 import { mkdirSync } from "node:fs";
-import path from "node:path";
 import Database from "better-sqlite3";
 import { drizzle } from "drizzle-orm/better-sqlite3";
 import { runMigrations } from "./migrate";
+import { getDataDir, getDatabasePath } from "./paths";
 import * as schema from "./schema";
 
-const dataDir = process.env.DATA_DIR ?? path.join(process.cwd(), "data");
+const dataDir = getDataDir();
 mkdirSync(dataDir, { recursive: true });
 
-const sqlite = new Database(path.join(dataDir, "server-ssl.db"));
+export const databasePath = getDatabasePath();
+export const sqlite = new Database(databasePath);
 // 先设置锁等待，再切换 WAL；Next 构建与运行时可能有多个进程同时初始化数据库。
 sqlite.pragma("busy_timeout = 5000");
 sqlite.pragma("journal_mode = WAL");

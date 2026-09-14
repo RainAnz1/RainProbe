@@ -1,5 +1,12 @@
 import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
+/** 可复用的目标标签（当前每个目标选择一个标签）。 */
+export const tags = sqliteTable("tags", {
+  id: integer("id").primaryKey({ autoIncrement: true }),
+  name: text("name").notNull().unique(),
+  createdAt: integer("created_at").notNull(),
+});
+
 /** 监控目标 */
 export const targets = sqliteTable("targets", {
   id: integer("id").primaryKey({ autoIncrement: true }),
@@ -9,6 +16,7 @@ export const targets = sqliteTable("targets", {
   /** domain | ip（由 host 自动识别） */
   kind: text("kind", { enum: ["domain", "ip"] }).notNull().default("domain"),
   groupName: text("group_name").notNull().default(""),
+  tagId: integer("tag_id").references(() => tags.id, { onDelete: "set null" }),
   /** tcp | icmp | http */
   checkMethod: text("check_method", { enum: ["tcp", "icmp", "http"] })
     .notNull()

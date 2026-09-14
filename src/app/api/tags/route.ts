@@ -1,0 +1,27 @@
+import { db, schema } from "@/lib/db";
+import { isAuthorizedMutation } from "@/lib/auth";
+import { getTagsWithCount, validateTagName } from "@/lib/tags";
+
+export const dynamic = "force-dynamic";
+
+export async function GET() {
+  return Response.json({ tags: getTagsWithCount() });
+}
+
+export async function POST(req: Request) {
+  if (!isAuthorizedMutation(req)) {
+    return Response.json({ error: "未授权" }, { status: 401 });
+  }
+  const body = (await req.json().catch(() => null)) as { name?: unknown } | null;
+  const parsed = validateTagName(body?.name);
+  if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+  const result = db
+    .insert(schema.tags)
+    .values({ name: parsed.name, createdAt: Math.floor(Date.now() / 1000) })
+    .onConflictDoNothing({ target: schema.tags.name })
+    .run();
+  if (result.changes === 0) {
+    return Response.json({ error: "同名标签已存在" }, { status: 409 });
+  }
+  return Response.json({ id: Number(result.lastInsertRowid) }, { status: 201 });
+}

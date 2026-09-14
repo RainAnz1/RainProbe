@@ -6,6 +6,7 @@ export interface TargetInput {
   port: number;
   kind: "domain" | "ip";
   groupName: string;
+  tagId: number | null;
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -119,6 +120,11 @@ export function validateTargetInput(
   if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
   }
+  const tagIdRaw = b.tagId;
+  const tagId = tagIdRaw === undefined || tagIdRaw === null || tagIdRaw === "" ? null : Number(tagIdRaw);
+  if (tagId !== null && (!Number.isInteger(tagId) || tagId < 1)) {
+    return { ok: false, error: "标签 ID 无效" };
+  }
 
   return {
     ok: true,
@@ -128,6 +134,7 @@ export function validateTargetInput(
       port,
       kind,
       groupName,
+      tagId,
       checkMethod: checkMethodRaw,
       httpScheme: httpSchemeRaw,
       httpPath,

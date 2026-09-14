@@ -8,6 +8,8 @@ services:
     command: npm run start -- --hostname 127.0.0.1 --port 3000
     environment:
       - DATA_DIR=/app/data
+      - BACKUP_DIR=/app/data/backups
+      - BACKUP_RETENTION=${BACKUP_RETENTION:-14}
       - TZ=${TZ:-Asia/Shanghai}
       - ADMIN_TOKEN=${ADMIN_TOKEN:-}
       - ALERT_TELEGRAM_BOT_TOKEN=${ALERT_TELEGRAM_BOT_TOKEN:-}
@@ -43,6 +45,10 @@ services:
         condition: service_healthy
     environment:
       - DATA_DIR=/app/data
+      - BACKUP_DIR=/app/data/backups
+      - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
+      - BACKUP_CRON=${BACKUP_CRON:-0 3 * * *}
+      - BACKUP_RETENTION=${BACKUP_RETENTION:-14}
       - TZ=${TZ:-Asia/Shanghai}
       - ALERT_TELEGRAM_BOT_TOKEN=${ALERT_TELEGRAM_BOT_TOKEN:-}
       - ALERT_TELEGRAM_CHAT_ID=${ALERT_TELEGRAM_CHAT_ID:-}

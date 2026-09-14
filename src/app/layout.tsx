@@ -36,6 +36,12 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               <Link href="/incidents" className="hover:text-zinc-100">
                 事件
               </Link>
+              <Link href="/tags" className="hover:text-zinc-100">
+                标签管理
+              </Link>
+              <Link href="/backups" className="hover:text-zinc-100">
+                备份
+              </Link>
               {process.env.ADMIN_TOKEN ? (
                 <Link href="/login" className="hover:text-zinc-100">
                   管理登录

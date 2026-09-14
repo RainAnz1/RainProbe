@@ -4,7 +4,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 import Database from "better-sqlite3";
-import { runMigrations } from "@/lib/db/migrate";
+import {
+  CURRENT_SCHEMA_VERSION,
+  getMigrationRecords,
+  runMigrations,
+} from "@/lib/db/migrate";
 
 test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
   const dir = mkdtempSync(path.join(tmpdir(), "server-ssl-migrate-"));
@@ -44,12 +48,19 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
         valid INTEGER NOT NULL,
         error TEXT
       );
-      INSERT INTO targets (name, host, created_at) VALUES ('legacy', 'example.com', 1);
+      INSERT INTO targets (name, host, group_name, created_at) VALUES ('legacy', 'example.com', '生产', 1);
       INSERT INTO ssl_checks (target_id, ts, valid) VALUES (1, 1, 1);
     `);
 
     runMigrations(sqlite);
     runMigrations(sqlite);
+
+    const migrations = getMigrationRecords(sqlite);
+    assert.deepEqual(
+      migrations.map((migration) => migration.version),
+      [1, 2, 3],
+    );
+    assert.equal(migrations.at(-1)?.version, CURRENT_SCHEMA_VERSION);
 
     const columns = sqlite.pragma("table_info(targets)") as Array<{ name: string }>;
     const names = new Set(columns.map((column) => column.name));
@@ -79,6 +90,12 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     assert.equal(row.timeout_ms, 3000);
     assert.equal(row.retries, 0);
     assert.equal(row.recovery_threshold, 1);
+    assert.equal(typeof row.tag_id, "number");
+
+    const migratedTag = sqlite.prepare("SELECT name FROM tags WHERE id = ?").get(row.tag_id) as {
+      name: string;
+    };
+    assert.equal(migratedTag.name, "生产");
 
     const probeColumns = sqlite.pragma("table_info(probe_results)") as Array<{ name: string }>;
     assert.ok(probeColumns.some((column) => column.name === "error_kind"));
@@ -106,5 +123,19 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("数据库版本高于应用时拒绝降级启动", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    runMigrations(sqlite);
+    sqlite
+      .prepare("INSERT INTO schema_migrations (version, name, applied_at) VALUES (?, ?, ?)")
+      .run(CURRENT_SCHEMA_VERSION + 1, "future", 1);
+    assert.throws(() => runMigrations(sqlite), /拒绝降级启动/);
+    assert.equal(sqlite.inTransaction, false);
+  } finally {
+    sqlite.close();
   }
 });

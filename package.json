@@ -11,6 +11,9 @@
     "start": "next start",
     "worker": "tsx worker/index.ts",
     "worker:health": "tsx worker/healthcheck.ts",
+    "db:backup": "tsx worker/db-backup.ts",
+    "db:verify": "tsx worker/db-verify.ts",
+    "db:restore": "tsx worker/db-restore.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
     "test": "node --import tsx --test tests/*.test.ts"
