@@ -37,6 +37,57 @@ test("worker heartbeat: 未启动、正常与过期状态", () => {
   assert.equal(health.getWorkerHealth(staleAt).status, "stale");
 });
 
+test("任务运行状态记录连续失败，并在成功后清零", () => {
+  const startedAt = 1_000;
+  health.recordJobStarted("probe", startedAt);
+  assert.equal(
+    health.classifyJobStatus(
+      { lastStartedAt: startedAt, lastSuccessAt: null, lastFailureAt: null, consecutiveFailures: 0 },
+      startedAt + 1,
+      900,
+    ),
+    "running",
+  );
+
+  health.recordJobFailed("probe", startedAt, new Error("first"), startedAt + 2);
+  health.recordJobFailed("probe", startedAt + 3, new Error("second"), startedAt + 4);
+  let probe = health.getJobHealth(startedAt + 5).find((job) => job.name === "probe");
+  assert.equal(probe?.status, "failing");
+  assert.equal(probe?.consecutiveFailures, 2);
+  assert.equal(health.getWorkerHealth().consecutiveFailures, 2);
+
+  health.recordJobSucceeded("probe", startedAt + 6, startedAt + 8);
+  probe = health.getJobHealth(startedAt + 9).find((job) => job.name === "probe");
+  assert.equal(probe?.status, "healthy");
+  assert.equal(probe?.consecutiveFailures, 0);
+  assert.equal(probe?.lastError, null);
+});
+
+test("任务超过允许周期未成功会标为逾期", () => {
+  assert.equal(
+    health.classifyJobStatus(
+      { lastStartedAt: 100, lastSuccessAt: 110, lastFailureAt: null, consecutiveFailures: 0 },
+      1_011,
+      900,
+    ),
+    "overdue",
+  );
+});
+
+test("已停用的备份任务不会保留历史失败告警", () => {
+  health.recordJobFailed("backup", 100, new Error("disabled failure"), 101);
+  health.recordJobFailed("backup", 102, new Error("disabled failure"), 103);
+  health.recordJobFailed("backup", 104, new Error("disabled failure"), 105);
+  process.env.BACKUP_ENABLED = "false";
+  try {
+    assert.equal(health.getJobHealth(106).find((job) => job.name === "backup")?.status, "disabled");
+    assert.equal(health.getWorkerHealth().failingJobs, 0);
+  } finally {
+    delete process.env.BACKUP_ENABLED;
+    health.recordJobSucceeded("backup", 106, 107);
+  }
+});
+
 test("停用目标关闭全部进行中事件", () => {
   const now = Math.floor(Date.now() / 1000);
   const inserted = db

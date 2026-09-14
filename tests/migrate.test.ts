@@ -58,7 +58,7 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     const migrations = getMigrationRecords(sqlite);
     assert.deepEqual(
       migrations.map((migration) => migration.version),
-      [1, 2, 3],
+      Array.from({ length: CURRENT_SCHEMA_VERSION }, (_, index) => index + 1),
     );
     assert.equal(migrations.at(-1)?.version, CURRENT_SCHEMA_VERSION);
 
@@ -120,6 +120,10 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     >;
     assert.equal(oldSsl.retrieved, 1);
     assert.equal(oldSsl.status, "unknown");
+    assert.ok(
+      (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'job_statuses'").get()),
+      "缺少任务状态表",
+    );
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

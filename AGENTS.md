@@ -17,6 +17,8 @@
   迁移由 `schema_migrations` 记录并在事务内顺序执行。恢复流程见 `docs/backup-restore.md`。
 - V1.2 标签管理已完成：`tags` 是标签数据源，`targets.tag_id` 保存关联；旧
   `group_name` 仅为兼容字段，标签重命名/删除时必须同步更新。
+- V1.2 运行可观测性已完成：`/system` 展示运行、存储和任务状态；`job_statuses`
+  持久化任务结果；`/api/health/live`、`/api/health/ready` 与 `/api/health` 语义不可混用。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
 - worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
@@ -52,9 +54,8 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. 运行可观测性：版本、Git 提交、数据库/磁盘大小、任务状态、日志轮转和健康分层。
-2. 登录限流、管理员状态提示、令牌轮换和只读/管理权限分离。
-3. 告警渠道测试、静默时段、维护窗口和升级策略。
-4. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
+1. 登录限流、管理员状态提示、令牌轮换和只读/管理权限分离。
+2. 告警渠道测试、静默时段、维护窗口和升级策略。
+3. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
 
 更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。

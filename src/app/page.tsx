@@ -24,6 +24,11 @@ export default function OverviewPage() {
           <Badge tone={worker.status === "healthy" ? "emerald" : worker.status === "stale" ? "red" : "zinc"}>
             {worker.status === "healthy" ? "运行正常" : worker.status === "stale" ? "心跳异常" : "等待启动"}
           </Badge>
+          {worker.failingJobs > 0 ? (
+            <Badge tone="red">
+              {worker.failingJobs} 项任务失败 · 最多连续 {worker.consecutiveFailures} 次
+            </Badge>
+          ) : null}
           {worker.lastSeenAt ? (
             <span className="text-xs text-zinc-500">
               最后心跳{" "}

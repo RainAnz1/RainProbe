@@ -217,6 +217,23 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 4,
+    name: "job_runtime_status",
+    up: (sqlite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS job_statuses (
+          name TEXT PRIMARY KEY,
+          last_started_at INTEGER,
+          last_success_at INTEGER,
+          last_failure_at INTEGER,
+          last_duration_ms INTEGER,
+          consecutive_failures INTEGER NOT NULL DEFAULT 0,
+          last_error TEXT
+        );
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

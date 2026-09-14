@@ -174,3 +174,14 @@ export const serviceHeartbeats = sqliteTable("service_heartbeats", {
   ts: integer("ts").notNull(),
   details: text("details"),
 });
+
+/** worker 调度任务的最近运行结果，用于识别持续失败和调度停滞。 */
+export const jobStatuses = sqliteTable("job_statuses", {
+  name: text("name").primaryKey(),
+  lastStartedAt: integer("last_started_at"),
+  lastSuccessAt: integer("last_success_at"),
+  lastFailureAt: integer("last_failure_at"),
+  lastDurationMs: integer("last_duration_ms"),
+  consecutiveFailures: integer("consecutive_failures").notNull().default(0),
+  lastError: text("last_error"),
+});

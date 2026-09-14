@@ -14,7 +14,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
     <html lang="zh-CN">
       <body className="min-h-screen">
         <header className="sticky top-0 z-10 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur">
-          <div className="mx-auto flex h-14 max-w-6xl items-center gap-6 px-4">
+          <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
             <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-wide">
               <svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true">
                 <rect width="64" height="64" rx="14" fill="#18181b" />
@@ -29,7 +29,7 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               </svg>
               Server SSL
             </Link>
-            <nav className="flex items-center gap-4 text-sm text-zinc-400">
+            <nav className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-400">
               <Link href="/" className="hover:text-zinc-100">
                 总览
               </Link>
@@ -41,6 +41,9 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               </Link>
               <Link href="/backups" className="hover:text-zinc-100">
                 备份
+              </Link>
+              <Link href="/system" className="hover:text-zinc-100">
+                系统
               </Link>
               {process.env.ADMIN_TOKEN ? (
                 <Link href="/login" className="hover:text-zinc-100">

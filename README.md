@@ -16,7 +16,7 @@
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
 - **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流，通过 Telegram / 邮件 / Webhook 通知
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
-- **运行健康**：数据库连通性与后台调度 worker 心跳可观测，Docker Compose 自动执行健康检查
+- **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
 - **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
 
 ## 技术栈
@@ -31,11 +31,12 @@ Next.js 16 (App Router) · React 19 · TypeScript · Tailwind CSS · SQLite (bet
 git clone https://github.com/xiaoyu-rainy-studio/server-ssl.git
 cd server-ssl
 cp .env.example .env        # 按需填写告警渠道与域名
-docker compose up -d --build
+GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 ```
 
 - Compose 面向 Linux 部署并使用 host 网络继承宿主机 IPv4/IPv6 路由；Web 仅监听 `127.0.0.1:3000`，Caddy 对外提供 80/443
 - `web` 健康后才启动 `worker` 与 Caddy；总览页会显示后台调度服务的实时心跳状态
+- `/system` 展示运行和存储详情；Compose 默认将每个容器日志限制为 3 个、每个 10 MiB
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
 - 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
 - 公网部署务必做访问控制：在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录），
@@ -91,7 +92,9 @@ npm run typecheck && npm run lint
 ## API 概览
 
 ```
-GET    /api/health                              健康检查
+GET    /api/health                              综合健康（数据库、worker、任务、磁盘）
+GET    /api/health/live                         Web 存活检查（不依赖数据库）
+GET    /api/health/ready                        Web 就绪检查（数据库可用）
 GET    /api/admin/backups                       备份列表（需管理授权）
 POST   /api/admin/backups                       立即创建备份（需管理授权）
 GET    /api/admin/backups/:name                 下载备份（需管理授权）
