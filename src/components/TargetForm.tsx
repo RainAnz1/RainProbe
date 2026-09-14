@@ -68,8 +68,11 @@ export function TargetForm({
     if (!sslTouched) setSslMonitor(Number(v) === 443 || Number(v) === 8443);
   }
 
-  const hostHint = /^[0-9.]+$/.test(host.trim())
-    ? "识别为 IP"
+  const normalizedHost = host.trim().replace(/^\[|\]$/g, "");
+  const hostHint = normalizedHost.includes(":")
+    ? "识别为 IPv6（支持裸地址或 [IPv6]）"
+    : /^[0-9.]+$/.test(normalizedHost)
+      ? "识别为 IPv4"
     : host.trim()
       ? "识别为域名"
       : null;
@@ -142,7 +145,7 @@ export function TargetForm({
             className="input font-mono"
             value={host}
             onChange={(e) => setHost(e.target.value)}
-            placeholder="example.com / 1.2.3.4"
+            placeholder="example.com / 1.2.3.4 / 2001:db8::1"
             required
           />
           {hostHint ? <p className="mt-1 text-xs text-zinc-500">{hostHint}</p> : null}

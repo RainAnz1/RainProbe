@@ -8,6 +8,7 @@
 
 - **延迟监控**：每 5 分钟对目标服务器探测一次（TCPing / ICMP / HTTP），支持每目标超时与重试，记录延迟历史与可用率
 - **HTTP 精细监控**：可显式选择 HTTP/HTTPS，配置路径、GET/HEAD、期望状态码范围和可选 Host 请求头
+- **IPv4/IPv6 双栈**：域名、IPv4 和纯 IPv6 目标均可执行 TCP、ICMP、HTTP 与 SSL 探测
 - **故障诊断与恢复**：区分 DNS、超时、拒绝连接、TLS、HTTP 状态和网络错误；恢复连续成功阈值可按目标配置
 - **SSL 证书监控**：分别验证有效期、域名、信任链与自签名状态，展示 SAN、SHA-256 指纹和证书链摘要，到期前分级告警
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
@@ -31,12 +32,16 @@ cp .env.example .env        # 按需填写告警渠道与域名
 docker compose up -d --build
 ```
 
-- Web 运行在容器内 3000 端口，Caddy 反代 80/443
+- Compose 面向 Linux 部署并使用 host 网络继承宿主机 IPv4/IPv6 路由；Web 仅监听 `127.0.0.1:3000`，Caddy 对外提供 80/443
 - `web` 健康后才启动 `worker` 与 Caddy；总览页会显示后台调度服务的实时心跳状态
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
 - 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
 - 公网部署务必做访问控制：在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录），
   并在 `.env` 中设置 `ADMIN_TOKEN` 保护变更类 API（添加/删除目标、立即检测）
+
+纯 IPv6 目标要求 Linux 宿主机自身已有可用 IPv6 地址、默认路由和 DNS。可先运行
+`curl -6 https://v6.ident.me` 验证；如果宿主机不可达，应用容器也无法代替网络提供 IPv6 出口。
+IPv6 地址可填写裸地址或 `[IPv6]`，系统会统一保存为不带方括号的形式。
 
 ### 探测视角说明
 

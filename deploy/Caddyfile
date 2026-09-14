@@ -1,6 +1,7 @@
 {$DOMAIN} {
 	encode gzip
-	reverse_proxy web:3000
+	# Compose 使用 host 网络以支持 IPv6 探测，Web 仅监听宿主机回环地址。
+	reverse_proxy 127.0.0.1:3000
 
 	# ⚠️ 公网部署务必启用访问控制（二选一或都开）：
 	# 1) Basic Auth（生成 bcrypt 哈希：docker run --rm caddy:2 caddy hash-password）：

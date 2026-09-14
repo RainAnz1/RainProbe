@@ -22,9 +22,20 @@ export interface TargetInput {
 
 const DOMAIN_RE = /^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?(\.[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?)*\.?$/i;
 
+/** 接受 URL 中常见的 [IPv6] 写法，数据库统一保存不带方括号的地址。 */
+export function normalizeHost(host: string): string {
+  const value = host.trim().toLowerCase();
+  if (value.startsWith("[") && value.endsWith("]")) {
+    const unwrapped = value.slice(1, -1);
+    if (isIP(unwrapped) === 6) return unwrapped;
+  }
+  return value;
+}
+
 export function isValidHost(host: string): boolean {
-  if (isIP(host) !== 0) return true;
-  return host.length <= 253 && DOMAIN_RE.test(host);
+  const normalized = normalizeHost(host);
+  if (isIP(normalized) !== 0) return true;
+  return normalized.length <= 253 && DOMAIN_RE.test(normalized);
 }
 
 export function validateTargetInput(
@@ -40,7 +51,7 @@ export function validateTargetInput(
     return { ok: false, error: "名称必填，且不超过 64 个字符" };
   }
 
-  const host = typeof b.host === "string" ? b.host.trim().toLowerCase() : "";
+  const host = typeof b.host === "string" ? normalizeHost(b.host) : "";
   if (!isValidHost(host)) {
     return { ok: false, error: "host 必须是合法的域名或 IP" };
   }

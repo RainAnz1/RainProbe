@@ -176,3 +176,4 @@ GET    /api/overview                             总览统计
 2. **SSL 正确性**：`ssl_checks.valid` 改为“证书完全通过验证”，新增 `retrieved` 区分是否成功读取证书，并分别记录日期状态、域名匹配、信任链、自签名、SAN、SHA-256 指纹和最多 10 层证书链摘要。
 3. **虚拟主机证书**：HTTP 目标配置 Host 请求头时，该主机名同时用于 TLS SNI 与证书域名校验，连接地址仍使用目标 host。
 4. **兼容升级**：旧目标和历史 SSL 快照由幂等迁移补列；历史 `valid` 只映射为“曾成功读取”，状态保留为 unknown，避免将未做完整校验的旧数据误标为有效。
+5. **IPv6 双栈**：Linux Compose 的 Web、worker 与 Caddy 使用 host 网络，继承宿主机 IPv6 地址、路由和 DNS；Web 仅监听 `127.0.0.1:3000`，避免绕过 Caddy。目标支持裸 IPv6 与 `[IPv6]` 输入，HTTP/GFW URL 会正确添加方括号。

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { isValidHost, validateTargetInput } from "@/lib/validate";
+import { isValidHost, normalizeHost, validateTargetInput } from "@/lib/validate";
 
 test("validate: 合法域名与 IP", () => {
   const a = validateTargetInput({ name: "a", host: "example.com" });
@@ -88,4 +88,10 @@ test("validate: 非对象请求体", () => {
 test("isValidHost: IPv6 支持", () => {
   assert.ok(isValidHost("::1"));
   assert.ok(isValidHost("2606:4700::1111"));
+  assert.ok(isValidHost("[2606:4700::1111]"));
+  assert.equal(normalizeHost("[2606:4700::1111]"), "2606:4700::1111");
+  const bracketed = validateTargetInput({ name: "v6", host: "[2606:4700::1111]" });
+  assert.ok(bracketed.ok);
+  assert.equal(bracketed.value.host, "2606:4700::1111");
+  assert.equal(bracketed.value.kind, "ip");
 });

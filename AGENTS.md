@@ -11,6 +11,8 @@
   每目标超时、重试、恢复阈值和结构化错误分类；旧 SQLite 数据库会幂等补列并保留已有目标。
 - V1.1 SSL 正确性已完成：证书获取与有效性分离，检查日期、域名、信任链和自签名，
   保存 SAN、SHA-256 指纹与证书链摘要，并按具体原因生成事件和告警。
+- IPv6 双栈已完成：Linux Compose 使用 host 网络继承宿主机双栈路由，Web 仅监听
+  `127.0.0.1:3000`；目标输入和全部核心探测支持域名、IPv4 与纯 IPv6。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
 - worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。

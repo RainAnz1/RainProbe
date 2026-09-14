@@ -4,6 +4,7 @@ import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { sendAlert } from "@/lib/alerts";
 import { classifyGfw, type GfwItem } from "@/lib/probes/classify";
+import { buildHttpProbeUrl } from "@/lib/probes/dispatch";
 import { httpCheck } from "@/lib/probes/http";
 import { icmpPing } from "@/lib/probes/icmp";
 import { tcpPing } from "@/lib/probes/tcp";
@@ -34,8 +35,8 @@ export async function runGfwCycle(): Promise<void> {
     await Promise.allSettled([
       push("tcp:80", tcpPing(target.host, 80)),
       push("tcp:443", tcpPing(target.host, 443)),
-      push("http", httpCheck(`http://${target.host}/`)),
-      push("https", httpCheck(`https://${target.host}/`)),
+      push("http", httpCheck(buildHttpProbeUrl(target.host, 80, "http", "/"))),
+      push("https", httpCheck(buildHttpProbeUrl(target.host, 443, "https", "/"))),
       push("icmp", icmpPing(target.host)),
     ]);
 
