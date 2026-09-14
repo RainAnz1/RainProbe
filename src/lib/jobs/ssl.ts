@@ -3,12 +3,11 @@ import { db, schema } from "@/lib/db";
 import { sendAlert } from "@/lib/alerts";
 import { errorText } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
-import { sslCheck } from "@/lib/probes/ssl";
+import { hostnameFromHostHeader, SSL_STATUS_LABELS, sslCheck } from "@/lib/probes/ssl";
 import type { SslOutcome } from "@/lib/probes/ssl";
 
 /** 到期分级告警：daysLeft 落入区间即告警，同一桶 10 天内不重复 */
 const THRESHOLD_BANDS: Array<{ max: number; band: string; label: string }> = [
-  { max: 0, band: "expired", label: "证书已过期" },
   { max: 1, band: "d1", label: "证书 1 天内到期" },
   { max: 3, band: "d3", label: "证书 3 天内到期" },
   { max: 7, band: "d7", label: "证书 7 天内到期" },
@@ -21,12 +20,21 @@ const SSL_INCIDENT_DAYS = 7;
 function failOutcome(error: string): SslOutcome {
   return {
     ok: false,
+    retrieved: false,
+    status: "connection_error",
     latencyMs: null,
     issuer: null,
     subject: null,
     notBefore: null,
     notAfter: null,
     daysLeft: null,
+    hostnameValid: null,
+    chainTrusted: null,
+    selfSigned: null,
+    sans: [],
+    fingerprint256: null,
+    chain: [],
+    authorizationError: null,
     error,
   };
 }
@@ -45,7 +53,8 @@ export async function runSslCycle(): Promise<void> {
   for (const target of list) {
     let result: SslOutcome;
     try {
-      result = await sslCheck(target.host, target.port);
+      const certificateHost = hostnameFromHostHeader(target.httpHostHeader, target.host);
+      result = await sslCheck(target.host, target.port, 8000, certificateHost);
     } catch (err) {
       result = failOutcome(errorText(err));
     }
@@ -59,15 +68,26 @@ export async function runSslCycle(): Promise<void> {
         notBefore: result.notBefore,
         notAfter: result.notAfter,
         daysLeft: result.daysLeft,
+        retrieved: result.retrieved,
+        status: result.status,
+        hostnameValid: result.hostnameValid,
+        chainTrusted: result.chainTrusted,
+        selfSigned: result.selfSigned,
+        sanJson: JSON.stringify(result.sans),
+        fingerprint256: result.fingerprint256,
+        chainJson: JSON.stringify(result.chain),
+        authorizationError: result.authorizationError,
         valid: result.ok,
         error: result.error ?? null,
       })
       .run();
 
-    if (!result.ok || result.daysLeft === null) continue;
     const daysLeft = result.daysLeft;
-
-    // 证书事件：≤ 7 天未闭合则开事件，续期后自动关闭
+    const hasValidityIncident = result.status !== "valid" || (daysLeft ?? Infinity) <= SSL_INCIDENT_DAYS;
+    const incidentSummary =
+      result.status === "valid"
+        ? `SSL 证书剩余 ${daysLeft} 天`
+        : SSL_STATUS_LABELS[result.status];
     const open = db
       .select()
       .from(schema.incidents)
@@ -79,21 +99,37 @@ export async function runSslCycle(): Promise<void> {
         ),
       )
       .get();
-    if (daysLeft <= SSL_INCIDENT_DAYS && !open) {
+    if (hasValidityIncident && !open) {
       db.insert(schema.incidents)
         .values({
           targetId: target.id,
           kind: "ssl",
-          summary: `SSL 证书剩余 ${daysLeft} 天`,
+          summary: incidentSummary,
           startedAt: now,
         })
         .run();
-    } else if (daysLeft > SSL_INCIDENT_DAYS && open) {
+    } else if (hasValidityIncident && open && open.summary !== incidentSummary) {
+      db.update(schema.incidents)
+        .set({ summary: incidentSummary })
+        .where(eq(schema.incidents.id, open.id))
+        .run();
+    } else if (!hasValidityIncident && open) {
       db.update(schema.incidents)
         .set({ resolvedAt: now })
         .where(eq(schema.incidents.id, open.id))
         .run();
     }
+
+    if (result.status !== "valid") {
+      await sendAlert({
+        title: `⚠️ ${target.name} ${SSL_STATUS_LABELS[result.status]}`,
+        body: `${target.host}:${target.port} ${result.error ?? SSL_STATUS_LABELS[result.status]}`,
+        dedupKey: `ssl:${target.id}:status:${result.status}`,
+        dedupWindowSec: 10 * 86_400,
+      });
+      continue;
+    }
+    if (daysLeft === null) continue;
 
     const band = THRESHOLD_BANDS.find((b) => daysLeft <= b.max);
     if (!band) continue;

@@ -65,6 +65,28 @@ export const sslChecks = sqliteTable(
     notBefore: integer("not_before"),
     notAfter: integer("not_after"),
     daysLeft: integer("days_left"),
+    retrieved: integer("retrieved", { mode: "boolean" }).notNull().default(false),
+    status: text("status", {
+      enum: [
+        "valid",
+        "expired",
+        "not_yet_valid",
+        "hostname_mismatch",
+        "self_signed",
+        "untrusted_chain",
+        "connection_error",
+        "unknown",
+      ],
+    })
+      .notNull()
+      .default("unknown"),
+    hostnameValid: integer("hostname_valid", { mode: "boolean" }),
+    chainTrusted: integer("chain_trusted", { mode: "boolean" }),
+    selfSigned: integer("self_signed", { mode: "boolean" }),
+    sanJson: text("san_json"),
+    fingerprint256: text("fingerprint_256"),
+    chainJson: text("chain_json"),
+    authorizationError: text("authorization_error"),
     valid: integer("valid", { mode: "boolean" }).notNull(),
     error: text("error"),
   },

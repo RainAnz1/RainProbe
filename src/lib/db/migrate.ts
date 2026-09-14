@@ -49,6 +49,15 @@ export function runMigrations(sqlite: Database.Database): void {
       not_before INTEGER,
       not_after INTEGER,
       days_left INTEGER,
+      retrieved INTEGER NOT NULL DEFAULT 0,
+      status TEXT NOT NULL DEFAULT 'unknown',
+      hostname_valid INTEGER,
+      chain_trusted INTEGER,
+      self_signed INTEGER,
+      san_json TEXT,
+      fingerprint_256 TEXT,
+      chain_json TEXT,
+      authorization_error TEXT,
       valid INTEGER NOT NULL,
       error TEXT
     );
@@ -140,5 +149,31 @@ export function runMigrations(sqlite: Database.Database): void {
   );
   if (!probeColumns.has("error_kind")) {
     sqlite.exec("ALTER TABLE probe_results ADD COLUMN error_kind TEXT");
+  }
+
+  const sslColumns = new Set(
+    (sqlite.pragma("table_info(ssl_checks)") as Array<{ name: string }>).map(
+      (column) => column.name,
+    ),
+  );
+  const sslAdditions: Array<[string, string]> = [
+    ["status", "TEXT NOT NULL DEFAULT 'unknown'"],
+    ["hostname_valid", "INTEGER"],
+    ["chain_trusted", "INTEGER"],
+    ["self_signed", "INTEGER"],
+    ["san_json", "TEXT"],
+    ["fingerprint_256", "TEXT"],
+    ["chain_json", "TEXT"],
+    ["authorization_error", "TEXT"],
+  ];
+  for (const [name, definition] of sslAdditions) {
+    if (!sslColumns.has(name)) {
+      sqlite.exec(`ALTER TABLE ssl_checks ADD COLUMN ${name} ${definition}`);
+    }
+  }
+  if (!sslColumns.has("retrieved")) {
+    sqlite.exec("ALTER TABLE ssl_checks ADD COLUMN retrieved INTEGER NOT NULL DEFAULT 0");
+    // 历史版本的 valid 表示成功读取证书；只在首次补列时映射，避免覆盖新语义的数据。
+    sqlite.exec("UPDATE ssl_checks SET retrieved = valid");
   }
 }

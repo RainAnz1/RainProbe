@@ -32,7 +32,20 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
         latency_ms INTEGER,
         error TEXT
       );
+      CREATE TABLE ssl_checks (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+        ts INTEGER NOT NULL,
+        issuer TEXT,
+        subject TEXT,
+        not_before INTEGER,
+        not_after INTEGER,
+        days_left INTEGER,
+        valid INTEGER NOT NULL,
+        error TEXT
+      );
       INSERT INTO targets (name, host, created_at) VALUES ('legacy', 'example.com', 1);
+      INSERT INTO ssl_checks (target_id, ts, valid) VALUES (1, 1, 1);
     `);
 
     runMigrations(sqlite);
@@ -69,6 +82,27 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
 
     const probeColumns = sqlite.pragma("table_info(probe_results)") as Array<{ name: string }>;
     assert.ok(probeColumns.some((column) => column.name === "error_kind"));
+
+    const sslColumns = sqlite.pragma("table_info(ssl_checks)") as Array<{ name: string }>;
+    for (const name of [
+      "retrieved",
+      "status",
+      "hostname_valid",
+      "chain_trusted",
+      "self_signed",
+      "san_json",
+      "fingerprint_256",
+      "chain_json",
+      "authorization_error",
+    ]) {
+      assert.ok(sslColumns.some((column) => column.name === name), `缺少迁移列 ${name}`);
+    }
+    const oldSsl = sqlite.prepare("SELECT * FROM ssl_checks WHERE id = 1").get() as Record<
+      string,
+      unknown
+    >;
+    assert.equal(oldSsl.retrieved, 1);
+    assert.equal(oldSsl.status, "unknown");
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

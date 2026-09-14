@@ -15,6 +15,11 @@ import {
   PROBE_ERROR_LABELS,
   type ProbeErrorKind,
 } from "@/lib/probes/probe-error";
+import {
+  SSL_STATUS_LABELS,
+  type SslChainItem,
+  type SslStatus,
+} from "@/lib/probes/ssl";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "监控详情" };
@@ -23,6 +28,16 @@ function parseEvidence(raw: string | null): GfwItem[] {
   if (!raw) return [];
   try {
     const parsed = JSON.parse(raw) as GfwItem[];
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseJsonArray<T>(raw: string | null): T[] {
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw) as T[];
     return Array.isArray(parsed) ? parsed : [];
   } catch {
     return [];
@@ -100,6 +115,9 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
   });
 
   const sslDaysLeft = lastSsl?.daysLeft ?? null;
+  const sslStatus = (lastSsl?.status ?? "unknown") as SslStatus;
+  const sslSans = parseJsonArray<string>(lastSsl?.sanJson ?? null);
+  const sslChain = parseJsonArray<SslChainItem>(lastSsl?.chainJson ?? null);
   const gfwVerdict = (lastGfw?.verdict ?? null) as GfwVerdict | null;
   const evidence = parseEvidence(lastGfw?.evidence ?? null);
   const httpDescription =
@@ -173,39 +191,118 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         >
           {!target.sslMonitor ? (
             <p className="text-sm text-zinc-500">该目标未开启 SSL 监控。</p>
-          ) : !lastSsl || !lastSsl.valid ? (
-            <p className="text-sm text-zinc-500">
-              {lastSsl?.error ?? "暂无检查数据，等待每日检查任务执行。"}
-            </p>
+          ) : !lastSsl ? (
+            <p className="text-sm text-zinc-500">暂无检查数据，等待每日检查任务执行。</p>
           ) : (
-            <dl className="grid grid-cols-2 gap-4 text-sm">
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={sslStatus === "valid" ? "emerald" : "red"}>
+                  {SSL_STATUS_LABELS[sslStatus]}
+                </Badge>
+                <Badge tone={lastSsl.retrieved ? "sky" : "zinc"}>
+                  {lastSsl.retrieved ? "已获取证书" : "未获取证书"}
+                </Badge>
+              </div>
+              {lastSsl.error ? (
+                <p className="break-words font-mono text-xs text-red-300">{lastSsl.error}</p>
+              ) : null}
+              <dl className="grid grid-cols-2 gap-4 text-sm">
+                <div>
+                  <dt className="text-xs text-zinc-500">生效时间</dt>
+                  <dd className="mt-1 font-mono">{formatDateTime(lastSsl.notBefore)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-zinc-500">到期时间</dt>
+                  <dd className="mt-1 font-mono">{formatDateTime(lastSsl.notAfter)}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-zinc-500">剩余天数</dt>
+                  <dd
+                    className={`mt-1 font-mono text-xl font-semibold ${
+                      sslDaysLeft !== null && sslDaysLeft <= 7
+                        ? "text-red-400"
+                        : sslDaysLeft !== null && sslDaysLeft <= 30
+                          ? "text-amber-400"
+                          : "text-emerald-400"
+                    }`}
+                  >
+                    {sslDaysLeft === null ? "—" : `${sslDaysLeft} 天`}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-zinc-500">域名 / 证书链 / 自签名</dt>
+                  <dd className="mt-1 flex flex-wrap gap-1">
+                    <Badge
+                      tone={
+                        lastSsl.hostnameValid === null
+                          ? "zinc"
+                          : lastSsl.hostnameValid
+                            ? "emerald"
+                            : "red"
+                      }
+                    >
+                      域名
+                      {lastSsl.hostnameValid === null
+                        ? "未知"
+                        : lastSsl.hostnameValid
+                          ? "匹配"
+                          : "不匹配"}
+                    </Badge>
+                    <Badge
+                      tone={
+                        lastSsl.chainTrusted === null
+                          ? "zinc"
+                          : lastSsl.chainTrusted
+                            ? "emerald"
+                            : "red"
+                      }
+                    >
+                      链
+                      {lastSsl.chainTrusted === null
+                        ? "未知"
+                        : lastSsl.chainTrusted
+                          ? "可信"
+                          : "不可信"}
+                    </Badge>
+                    {lastSsl.selfSigned ? <Badge tone="red">自签名</Badge> : null}
+                  </dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-zinc-500">签发者</dt>
+                  <dd className="mt-1 truncate">{lastSsl.issuer ?? "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-zinc-500">主体 (CN)</dt>
+                  <dd className="mt-1 truncate">{lastSsl.subject ?? "—"}</dd>
+                </div>
+              </dl>
               <div>
-                <dt className="text-xs text-zinc-500">到期时间</dt>
-                <dd className="mt-1 font-mono">{formatDateTime(lastSsl.notAfter)}</dd>
+                <div className="text-xs text-zinc-500">SAN</div>
+                <div className="mt-1 flex flex-wrap gap-1">
+                  {sslSans.length ? sslSans.map((san) => <Badge key={san}>{san}</Badge>) : "—"}
+                </div>
               </div>
               <div>
-                <dt className="text-xs text-zinc-500">剩余天数</dt>
-                <dd
-                  className={`mt-1 font-mono text-xl font-semibold ${
-                    sslDaysLeft !== null && sslDaysLeft <= 7
-                      ? "text-red-400"
-                      : sslDaysLeft !== null && sslDaysLeft <= 30
-                        ? "text-amber-400"
-                        : "text-emerald-400"
-                  }`}
-                >
-                  {sslDaysLeft ?? "—"} 天
-                </dd>
+                <div className="text-xs text-zinc-500">SHA-256 指纹</div>
+                <div className="mt-1 break-all font-mono text-xs text-zinc-300">
+                  {lastSsl.fingerprint256 ?? "—"}
+                </div>
               </div>
               <div>
-                <dt className="text-xs text-zinc-500">签发者</dt>
-                <dd className="mt-1 truncate">{lastSsl.issuer ?? "—"}</dd>
+                <div className="text-xs text-zinc-500">证书链摘要</div>
+                {sslChain.length ? (
+                  <ol className="mt-1 space-y-1 text-xs text-zinc-400">
+                    {sslChain.map((certificate, index) => (
+                      <li key={`${certificate.fingerprint256 ?? certificate.subject}-${index}`}>
+                        {index + 1}. {certificate.subject ?? "未知主体"} → {certificate.issuer ?? "未知签发者"}
+                      </li>
+                    ))}
+                  </ol>
+                ) : (
+                  <div className="mt-1 text-sm text-zinc-500">—</div>
+                )}
               </div>
-              <div>
-                <dt className="text-xs text-zinc-500">主体 (CN)</dt>
-                <dd className="mt-1 truncate">{lastSsl.subject ?? "—"}</dd>
-              </div>
-            </dl>
+            </div>
           )}
         </Card>
 

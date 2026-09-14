@@ -4,6 +4,7 @@ import { Badge, StatCard, StatusBadge } from "@/components/ui";
 import { formatDuration, formatLatency, formatUptime } from "@/lib/format";
 import { getWorkerHealth } from "@/lib/health";
 import { GFW_VERDICT_LABEL, type GfwVerdict } from "@/lib/probes/classify";
+import { SSL_STATUS_LABELS, type SslStatus } from "@/lib/probes/ssl";
 import { getTargetsWithStatus, summarize } from "@/lib/queries";
 
 export const dynamic = "force-dynamic";
@@ -98,7 +99,11 @@ export default function OverviewPage() {
                     <td className="table-td font-mono">{formatLatency(r.lastLatencyMs)}</td>
                     <td className="table-td font-mono">{formatUptime(r.uptime24h)}</td>
                     <td className="table-td">
-                      {r.sslDaysLeft === null ? (
+                      {r.sslStatus && r.sslStatus !== "valid" ? (
+                        <Badge tone="red">
+                          {SSL_STATUS_LABELS[r.sslStatus as SslStatus] ?? r.sslStatus}
+                        </Badge>
+                      ) : r.sslDaysLeft === null ? (
                         <span className="text-zinc-600">—</span>
                       ) : (
                         <span

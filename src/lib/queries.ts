@@ -12,6 +12,7 @@ export interface TargetWithStatus {
   uptime24h: number | null;
   sslDaysLeft: number | null;
   sslNotAfter: number | null;
+  sslStatus: string | null;
   gfwVerdict: string | null;
   hasOpenIncident: boolean;
 }
@@ -99,6 +100,7 @@ export function getTargetsWithStatus(): TargetWithStatus[] {
       uptime24h: dayProbes.length ? Math.round((okCount / dayProbes.length) * 1000) / 10 : null,
       sslDaysLeft: lastSsl?.daysLeft ?? null,
       sslNotAfter: lastSsl?.notAfter ?? null,
+      sslStatus: lastSsl?.status ?? null,
       gfwVerdict: lastGfw?.verdict ?? null,
       hasOpenIncident: openIncidents.length > 0,
     };
