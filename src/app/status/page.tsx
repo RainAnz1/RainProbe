@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { OverallBanner, UptimeBars } from "@/components/StatusPageParts";
@@ -136,6 +137,11 @@ export default function StatusPage() {
 
       <footer className="mt-10 text-center text-xs text-zinc-600">
         每 5 分钟自动探测 · 页面 60 秒自动刷新 · 可用率按最近 {data.windowDays} 天的探测结果统计
+        <div className="mt-2">
+          <Link href="/" className="text-zinc-500 hover:text-zinc-300">
+            ← 返回管理
+          </Link>
+        </div>
       </footer>
     </main>
   );

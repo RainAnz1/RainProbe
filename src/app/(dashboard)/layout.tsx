@@ -46,9 +46,9 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
             <Link href="/security" className="hover:text-zinc-100">
               安全
             </Link>
-            <Link href="/status" className="hover:text-zinc-100">
-              状态页
-            </Link>
+            <a href="/status" target="_blank" rel="noopener" className="hover:text-zinc-100">
+              状态页 ↗
+            </a>
           </nav>
           <AuthNav />
         </div>
