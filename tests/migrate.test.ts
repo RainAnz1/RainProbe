@@ -142,6 +142,8 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
       "quiet_start_min",
       "quiet_end_min",
       "maintenance_until",
+      "alert_escalation_enabled",
+      "alert_escalation_steps",
     ]) {
       assert.ok(targetAlertColumns.has(name), `目标告警规则缺少迁移列 ${name}`);
     }

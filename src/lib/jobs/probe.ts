@@ -1,4 +1,4 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, isNull, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
@@ -7,8 +7,25 @@ import { runProbeForTarget } from "@/lib/probes/dispatch";
 import { classifyProbeError } from "@/lib/probes/probe-error";
 import type { PingOutcome } from "@/lib/probes/tcp";
 import { sendTargetAlert } from "@/lib/alerts";
+import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 
 const PROBE_CONCURRENCY = 8;
+
+/** 仅在真正发出升级通知时调用，避免每轮都多一次统计查询。 */
+function countFailedProbesSince(targetId: number, startedAt: number): number {
+  const row = db
+    .select({ total: sql<number>`count(*)` })
+    .from(schema.probeResults)
+    .where(
+      and(
+        eq(schema.probeResults.targetId, targetId),
+        gte(schema.probeResults.ts, startedAt),
+        eq(schema.probeResults.ok, false),
+      ),
+    )
+    .get();
+  return Number(row?.total ?? 0);
+}
 
 /** 每轮探测：对所有启用目标并发探测一次并落库 */
 export async function runProbeCycle(): Promise<void> {
@@ -109,6 +126,11 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       dedupKey: `down:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
     }, now);
+    // 新建事件的 startedAt 就是 now，时长为 0，不会触发升级。
+    const startedAt = open?.startedAt ?? now;
+    await escalateSustainedIncident(target, "down", { id: incidentId, startedAt }, now, () =>
+      `事件期间探测失败 ${countFailedProbesSince(target.id, startedAt)} 次${lastError ? `，最近错误：${lastError}` : ""}`,
+    );
   } else if (open && hasRecovered) {
     db.update(schema.incidents)
       .set({ resolvedAt: now })

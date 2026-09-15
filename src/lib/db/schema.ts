@@ -42,6 +42,12 @@ export const targets = sqliteTable("targets", {
   quietEndMin: integer("quiet_end_min"),
   /** 一次性维护窗口结束时间（Unix 秒）；窗口内继续探测和记录事件，但不发送目标告警。 */
   maintenanceUntil: integer("maintenance_until"),
+  /** 持续故障升级通知开关。 */
+  alertEscalationEnabled: integer("alert_escalation_enabled", { mode: "boolean" })
+    .notNull()
+    .default(true),
+  /** 升级阶梯：逗号分隔的分钟数（如 `30,120,360`）；为空表示使用全局 ALERT_ESCALATION_STEPS。 */
+  alertEscalationSteps: text("alert_escalation_steps"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   sslMonitor: integer("ssl_monitor", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at").notNull(),

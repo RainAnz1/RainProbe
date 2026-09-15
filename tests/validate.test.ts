@@ -48,6 +48,8 @@ test("validate: 缺省值", () => {
   assert.equal(r.value.quietStartMin, null);
   assert.equal(r.value.quietEndMin, null);
   assert.equal(r.value.maintenanceUntil, null);
+  assert.equal(r.value.alertEscalationEnabled, true);
+  assert.equal(r.value.alertEscalationSteps, null);
   assert.equal(r.value.enabled, true);
   assert.equal(r.value.sslMonitor, true);
 });
@@ -91,6 +93,12 @@ test("validate: 拒绝非法 HTTP 配置", () => {
   assert.ok(!validateTargetInput({ ...base, quietStartMin: -1, quietEndMin: 60 }).ok);
   assert.ok(!validateTargetInput({ ...base, quietStartMin: 60, quietEndMin: 60 }).ok);
   assert.ok(!validateTargetInput({ ...base, maintenanceUntil: 4_102_444_801 }).ok);
+  assert.ok(!validateTargetInput({ ...base, alertEscalationSteps: "120,30" }).ok);
+  assert.ok(!validateTargetInput({ ...base, alertEscalationSteps: "30,30" }).ok);
+  assert.ok(!validateTargetInput({ ...base, alertEscalationSteps: "0" }).ok);
+  assert.ok(!validateTargetInput({ ...base, alertEscalationSteps: "10081" }).ok);
+  assert.ok(!validateTargetInput({ ...base, alertEscalationSteps: "1,2,3,4,5,6" }).ok);
+  assert.ok(!validateTargetInput({ ...base, alertEscalationSteps: { bad: true } }).ok);
 });
 
 test("validate: 每目标告警规则与跨午夜静默时段", () => {
@@ -110,6 +118,26 @@ test("validate: 每目标告警规则与跨午夜静默时段", () => {
   assert.equal(r.value.quietStartMin, 1320);
   assert.equal(r.value.quietEndMin, 420);
   assert.equal(r.value.maintenanceUntil, 2_000_000_000);
+});
+
+test("validate: 升级策略阶梯规范化", () => {
+  const base = { name: "t", host: "example.com" };
+
+  const overridden = validateTargetInput({ ...base, alertEscalationSteps: " 15 , 60，180 " });
+  assert.ok(overridden.ok);
+  assert.equal(overridden.value.alertEscalationSteps, "15,60,180");
+  assert.equal(overridden.value.alertEscalationEnabled, true);
+
+  // 留空表示沿用全局默认阶梯，统一存为 null
+  for (const raw of ["", "   ", null]) {
+    const blank = validateTargetInput({ ...base, alertEscalationSteps: raw });
+    assert.ok(blank.ok);
+    assert.equal(blank.value.alertEscalationSteps, null);
+  }
+
+  const disabled = validateTargetInput({ ...base, alertEscalationEnabled: false });
+  assert.ok(disabled.ok);
+  assert.equal(disabled.value.alertEscalationEnabled, false);
 });
 
 test("validate: 非对象请求体", () => {

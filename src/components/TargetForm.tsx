@@ -28,6 +28,8 @@ export interface TargetFormValues {
   quietStartMin: number | null;
   quietEndMin: number | null;
   maintenanceUntil: number | null;
+  alertEscalationEnabled: boolean;
+  alertEscalationSteps: string | null;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -93,6 +95,12 @@ export function TargetForm({
   const [maintenanceUntil, setMaintenanceUntil] = useState(
     timestampToLocalInput(initial?.maintenanceUntil),
   );
+  const [alertEscalationEnabled, setAlertEscalationEnabled] = useState(
+    initial?.alertEscalationEnabled ?? true,
+  );
+  const [alertEscalationSteps, setAlertEscalationSteps] = useState(
+    initial?.alertEscalationSteps ?? "",
+  );
   const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
   const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
@@ -153,6 +161,8 @@ export function TargetForm({
           maintenanceUntil: maintenanceUntil
             ? Math.floor(new Date(maintenanceUntil).getTime() / 1000)
             : null,
+          alertEscalationEnabled,
+          alertEscalationSteps: alertEscalationSteps.trim() || null,
           enabled,
           sslMonitor,
         }),
@@ -447,6 +457,35 @@ export function TargetForm({
           <label className="label" htmlFor="tf-maintenance-until">维护窗口结束时间（可选）</label>
           <input id="tf-maintenance-until" className="input font-mono" type="datetime-local" value={maintenanceUntil} disabled={!alertsEnabled} onChange={(e) => setMaintenanceUntil(e.target.value)} />
           <p className="mt-1 text-xs text-zinc-600">到期后自动恢复告警；清空表示当前没有维护窗口。</p>
+        </div>
+
+        <div className="border-t border-zinc-800 pt-4">
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              checked={alertEscalationEnabled}
+              disabled={!alertsEnabled}
+              onChange={(e) => setAlertEscalationEnabled(e.target.checked)}
+              className="size-4 accent-emerald-500"
+            />
+            启用持续故障升级通知
+          </label>
+          <div className="mt-3">
+            <label className="label" htmlFor="tf-escalation-steps">升级阶梯（分钟，可选）</label>
+            <input
+              id="tf-escalation-steps"
+              className="input font-mono"
+              type="text"
+              inputMode="numeric"
+              placeholder="留空则使用全局默认"
+              value={alertEscalationSteps}
+              disabled={!alertsEnabled || !alertEscalationEnabled}
+              onChange={(e) => setAlertEscalationSteps(e.target.value)}
+            />
+            <p className="mt-1 text-xs text-zinc-600">
+              逗号分隔、严格递增，最多 5 级，例如 <span className="font-mono">30,120,360</span>。故障持续跨过某一级时，向全部已配置渠道发送一次升级通知；维护窗口和静默时段同样会抑制升级通知。
+            </p>
+          </div>
         </div>
       </div>
 

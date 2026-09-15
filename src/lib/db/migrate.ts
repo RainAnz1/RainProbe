@@ -31,6 +31,8 @@ const BASE_SCHEMA_SQL = `
     quiet_start_min INTEGER,
     quiet_end_min INTEGER,
     maintenance_until INTEGER,
+    alert_escalation_enabled INTEGER NOT NULL DEFAULT 1,
+    alert_escalation_steps TEXT,
     enabled INTEGER NOT NULL DEFAULT 1,
     ssl_monitor INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
@@ -293,6 +295,17 @@ const MIGRATIONS: Migration[] = [
         ["quiet_start_min", "INTEGER"],
         ["quiet_end_min", "INTEGER"],
         ["maintenance_until", "INTEGER"],
+      ]);
+    },
+  },
+  {
+    version: 8,
+    name: "target_alert_escalation",
+    up: (sqlite) => {
+      // 阶梯留空表示沿用全局默认，旧库补列后行为与全局配置一致。
+      addMissingColumns(sqlite, "targets", [
+        ["alert_escalation_enabled", "INTEGER NOT NULL DEFAULT 1"],
+        ["alert_escalation_steps", "TEXT"],
       ]);
     },
   },

@@ -85,6 +85,8 @@ test("目标探测按配置重试并可在后续尝试恢复", async () => {
       quietStartMin: null,
       quietEndMin: null,
       maintenanceUntil: null,
+      alertEscalationEnabled: true,
+      alertEscalationSteps: null,
       enabled: true,
       sslMonitor: false,
       createdAt: 1,

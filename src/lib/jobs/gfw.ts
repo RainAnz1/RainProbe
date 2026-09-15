@@ -3,6 +3,7 @@ import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { sendTargetAlert } from "@/lib/alerts";
+import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 import { classifyGfw, type GfwItem } from "@/lib/probes/classify";
 import { buildHttpProbeUrl } from "@/lib/probes/dispatch";
 import { httpCheck } from "@/lib/probes/http";
@@ -96,6 +97,11 @@ async function reconcileGfwIncident(target: Target, verdict: string, now: number
       dedupKey: `gfw:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
     }, now);
+    // 新建事件的 startedAt 就是 now，时长为 0，不会触发升级。
+    const startedAt = open?.startedAt ?? now;
+    await escalateSustainedIncident(target, "gfw", { id: incidentId, startedAt }, now, () =>
+      "多轮 TCP/HTTP/ICMP 探测持续全部超时，单点判定仅供参考",
+    );
   } else if (verdict === "ok" && open) {
     db.update(schema.incidents)
       .set({ resolvedAt: now })

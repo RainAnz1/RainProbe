@@ -1,4 +1,5 @@
 import { isIP } from "node:net";
+import { formatEscalationSteps, parseEscalationSteps } from "@/lib/alert-rules";
 
 export interface TargetInput {
   name: string;
@@ -24,6 +25,9 @@ export interface TargetInput {
   quietStartMin: number | null;
   quietEndMin: number | null;
   maintenanceUntil: number | null;
+  alertEscalationEnabled: boolean;
+  /** 逗号分隔的分钟数；null 表示使用全局默认阶梯。 */
+  alertEscalationSteps: string | null;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -150,8 +154,24 @@ export function validateTargetInput(
     return { ok: false, error: "维护窗口结束时间无效" };
   }
 
-  const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";
-  if (groupName.length > 32) {
+  const escalationRaw = b.alertEscalationSteps;
+  if (
+    escalationRaw !== undefined
+    && escalationRaw !== null
+    && typeof escalationRaw !== "string"
+    && typeof escalationRaw !== "number"
+  ) {
+    return { ok: false, error: "升级阶梯必须是逗号分隔的分钟数" };
+  }
+  const escalationParsed = parseEscalationSteps(
+    escalationRaw === undefined || escalationRaw === null ? "" : String(escalationRaw),
+  );
+  if (!escalationParsed.ok) return { ok: false, error: escalationParsed.error };
+  // 留空统一存为 NULL，表示沿用全局默认阶梯。
+  const alertEscalationSteps =
+    escalationParsed.value.length === 0 ? null : formatEscalationSteps(escalationParsed.value);
+
+  const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";  if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
   }
   const tagIdRaw = b.tagId;
@@ -186,6 +206,11 @@ export function validateTargetInput(
       quietStartMin,
       quietEndMin,
       maintenanceUntil,
+      alertEscalationEnabled:
+        b.alertEscalationEnabled === undefined
+          ? true
+          : b.alertEscalationEnabled === true || b.alertEscalationEnabled === "true",
+      alertEscalationSteps,
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
       // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
       sslMonitor:
