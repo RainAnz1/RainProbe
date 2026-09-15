@@ -1,26 +1,6 @@
-import { createHmac, timingSafeEqual } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
+import { RequestError, verifyHmacSignature } from "./signature.js";
 import type { ServerSslAlert } from "./types.js";
-
-const SIGNATURE_PREFIX = "sha256=";
-const HEX_64 = /^[0-9a-f]{64}$/i;
-
-export class RequestError extends Error {
-  constructor(
-    public readonly status: number,
-    message: string,
-  ) {
-    super(message);
-  }
-}
-
-function singleHeader(headers: IncomingHttpHeaders, name: string): string {
-  const value = headers[name];
-  if (typeof value !== "string" || !value) {
-    throw new RequestError(401, `缺少 ${name} 请求头`);
-  }
-  return value;
-}
 
 export function verifyServerSslSignature(
   rawBody: string,
@@ -29,30 +9,12 @@ export function verifyServerSslSignature(
   maxClockSkewSeconds: number,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): number {
-  const timestampRaw = singleHeader(headers, "x-server-ssl-timestamp");
-  const signatureRaw = singleHeader(headers, "x-server-ssl-signature");
-  if (!/^\d{10}$/.test(timestampRaw)) throw new RequestError(401, "Webhook 时间戳格式无效");
-
-  const timestamp = Number(timestampRaw);
-  if (Math.abs(nowSeconds - timestamp) > maxClockSkewSeconds) {
-    throw new RequestError(401, "Webhook 请求已过期");
-  }
-
-  if (!signatureRaw.startsWith(SIGNATURE_PREFIX)) {
-    throw new RequestError(401, "Webhook 签名格式无效");
-  }
-  const suppliedHex = signatureRaw.slice(SIGNATURE_PREFIX.length);
-  if (!HEX_64.test(suppliedHex)) throw new RequestError(401, "Webhook 签名格式无效");
-
-  const expectedHex = createHmac("sha256", secret)
-    .update(`${timestampRaw}.${rawBody}`)
-    .digest("hex");
-  const supplied = Buffer.from(suppliedHex, "hex");
-  const expected = Buffer.from(expectedHex, "hex");
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
-    throw new RequestError(401, "Webhook 签名无效");
-  }
-  return timestamp;
+  return verifyHmacSignature(rawBody, headers, secret, {
+    timestampHeader: "x-server-ssl-timestamp",
+    signatureHeader: "x-server-ssl-signature",
+    maxClockSkewSeconds,
+    nowSeconds,
+  });
 }
 
 export function parseServerSslAlert(rawBody: string, signedTimestamp: number): ServerSslAlert {
@@ -78,4 +40,3 @@ export function parseServerSslAlert(rawBody: string, signedTimestamp: number): S
   }
   return { title: input.title, body: input.body, ts: input.ts };
 }
-

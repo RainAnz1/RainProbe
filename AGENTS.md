@@ -2,7 +2,7 @@
 
 ## 项目定位
 
-本项目接收 `server-ssl` 的签名 Webhook，校验来源后转发为飞书群机器人消息卡片。
+本项目接收 `server-ssl` 及通用告警源的签名 Webhook，校验来源后转发为飞书群机器人消息卡片。
 告警判定、去重与失败退避由上游 `server-ssl` 负责；本项目只有在飞书业务响应成功时才返回 200。
 
 ## 约束
@@ -12,6 +12,8 @@
 - 任何日志、错误响应和测试快照不得包含 Webhook URL 或签名密钥。
 - 请求飞书必须设置超时，并同时校验 HTTP 状态和飞书业务码。
 - 修改请求契约时必须保持与 `server-ssl` 当前 `{title, body, ts}` 载荷兼容。
+- 通用入口必须保持默认关闭；只有配置独立的 `GENERIC_WEBHOOK_SECRET` 后才可访问。
+- 通用入口的幂等键由 `source` 与 `id` 共同组成，失败投递不得写入成功缓存。
 - 新增功能需要同步更新 README、环境变量示例和相关测试。
 
 ## 验证
@@ -22,4 +24,3 @@ npm run check
 docker build -t server-reminder-feishu:test .
 docker compose config -q
 ```
-

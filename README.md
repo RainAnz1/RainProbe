@@ -1,7 +1,7 @@
 # server-reminder-feishu
 
 一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
-发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
+及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
 
 ## 为什么单独部署
 
@@ -19,6 +19,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 默认拒绝与网关时间相差超过 300 秒的请求。
 - 只有飞书 HTTP 状态及业务响应码都成功时才返回 200。
 - 飞书失败时返回 502，由 `server-ssl` 现有退避机制继续重试。
+- 通用入口使用 `source + id` 做成功投递幂等，同一事件重复请求不会重复通知。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
 
 ## 本地运行
@@ -79,6 +80,34 @@ X-Server-SSL-Signature: sha256=<64 位十六进制 HMAC>
 - `GET /health/live`：进程存活。
 - `GET /health/ready`：配置已在启动时验证，服务可以接收告警。
 
+### `POST /api/v1/alerts`
+
+供服务器 Agent、脚本或其他监控服务使用。该接口默认关闭，只有设置
+`GENERIC_WEBHOOK_SECRET` 后才启用：
+
+```json
+{
+  "id": "disk-alert-20260915-001",
+  "source": "node-agent",
+  "severity": "warning",
+  "title": "磁盘空间不足",
+  "body": "/data 使用率达到 90%",
+  "ts": 1700000000
+}
+```
+
+`severity` 支持 `info`、`success`、`warning`、`critical`，对应不同的飞书卡片颜色。
+签名算法与 `server-ssl` 一致，但使用独立请求头：
+
+```text
+X-Alert-Timestamp: 1700000000
+X-Alert-Signature: sha256=<64 位十六进制 HMAC>
+```
+
+相同 `source + id` 在幂等窗口内成功投递后，再次请求会返回 200 和
+`"duplicate": true`。失败请求不会进入成功缓存，可以使用相同 ID 重试。当前幂等记录保存在
+进程内存中，重启后清空；需要跨重启强幂等时再引入持久化存储。
+
 ## 与 server-ssl 联动
 
 在本项目 `.env` 中配置：
@@ -108,8 +137,10 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `PORT` | `3000` | HTTP 监听端口 |
 | `TZ` | `Asia/Shanghai` | 飞书卡片时间显示时区 |
 | `SERVER_SSL_WEBHOOK_SECRET` | 无 | 必填，共享 HMAC 密钥，至少 32 字节 |
+| `GENERIC_WEBHOOK_SECRET` | 空 | 可选，通用告警入口的独立 HMAC 密钥，至少 32 字节 |
 | `WEBHOOK_MAX_CLOCK_SKEW_SECONDS` | `300` | 最大允许时间偏差 |
+| `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的内存幂等时间 |
+| `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |
 | `FEISHU_SECRET` | 空 | 可选，飞书机器人签名密钥 |
 | `FEISHU_TIMEOUT_MS` | `10000` | 飞书请求超时，100-60000 毫秒 |
-

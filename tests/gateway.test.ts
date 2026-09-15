@@ -8,6 +8,7 @@ import type { GatewayConfig } from "../src/types.js";
 
 const NOW = 1_700_000_000;
 const SHARED_SECRET = "server-ssl-shared-secret-at-least-32-bytes";
+const GENERIC_SECRET = "generic-alert-shared-secret-at-least-32-bytes";
 
 function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
   return {
@@ -16,6 +17,8 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     timeZone: "Asia/Shanghai",
     serverSslWebhookSecret: SHARED_SECRET,
     webhookMaxClockSkewSeconds: 300,
+    idempotencyTtlSeconds: 86_400,
+    idempotencyMaxEntries: 10_000,
     feishuWebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-token",
     feishuTimeoutMs: 10_000,
     ...overrides,
@@ -30,6 +33,17 @@ function signedHeaders(rawBody: string, timestamp = NOW, secret = SHARED_SECRET)
     "Content-Type": "application/json",
     "X-Server-SSL-Timestamp": String(timestamp),
     "X-Server-SSL-Signature": `sha256=${signature}`,
+  };
+}
+
+function genericSignedHeaders(rawBody: string, timestamp = NOW, secret = GENERIC_SECRET) {
+  const signature = createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest("hex");
+  return {
+    "Content-Type": "application/json",
+    "X-Alert-Timestamp": String(timestamp),
+    "X-Alert-Signature": `sha256=${signature}`,
   };
 }
 
@@ -69,7 +83,7 @@ test("有效的 server-ssl 告警会转发为飞书卡片", async (t) => {
   });
 
   assert.equal(response.status, 200);
-  assert.deepEqual(await response.json(), { ok: true });
+  assert.equal((await response.json() as { ok: boolean }).ok, true);
   assert.equal(forwardedBody?.msg_type, "interactive");
   assert.equal((forwardedBody?.card as { header: { title: { content: string } } }).header.title.content, "服务器异常");
 });
@@ -142,7 +156,7 @@ test("飞书业务失败向 server-ssl 返回 502 以触发上游重试", async 
 });
 
 test("启用飞书签名后按官方格式生成 timestamp 和 sign", () => {
-  const alert = { title: "测试", body: "正文", ts: NOW };
+  const alert = { source: "server-ssl", severity: "critical" as const, title: "测试", body: "正文", ts: NOW };
   const feishuSecret = "feishu-signing-secret";
   const payload = buildFeishuPayload(alert, config({ feishuSecret }), NOW);
   const expected = createHmac("sha256", `${NOW}\n${feishuSecret}`)
@@ -151,6 +165,114 @@ test("启用飞书签名后按官方格式生成 timestamp 和 sign", () => {
 
   assert.equal(payload.timestamp, String(NOW));
   assert.equal(payload.sign, expected);
+});
+
+test("通用告警接口支持来源、级别和飞书卡片颜色", async (t) => {
+  let forwardedBody: Record<string, unknown> | undefined;
+  const feishuFetch: typeof fetch = async (_input, init) => {
+    forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, { genericWebhookSecret: GENERIC_SECRET });
+  const rawBody = JSON.stringify({
+    id: "disk-alert-001",
+    source: "node-agent",
+    severity: "warning",
+    title: "磁盘空间不足",
+    body: "/data 使用率达到 90%",
+    ts: NOW,
+  });
+
+  const response = await fetch(`${baseUrl}/api/v1/alerts`, {
+    method: "POST",
+    headers: genericSignedHeaders(rawBody),
+    body: rawBody,
+  });
+
+  assert.equal(response.status, 200);
+  assert.equal((await response.json() as { duplicate: boolean }).duplicate, false);
+  const card = forwardedBody?.card as { header: { template: string }; elements: Array<Record<string, unknown>> };
+  assert.equal(card.header.template, "orange");
+  assert.match(JSON.stringify(card), /node-agent/);
+});
+
+test("相同 source 和 id 的通用告警只投递一次", async (t) => {
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, { genericWebhookSecret: GENERIC_SECRET });
+  const rawBody = JSON.stringify({
+    id: "cpu-001",
+    source: "node-agent",
+    severity: "critical",
+    title: "CPU 告警",
+    body: "CPU 使用率达到 99%",
+    ts: NOW,
+  });
+  const request = () => fetch(`${baseUrl}/api/v1/alerts`, {
+    method: "POST",
+    headers: genericSignedHeaders(rawBody),
+    body: rawBody,
+  });
+
+  const first = await request();
+  const second = await request();
+  assert.equal((await first.json() as { duplicate: boolean }).duplicate, false);
+  assert.equal((await second.json() as { duplicate: boolean }).duplicate, true);
+  assert.equal(calls, 1);
+});
+
+test("通用告警投递失败后允许使用相同 id 重试", async (t) => {
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify(calls === 1 ? { code: 19001 } : { code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, { genericWebhookSecret: GENERIC_SECRET });
+  const rawBody = JSON.stringify({
+    id: "memory-001",
+    source: "node-agent",
+    severity: "warning",
+    title: "内存告警",
+    body: "内存不足",
+    ts: NOW,
+  });
+  const request = () => fetch(`${baseUrl}/api/v1/alerts`, {
+    method: "POST",
+    headers: genericSignedHeaders(rawBody),
+    body: rawBody,
+  });
+
+  assert.equal((await request()).status, 502);
+  assert.equal((await request()).status, 200);
+  assert.equal(calls, 2);
+});
+
+test("未配置通用密钥时通用接口不可见", async (t) => {
+  const feishuFetch: typeof fetch = async () => new Response(JSON.stringify({ code: 0 }));
+  const baseUrl = await startGateway(t, feishuFetch);
+  const rawBody = JSON.stringify({
+    id: "hidden-001",
+    source: "node-agent",
+    severity: "info",
+    title: "测试",
+    body: "测试",
+    ts: NOW,
+  });
+  const response = await fetch(`${baseUrl}/api/v1/alerts`, {
+    method: "POST",
+    headers: genericSignedHeaders(rawBody),
+    body: rawBody,
+  });
+  assert.equal(response.status, 404);
 });
 
 test("健康检查无需告警签名", async (t) => {
@@ -163,4 +285,3 @@ test("健康检查无需告警签名", async (t) => {
   assert.equal(live.status, 200);
   assert.equal(ready.status, 200);
 });
-

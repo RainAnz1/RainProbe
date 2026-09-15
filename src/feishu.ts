@@ -1,15 +1,22 @@
 import { createHmac } from "node:crypto";
-import type { FeishuResponse, GatewayConfig, ServerSslAlert } from "./types.js";
+import type { AlertMessage, FeishuResponse, GatewayConfig } from "./types.js";
 
 export class DeliveryError extends Error {}
 
-export function buildFeishuPayload(alert: ServerSslAlert, config: GatewayConfig, nowSeconds: number) {
+const CARD_TEMPLATES = {
+  info: "blue",
+  success: "green",
+  warning: "orange",
+  critical: "red",
+} as const;
+
+export function buildFeishuPayload(alert: AlertMessage, config: GatewayConfig, nowSeconds: number) {
   const payload: Record<string, unknown> = {
     msg_type: "interactive",
     card: {
       header: {
         title: { tag: "plain_text", content: alert.title },
-        template: "red",
+        template: CARD_TEMPLATES[alert.severity],
       },
       elements: [
         { tag: "div", text: { tag: "plain_text", content: alert.body } },
@@ -19,7 +26,7 @@ export function buildFeishuPayload(alert: ServerSslAlert, config: GatewayConfig,
           elements: [
             {
               tag: "plain_text",
-              content: `server-ssl · ${new Date(alert.ts * 1000).toLocaleString("zh-CN", {
+              content: `${alert.source} · ${new Date(alert.ts * 1000).toLocaleString("zh-CN", {
                 hour12: false,
                 timeZone: config.timeZone,
               })}`,
@@ -45,7 +52,7 @@ function redact(message: string): string {
 }
 
 export async function sendToFeishu(
-  alert: ServerSslAlert,
+  alert: AlertMessage,
   config: GatewayConfig,
   fetchImpl: typeof fetch = fetch,
   nowSeconds = Math.floor(Date.now() / 1000),
@@ -84,4 +91,3 @@ export async function sendToFeishu(
     throw new DeliveryError(`飞书业务错误 ${code ?? "unknown"}: ${redact(message)}`);
   }
 }
-
