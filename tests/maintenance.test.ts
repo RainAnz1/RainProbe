@@ -71,6 +71,12 @@ test("runMaintenance: 清理过期数据，保留未恢复事件与近期数据"
       },
     ])
     .run();
+  db.insert(schema.securityAuditLog)
+    .values([
+      { ts: now, eventType: "login_success", ok: true, clientIp: "127.0.0.1" },
+      { ts: now - 181 * DAY, eventType: "login_failure", ok: false, clientIp: "127.0.0.1" },
+    ])
+    .run();
 
   runMaintenance();
 
@@ -89,4 +95,5 @@ test("runMaintenance: 清理过期数据，保留未恢复事件与近期数据"
   // 已恢复的过期事件被清理，未恢复的保留
   assert.equal(incidents.length, 1);
   assert.equal(incidents[0].resolvedAt, null);
+  assert.equal(db.select().from(schema.securityAuditLog).all().length, 1);
 });

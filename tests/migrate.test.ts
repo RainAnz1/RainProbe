@@ -124,6 +124,10 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
       (sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'job_statuses'").get()),
       "缺少任务状态表",
     );
+    assert.ok(
+      sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'security_audit_log'").get(),
+      "缺少安全审计表",
+    );
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

@@ -185,3 +185,22 @@ export const jobStatuses = sqliteTable("job_statuses", {
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   lastError: text("last_error"),
 });
+
+/** 管理登录和越权访问审计；不得记录令牌、Cookie 或请求体。 */
+export const securityAuditLog = sqliteTable(
+  "security_audit_log",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    ts: integer("ts").notNull(),
+    eventType: text("event_type").notNull(),
+    ok: integer("ok", { mode: "boolean" }).notNull(),
+    clientIp: text("client_ip").notNull(),
+    userAgent: text("user_agent"),
+    path: text("path"),
+    details: text("details"),
+  },
+  (t) => [
+    index("idx_security_audit_ts").on(t.ts),
+    index("idx_security_audit_event_ip_ts").on(t.eventType, t.clientIp, t.ts),
+  ],
+);

@@ -16,6 +16,13 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 RUN npm run build
 
+# ---------- 质量验证 ----------
+# 生产镜像构建必须同时通过类型、Lint 和测试，避免部署与 CI 验证路径分叉。
+FROM build AS verify
+RUN npm run typecheck
+RUN npm run lint
+RUN npm test
+
 # ---------- 运行 ----------
 FROM node:22-bookworm-slim AS runner
 WORKDIR /app
@@ -31,8 +38,8 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY package.json package-lock.json ./
 # 运行镜像裁剪：移除 devDependencies（tsx 在 dependencies 中，保留）
 RUN npm prune --omit=dev
-COPY --from=build /app/.next ./.next
-COPY --from=build /app/public ./public
+COPY --from=verify /app/.next ./.next
+COPY --from=verify /app/public ./public
 COPY next.config.ts tsconfig.json next-env.d.ts ./
 COPY src ./src
 COPY worker ./worker

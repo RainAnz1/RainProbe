@@ -18,6 +18,7 @@
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 - **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
 - **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
+- **访问安全**：默认只读、管理员签名会话、登录失败限流、令牌无中断轮换和安全审计
 
 ## 技术栈
 
@@ -39,8 +40,8 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 - `/system` 展示运行和存储详情；Compose 默认将每个容器日志限制为 3 个、每个 10 MiB
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
 - 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
-- 公网部署务必做访问控制：在 `deploy/Caddyfile` 中启用 `basic_auth`（V1 不做登录），
-  并在 `.env` 中设置 `ADMIN_TOKEN` 保护变更类 API（添加/删除目标、立即检测）
+- 首次部署必须在 `.env` 设置强随机 `ADMIN_TOKEN`，否则实例保持只读；公网如需隐藏监控数据，
+  再按[安全配置文档](docs/security.md)启用 Caddy `basic_auth`
 
 纯 IPv6 目标要求 Linux 宿主机自身已有可用 IPv6 地址、默认路由和 DNS。可先运行
 `curl -6 https://v6.ident.me` 验证；如果宿主机不可达，应用容器也无法代替网络提供 IPv6 出口。
@@ -59,7 +60,11 @@ IPv6 地址可填写裸地址或 `[IPv6]`，系统会统一保存为不带方括
 
 | 变量 | 说明 |
 |---|---|
-| `ADMIN_TOKEN` | 设置后，添加/编辑/删除/立即检测等变更类 API 需授权；网页端在 `/login` 页输入该令牌解锁（HttpOnly Cookie 保存 30 天） |
+| `ADMIN_TOKEN` | 管理令牌；未设置时实例默认只读，登录后浏览器保存不含原始令牌的签名 HttpOnly 会话 |
+| `ADMIN_TOKEN_PREVIOUS` | 无中断轮换期间临时接受的旧令牌，验证新令牌后应立即清空 |
+| `ADMIN_SESSION_DAYS` | 管理会话天数，范围 1-30，默认 30 |
+| `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | 每来源 IP 的登录失败阈值与窗口，默认 5 次 / 900 秒 |
+| `ALLOW_UNAUTHENTICATED_MUTATIONS` | 旧内网部署临时兼容开关；默认 `false`，公网严禁开启 |
 | `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID` | Telegram Bot 通知 |
 | `ALERT_SMTP_HOST/PORT/USER/PASS/FROM/TO` | 邮件通知（465 端口走 SSL） |
 | `ALERT_WEBHOOK_URL` | 通用 Webhook，POST `{title, body, ts}` |
@@ -95,6 +100,10 @@ npm run typecheck && npm run lint
 GET    /api/health                              综合健康（数据库、worker、任务、磁盘）
 GET    /api/health/live                         Web 存活检查（不依赖数据库）
 GET    /api/health/ready                        Web 就绪检查（数据库可用）
+GET    /api/auth/session                        当前访问角色与认证配置（不返回秘密）
+POST   /api/auth/login                          管理令牌登录（失败限流）
+DELETE /api/auth/login                          退出管理员会话
+GET    /api/admin/security-audit                最近安全审计（需管理授权）
 GET    /api/admin/backups                       备份列表（需管理授权）
 POST   /api/admin/backups                       立即创建备份（需管理授权）
 GET    /api/admin/backups/:name                 下载备份（需管理授权）
@@ -105,10 +114,10 @@ PATCH  /api/tags/:id                            重命名标签（需管理授�
 DELETE /api/tags/:id                            删除标签并解除目标关联（需管理授权）
 GET    /api/overview                            总览统计
 GET    /api/targets                             目标列表（含状态/延迟/证书摘要）
-POST   /api/targets                             新建目标
-PATCH  /api/targets/:id                         编辑目标
-DELETE /api/targets/:id                         删除目标
-POST   /api/targets/:id/check                   立即探测一次
+POST   /api/targets                             新建目标（需管理授权）
+PATCH  /api/targets/:id                         编辑目标（需管理授权）
+DELETE /api/targets/:id                         删除目标（需管理授权）
+POST   /api/targets/:id/check                   立即探测一次（需管理授权）
 GET    /api/targets/:id/probes?range=24h|7d|30d 延迟序列（分桶）
 GET    /api/targets/:id/ssl                     证书历史
 GET    /api/targets/:id/incidents               事件列表
@@ -120,4 +129,5 @@ GET    /api/targets/:id/routes                  三网记录
 - 📋 [开发计划 V1](docs/development-plan.md) — 技术选型、架构、数据模型、里程碑与实施记录
 - 🧭 [后续开发路线图](docs/roadmap.md) — V1.1 至 V2 的优先级、范围与验收标准
 - 💾 [SQLite 备份与恢复](docs/backup-restore.md) — 自动备份配置、下载、校验与恢复演练
+- 🔐 [访问控制与令牌轮换](docs/security.md) — 默认权限、登录限流、审计和 Caddy Basic Auth
 - 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

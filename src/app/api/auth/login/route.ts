@@ -1,33 +1,78 @@
-import { adminTokenConfigured, verifyAdminToken } from "@/lib/auth";
+import {
+  ADMIN_SESSION_COOKIE,
+  LEGACY_ADMIN_COOKIE,
+  adminTokenConfigured,
+  createAdminSession,
+  getAuthState,
+} from "@/lib/auth";
+import {
+  getLoginRateLimit,
+  recordSecurityAudit,
+} from "@/lib/security-audit";
 
 export const dynamic = "force-dynamic";
 
-/** 管理令牌登录：校验后写入 HttpOnly Cookie，供网页端 Dashboard 的变更操作使用 */
+function isHttps(req: Request): boolean {
+  return (req.headers.get("x-forwarded-proto") ?? "http").split(",")[0].trim() === "https";
+}
+
+function cookie(name: string, value: string, maxAge: number, secure: boolean): string {
+  return `${name}=${encodeURIComponent(value)}; Path=/; Max-Age=${maxAge}; HttpOnly; SameSite=Lax${secure ? "; Secure" : ""}`;
+}
+
+/** 管理令牌登录：写入签名会话，不再将原始 ADMIN_TOKEN 保存在浏览器 Cookie 中。 */
 export async function POST(req: Request) {
   if (!adminTokenConfigured()) {
-    return Response.json({ error: "服务端未设置 ADMIN_TOKEN，无需登录" }, { status: 400 });
+    return Response.json(
+      { error: "服务端未设置 ADMIN_TOKEN，当前实例仅允许只读访问" },
+      { status: 503 },
+    );
+  }
+  const now = Math.floor(Date.now() / 1000);
+  const limit = getLoginRateLimit(req, now);
+  if (!limit.allowed) {
+    recordSecurityAudit(req, "login_rate_limited", false, { attempts: limit.attempts }, now);
+    return Response.json(
+      { error: `登录尝试过多，请在 ${limit.retryAfterSeconds} 秒后重试`, retryAfterSeconds: limit.retryAfterSeconds },
+      { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
+    );
   }
   const body = (await req.json().catch(() => null)) as { token?: string } | null;
   const token = typeof body?.token === "string" ? body.token.trim() : "";
-  if (!verifyAdminToken(token)) {
-    return Response.json({ error: "令牌错误" }, { status: 401 });
+  const session = createAdminSession(token, now);
+  if (!session) {
+    recordSecurityAudit(req, "login_failure", false, { remaining: Math.max(0, limit.remaining - 1) }, now);
+    return Response.json(
+      { error: "令牌错误", remainingAttempts: Math.max(0, limit.remaining - 1) },
+      { status: 401 },
+    );
   }
-  const proto = req.headers.get("x-forwarded-proto") ?? "http";
-  const secure = proto === "https" ? "; Secure" : "";
-  const cookie = `admin_token=${encodeURIComponent(token)}; Path=/; Max-Age=${30 * 86_400}; HttpOnly; SameSite=Lax${secure}`;
-  return new Response(JSON.stringify({ ok: true }), {
-    status: 200,
-    headers: { "Content-Type": "application/json", "Set-Cookie": cookie },
-  });
+  recordSecurityAudit(req, "login_success", true, { usedPreviousToken: session.usedPreviousToken }, now);
+  const secure = isHttps(req);
+  const headers = new Headers({ "Content-Type": "application/json" });
+  headers.append(
+    "Set-Cookie",
+    cookie(ADMIN_SESSION_COOKIE, session.value, session.expiresAt - now, secure),
+  );
+  headers.append("Set-Cookie", cookie(LEGACY_ADMIN_COOKIE, "", 0, secure));
+  return new Response(
+    JSON.stringify({
+      ok: true,
+      role: "admin",
+      expiresAt: session.expiresAt,
+      usedPreviousToken: session.usedPreviousToken,
+    }),
+    { status: 200, headers },
+  );
 }
 
-/** 清除管理令牌 Cookie */
-export async function DELETE() {
-  return new Response(JSON.stringify({ ok: true }), {
-    status: 200,
-    headers: {
-      "Content-Type": "application/json",
-      "Set-Cookie": "admin_token=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax",
-    },
-  });
+/** 清除新旧管理 Cookie，并写入退出审计。 */
+export async function DELETE(req: Request) {
+  const state = getAuthState(req);
+  recordSecurityAudit(req, "logout", state.role === "admin");
+  const secure = isHttps(req);
+  const headers = new Headers({ "Content-Type": "application/json" });
+  headers.append("Set-Cookie", cookie(ADMIN_SESSION_COOKIE, "", 0, secure));
+  headers.append("Set-Cookie", cookie(LEGACY_ADMIN_COOKIE, "", 0, secure));
+  return new Response(JSON.stringify({ ok: true }), { status: 200, headers });
 }

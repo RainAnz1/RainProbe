@@ -234,6 +234,28 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 5,
+    name: "security_audit_log",
+    up: (sqlite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS security_audit_log (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          ts INTEGER NOT NULL,
+          event_type TEXT NOT NULL,
+          ok INTEGER NOT NULL,
+          client_ip TEXT NOT NULL,
+          user_agent TEXT,
+          path TEXT,
+          details TEXT
+        );
+        CREATE INDEX IF NOT EXISTS idx_security_audit_ts
+          ON security_audit_log (ts);
+        CREATE INDEX IF NOT EXISTS idx_security_audit_event_ip_ts
+          ON security_audit_log (event_type, client_ip, ts);
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

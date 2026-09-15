@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from "next";
 import Link from "next/link";
+import { AuthNav } from "@/components/AuthNav";
 import "./globals.css";
 
 export const metadata: Metadata = {
@@ -45,15 +46,11 @@ export default function RootLayout({ children }: Readonly<{ children: React.Reac
               <Link href="/system" className="hover:text-zinc-100">
                 系统
               </Link>
-              {process.env.ADMIN_TOKEN ? (
-                <Link href="/login" className="hover:text-zinc-100">
-                  管理登录
-                </Link>
-              ) : null}
+              <Link href="/security" className="hover:text-zinc-100">
+                安全
+              </Link>
             </nav>
-            <Link href="/targets/new" className="btn btn-primary ml-auto">
-              + 添加监控
-            </Link>
+            <AuthNav />
           </div>
         </header>
         <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>

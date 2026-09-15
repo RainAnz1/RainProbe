@@ -5,7 +5,8 @@ const DAY = 86_400;
 
 /**
  * 每小时清理过期数据（未恢复的事件保留，直到恢复后按其开始时间过期）：
- * 原始探测 30 天、事件 90 天、GFW/三网 180 天、SSL 快照 1 年、告警日志 90 天。
+ * 原始探测 30 天、事件 90 天、GFW/三网 180 天、SSL 快照 1 年、告警日志 90 天、
+ * 安全审计 180 天。
  */
 export function runMaintenance(): void {
   const now = Math.floor(Date.now() / 1000);
@@ -17,4 +18,5 @@ export function runMaintenance(): void {
   db.run(sql`DELETE FROM route_checks WHERE ts < ${now - 180 * DAY}`);
   db.run(sql`DELETE FROM ssl_checks WHERE ts < ${now - 365 * DAY}`);
   db.run(sql`DELETE FROM alerts_log WHERE ts < ${now - 90 * DAY}`);
+  db.run(sql`DELETE FROM security_audit_log WHERE ts < ${now - 180 * DAY}`);
 }

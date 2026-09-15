@@ -67,6 +67,7 @@ test("目标探测按配置重试并可在后续尝试恢复", async () => {
       port,
       kind: "ip",
       groupName: "",
+      tagId: null,
       checkMethod: "http",
       httpScheme: "http",
       httpPath: "/",

@@ -3,10 +3,10 @@
 	# Compose 使用 host 网络以支持 IPv6 探测，Web 仅监听宿主机回环地址。
 	reverse_proxy 127.0.0.1:3000
 
-	# ⚠️ 公网部署务必启用访问控制（二选一或都开）：
+	# ⚠️ 公网如需隐藏只读监控数据，可在应用层管理认证之外再启用 Basic Auth：
 	# 1) Basic Auth（生成 bcrypt 哈希：docker run --rm caddy:2 caddy hash-password）：
 	# basic_auth {
 	# 	admin <bcrypt-hash>
 	# }
-	# 2) 在 .env 设置 ADMIN_TOKEN，网页端通过 /login 输入令牌解锁管理操作
+	# 应用管理操作始终由 .env 中的 ADMIN_TOKEN 保护；未配置时默认为只读。
 }

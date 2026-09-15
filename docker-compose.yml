@@ -7,7 +7,7 @@ services:
     network_mode: host
     command: npm run start -- --hostname 127.0.0.1 --port 3000
     environment:
-      - APP_VERSION=${APP_VERSION:-0.2.0}
+      - APP_VERSION=${APP_VERSION:-0.3.0}
       - GIT_COMMIT=${GIT_COMMIT:-unknown}
       - DATA_DIR=/app/data
       - BACKUP_DIR=/app/data/backups
@@ -15,6 +15,11 @@ services:
       - BACKUP_RETENTION=${BACKUP_RETENTION:-14}
       - TZ=${TZ:-Asia/Shanghai}
       - ADMIN_TOKEN=${ADMIN_TOKEN:-}
+      - ADMIN_TOKEN_PREVIOUS=${ADMIN_TOKEN_PREVIOUS:-}
+      - ADMIN_SESSION_DAYS=${ADMIN_SESSION_DAYS:-30}
+      - LOGIN_RATE_LIMIT_MAX=${LOGIN_RATE_LIMIT_MAX:-5}
+      - LOGIN_RATE_LIMIT_WINDOW_SECONDS=${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
+      - ALLOW_UNAUTHENTICATED_MUTATIONS=${ALLOW_UNAUTHENTICATED_MUTATIONS:-false}
       - ALERT_TELEGRAM_BOT_TOKEN=${ALERT_TELEGRAM_BOT_TOKEN:-}
       - ALERT_TELEGRAM_CHAT_ID=${ALERT_TELEGRAM_CHAT_ID:-}
       - ALERT_SMTP_HOST=${ALERT_SMTP_HOST:-}
@@ -52,7 +57,7 @@ services:
       web:
         condition: service_healthy
     environment:
-      - APP_VERSION=${APP_VERSION:-0.2.0}
+      - APP_VERSION=${APP_VERSION:-0.3.0}
       - GIT_COMMIT=${GIT_COMMIT:-unknown}
       - DATA_DIR=/app/data
       - BACKUP_DIR=/app/data/backups

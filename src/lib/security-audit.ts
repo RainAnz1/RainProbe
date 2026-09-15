@@ -1,0 +1,134 @@
+import { and, desc, eq, gte, sql } from "drizzle-orm";
+import { db, schema } from "@/lib/db";
+
+export type SecurityEventType =
+  | "login_success"
+  | "login_failure"
+  | "login_rate_limited"
+  | "logout"
+  | "authorization_denied";
+
+export interface LoginRateLimit {
+  allowed: boolean;
+  attempts: number;
+  remaining: number;
+  retryAfterSeconds: number;
+  limit: number;
+  windowSeconds: number;
+}
+
+function boundedInteger(raw: string | undefined, fallback: number, min: number, max: number): number {
+  const value = Number(raw);
+  return Number.isInteger(value) && value >= min && value <= max ? value : fallback;
+}
+
+export function loginRateLimitConfig() {
+  return {
+    limit: boundedInteger(process.env.LOGIN_RATE_LIMIT_MAX, 5, 1, 100),
+    windowSeconds: boundedInteger(process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS, 900, 60, 86_400),
+  };
+}
+
+function short(value: string | null, maximum: number): string | null {
+  if (!value) return null;
+  return value.slice(0, maximum);
+}
+
+/**
+ * Web 只监听回环地址并由 Caddy 代理，因此取 X-Forwarded-For 最右侧地址。
+ * 审计信息只用于限流和排障，不作为身份凭据。
+ */
+export function getClientIp(req: Request): string {
+  const forwarded = req.headers.get("x-forwarded-for");
+  const candidate = forwarded?.split(",").at(-1)?.trim() || req.headers.get("x-real-ip")?.trim();
+  return short(candidate || "unknown", 128) ?? "unknown";
+}
+
+export function recordSecurityAudit(
+  req: Request,
+  eventType: SecurityEventType,
+  ok: boolean,
+  details?: Record<string, unknown>,
+  ts = Math.floor(Date.now() / 1000),
+): void {
+  const pathname = (() => {
+    try {
+      return new URL(req.url).pathname;
+    } catch {
+      return "/unknown";
+    }
+  })();
+  const detailText = details ? JSON.stringify(details).slice(0, 1000) : null;
+  const clientIp = getClientIp(req);
+  // 被限流后的重复请求和同一路径越权可能形成写入风暴；一分钟内保留一条即可用于追踪。
+  if (eventType === "login_rate_limited" || eventType === "authorization_denied") {
+    const duplicate = db
+      .select({ id: schema.securityAuditLog.id })
+      .from(schema.securityAuditLog)
+      .where(
+        and(
+          eq(schema.securityAuditLog.eventType, eventType),
+          eq(schema.securityAuditLog.clientIp, clientIp),
+          eq(schema.securityAuditLog.path, pathname),
+          gte(schema.securityAuditLog.ts, ts - 60),
+        ),
+      )
+      .limit(1)
+      .get();
+    if (duplicate) return;
+  }
+  db.insert(schema.securityAuditLog)
+    .values({
+      ts,
+      eventType,
+      ok,
+      clientIp,
+      userAgent: short(req.headers.get("user-agent"), 255),
+      path: short(pathname, 255),
+      details: detailText,
+    })
+    .run();
+}
+
+export function getLoginRateLimit(req: Request, now = Math.floor(Date.now() / 1000)): LoginRateLimit {
+  const { limit, windowSeconds } = loginRateLimitConfig();
+  const clientIp = getClientIp(req);
+  const since = now - windowSeconds;
+  const summary = db
+    .select({
+      attempts: sql<number>`count(*)`,
+      firstAt: sql<number | null>`min(${schema.securityAuditLog.ts})`,
+    })
+    .from(schema.securityAuditLog)
+    .where(
+      and(
+        eq(schema.securityAuditLog.eventType, "login_failure"),
+        eq(schema.securityAuditLog.clientIp, clientIp),
+        gte(schema.securityAuditLog.ts, since),
+      ),
+    )
+    .get();
+  const attempts = Number(summary?.attempts ?? 0);
+  const retryAfterSeconds =
+    attempts >= limit && summary?.firstAt
+      ? Math.max(1, summary.firstAt + windowSeconds - now)
+      : 0;
+  return {
+    allowed: attempts < limit,
+    attempts,
+    remaining: Math.max(0, limit - attempts),
+    retryAfterSeconds,
+    limit,
+    windowSeconds,
+  };
+}
+
+export function listSecurityAudit(limit = 100) {
+  const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
+  return db
+    .select()
+    .from(schema.securityAuditLog)
+    .orderBy(desc(schema.securityAuditLog.ts), desc(schema.securityAuditLog.id))
+    .limit(safeLimit)
+    .all();
+}
