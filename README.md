@@ -14,7 +14,7 @@
 - **SSL 证书监控**：分别验证有效期、域名、信任链与自签名状态，展示 SAN、SHA-256 指纹和证书链摘要，到期前分级告警
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
-- **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流，通过 Telegram / 邮件 / Webhook 通知
+- **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；Telegram / 邮件 / Webhook 可在页面查看状态、发送测试通知并追踪失败重试
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 - **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
 - **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
@@ -68,8 +68,10 @@ IPv6 地址可填写裸地址或 `[IPv6]`，系统会统一保存为不带方括
 | `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID` | Telegram Bot 通知 |
 | `ALERT_SMTP_HOST/PORT/USER/PASS/FROM/TO` | 邮件通知（465 端口走 SSL） |
 | `ALERT_WEBHOOK_URL` | 通用 Webhook，POST `{title, body, ts}` |
+| `ALERT_WEBHOOK_SECRET` | 可选 Webhook HMAC-SHA256 签名密钥 |
 
-未配置的渠道自动跳过；同一事件内置去重（宕机/被墙事件存续期内发送失败自动重试，成功后 30 天内不重复；证书按分级 10 天一次）。
+未配置的渠道自动跳过；同一事件按渠道独立去重，失败按 1 分钟、5 分钟、15 分钟、1 小时、6 小时上限退避，
+不会因另一个渠道成功而停止重试。管理员可在 `/alerts` 查看渠道状态、发送测试通知和最近 100 条记录。
 
 ## 本地开发
 
@@ -104,6 +106,8 @@ GET    /api/auth/session                        当前访问角色与认证配�
 POST   /api/auth/login                          管理令牌登录（失败限流）
 DELETE /api/auth/login                          退出管理员会话
 GET    /api/admin/security-audit                最近安全审计（需管理授权）
+GET    /api/admin/alerts                        告警渠道状态与发送记录（需管理授权）
+POST   /api/admin/alerts                        向指定渠道发送测试通知（需管理授权）
 GET    /api/admin/backups                       备份列表（需管理授权）
 POST   /api/admin/backups                       立即创建备份（需管理授权）
 GET    /api/admin/backups/:name                 下载备份（需管理授权）
@@ -130,4 +134,5 @@ GET    /api/targets/:id/routes                  三网记录
 - 🧭 [后续开发路线图](docs/roadmap.md) — V1.1 至 V2 的优先级、范围与验收标准
 - 💾 [SQLite 备份与恢复](docs/backup-restore.md) — 自动备份配置、下载、校验与恢复演练
 - 🔐 [访问控制与令牌轮换](docs/security.md) — 默认权限、登录限流、审计和 Caddy Basic Auth
+- 🔔 [告警渠道与 Webhook 签名](docs/alerts.md) — 渠道配置、测试通知、失败重试与签名校验
 - 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

@@ -162,9 +162,15 @@ export const alertsLog = sqliteTable(
     channel: text("channel").notNull(),
     ok: integer("ok", { mode: "boolean" }).notNull(),
     error: text("error"),
+    attempt: integer("attempt").notNull().default(1),
+    /** 失败后的最早重试时间；成功记录为空。 */
+    nextRetryAt: integer("next_retry_at"),
     ts: integer("ts").notNull(),
   },
-  (t) => [index("idx_alerts_dedup_ts").on(t.dedupKey, t.ts)],
+  (t) => [
+    index("idx_alerts_dedup_ts").on(t.dedupKey, t.ts),
+    index("idx_alerts_channel_dedup_ts").on(t.channel, t.dedupKey, t.ts),
+  ],
 );
 
 /** Web/worker 等后台服务的最后存活时间，用于部署健康检查。 */

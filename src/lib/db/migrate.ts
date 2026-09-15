@@ -111,9 +111,13 @@ const BASE_SCHEMA_SQL = `
     channel TEXT NOT NULL,
     ok INTEGER NOT NULL,
     error TEXT,
+    attempt INTEGER NOT NULL DEFAULT 1,
+    next_retry_at INTEGER,
     ts INTEGER NOT NULL
   );
   CREATE INDEX IF NOT EXISTS idx_alerts_dedup_ts ON alerts_log (dedup_key, ts);
+  CREATE INDEX IF NOT EXISTS idx_alerts_channel_dedup_ts
+    ON alerts_log (channel, dedup_key, ts);
 
   CREATE TABLE IF NOT EXISTS service_heartbeats (
     service TEXT PRIMARY KEY,
@@ -253,6 +257,20 @@ const MIGRATIONS: Migration[] = [
           ON security_audit_log (ts);
         CREATE INDEX IF NOT EXISTS idx_security_audit_event_ip_ts
           ON security_audit_log (event_type, client_ip, ts);
+      `);
+    },
+  },
+  {
+    version: 6,
+    name: "alert_delivery_retries",
+    up: (sqlite) => {
+      addMissingColumns(sqlite, "alerts_log", [
+        ["attempt", "INTEGER NOT NULL DEFAULT 1"],
+        ["next_retry_at", "INTEGER"],
+      ]);
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_alerts_channel_dedup_ts
+          ON alerts_log (channel, dedup_key, ts);
       `);
     },
   },

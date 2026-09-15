@@ -7,7 +7,7 @@ services:
     network_mode: host
     command: npm run start -- --hostname 127.0.0.1 --port 3000
     environment:
-      - APP_VERSION=${APP_VERSION:-0.3.0}
+      - APP_VERSION=${APP_VERSION:-0.3.1}
       - GIT_COMMIT=${GIT_COMMIT:-unknown}
       - DATA_DIR=/app/data
       - BACKUP_DIR=/app/data/backups
@@ -29,6 +29,7 @@ services:
       - ALERT_SMTP_FROM=${ALERT_SMTP_FROM:-}
       - ALERT_SMTP_TO=${ALERT_SMTP_TO:-}
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      - ALERT_WEBHOOK_SECRET=${ALERT_WEBHOOK_SECRET:-}
     volumes:
       - ./data:/app/data
     healthcheck:
@@ -57,7 +58,7 @@ services:
       web:
         condition: service_healthy
     environment:
-      - APP_VERSION=${APP_VERSION:-0.3.0}
+      - APP_VERSION=${APP_VERSION:-0.3.1}
       - GIT_COMMIT=${GIT_COMMIT:-unknown}
       - DATA_DIR=/app/data
       - BACKUP_DIR=/app/data/backups
@@ -74,6 +75,7 @@ services:
       - ALERT_SMTP_FROM=${ALERT_SMTP_FROM:-}
       - ALERT_SMTP_TO=${ALERT_SMTP_TO:-}
       - ALERT_WEBHOOK_URL=${ALERT_WEBHOOK_URL:-}
+      - ALERT_WEBHOOK_SECRET=${ALERT_WEBHOOK_SECRET:-}
     volumes:
       - ./data:/app/data
     healthcheck:

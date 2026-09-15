@@ -128,6 +128,9 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
       sqlite.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'security_audit_log'").get(),
       "缺少安全审计表",
     );
+    const alertColumns = sqlite.pragma("table_info(alerts_log)") as Array<{ name: string }>;
+    assert.ok(alertColumns.some((column) => column.name === "attempt"), "告警日志缺少尝试次数字段");
+    assert.ok(alertColumns.some((column) => column.name === "next_retry_at"), "告警日志缺少重试时间字段");
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

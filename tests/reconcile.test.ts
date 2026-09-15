@@ -152,7 +152,14 @@ test("告警重试：发送失败后按事件重试，成功后静默", async ()
 
   await reconcileDownIncidents();
   logs = db.select().from(schema.alertsLog).all();
-  assert.ok(logs.length >= 2, "失败后应自动重试");
+  assert.equal(logs.length, 1, "退避时间内不应立即重试");
+  db.update(schema.alertsLog)
+    .set({ nextRetryAt: now - 1 })
+    .where(eq(schema.alertsLog.dedupKey, key))
+    .run();
+  await reconcileDownIncidents();
+  logs = db.select().from(schema.alertsLog).all();
+  assert.ok(logs.length >= 2, "退避结束后应自动重试");
   assert.ok(logs.every((l) => l.dedupKey === key), "同一事件的去重键应稳定");
 
   // 本地起一个真实 HTTP 服务模拟成功渠道
@@ -164,6 +171,10 @@ test("告警重试：发送失败后按事件重试，成功后静默", async ()
   try {
     const port = (server.address() as { port: number }).port;
     process.env.ALERT_WEBHOOK_URL = `http://127.0.0.1:${port}/hook`;
+    db.update(schema.alertsLog)
+      .set({ nextRetryAt: now - 1 })
+      .where(eq(schema.alertsLog.dedupKey, key))
+      .run();
     await reconcileDownIncidents();
     logs = db.select().from(schema.alertsLog).all();
     assert.ok(logs.some((l) => l.ok), "应有成功发送记录");
