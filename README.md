@@ -105,8 +105,8 @@ X-Alert-Signature: sha256=<64 位十六进制 HMAC>
 ```
 
 相同 `source + id` 在幂等窗口内成功投递后，再次请求会返回 200 和
-`"duplicate": true`。失败请求不会进入成功缓存，可以使用相同 ID 重试。当前幂等记录保存在
-进程内存中，重启后清空；需要跨重启强幂等时再引入持久化存储。
+`"duplicate": true`。失败请求不会进入成功缓存，可以使用相同 ID 重试。成功记录保存在
+SQLite `reminder.db` 中，容器或进程重启后仍然有效；数据库只保存幂等键和时间，不保存完整告警正文或密钥。
 
 ## 与 server-ssl 联动
 
@@ -136,11 +136,15 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `HOST` | `0.0.0.0` | HTTP 监听地址 |
 | `PORT` | `3000` | HTTP 监听端口 |
 | `TZ` | `Asia/Shanghai` | 飞书卡片时间显示时区 |
+| `DATA_DIR` | `./data` | SQLite 数据目录 |
 | `SERVER_SSL_WEBHOOK_SECRET` | 无 | 必填，共享 HMAC 密钥，至少 32 字节 |
 | `GENERIC_WEBHOOK_SECRET` | 空 | 可选，通用告警入口的独立 HMAC 密钥，至少 32 字节 |
 | `WEBHOOK_MAX_CLOCK_SKEW_SECONDS` | `300` | 最大允许时间偏差 |
-| `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的内存幂等时间 |
+| `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的持久化幂等时间 |
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |
 | `FEISHU_SECRET` | 空 | 可选，飞书机器人签名密钥 |
 | `FEISHU_TIMEOUT_MS` | `10000` | 飞书请求超时，100-60000 毫秒 |
+
+Compose 使用名为 `reminder-data` 的 Docker 卷保存 SQLite 数据。删除或重建容器不会丢失幂等记录；
+删除该卷会清除记录，因此执行 `docker compose down -v` 前应确认不再需要这些数据。

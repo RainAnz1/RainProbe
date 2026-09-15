@@ -44,6 +44,7 @@ export function loadConfig(): GatewayConfig {
     host: process.env.HOST?.trim() || "0.0.0.0",
     port: integer("PORT", 3000, 1, 65_535),
     timeZone: process.env.TZ?.trim() || "Asia/Shanghai",
+    dataDir: process.env.DATA_DIR?.trim() || "./data",
     serverSslWebhookSecret,
     ...(genericWebhookSecret ? { genericWebhookSecret } : {}),
     webhookMaxClockSkewSeconds: integer("WEBHOOK_MAX_CLOCK_SKEW_SECONDS", 300, 1, 3_600),

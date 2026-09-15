@@ -1,8 +1,12 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
 import type { AddressInfo } from "node:net";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { buildFeishuPayload } from "../src/feishu.js";
+import { SqliteIdempotencyStore } from "../src/idempotency.js";
 import { createGatewayServer } from "../src/server.js";
 import type { GatewayConfig } from "../src/types.js";
 
@@ -15,6 +19,7 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     host: "127.0.0.1",
     port: 3000,
     timeZone: "Asia/Shanghai",
+    dataDir: "./data",
     serverSslWebhookSecret: SHARED_SECRET,
     webhookMaxClockSkewSeconds: 300,
     idempotencyTtlSeconds: 86_400,
@@ -273,6 +278,29 @@ test("未配置通用密钥时通用接口不可见", async (t) => {
     body: rawBody,
   });
   assert.equal(response.status, 404);
+});
+
+test("SQLite 幂等记录可跨重启保留并在到期后释放", async (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "server-reminder-feishu-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  let deliveries = 0;
+  const deliver = async () => { deliveries += 1; };
+
+  const firstStore = new SqliteIdempotencyStore(dataDir, 60, 100);
+  try {
+    assert.equal(await firstStore.deliver("node-agent:disk-001", NOW, deliver), "delivered");
+  } finally {
+    firstStore.close();
+  }
+
+  const reopenedStore = new SqliteIdempotencyStore(dataDir, 60, 100);
+  try {
+    assert.equal(await reopenedStore.deliver("node-agent:disk-001", NOW + 59, deliver), "duplicate");
+    assert.equal(await reopenedStore.deliver("node-agent:disk-001", NOW + 60, deliver), "delivered");
+  } finally {
+    reopenedStore.close();
+  }
+  assert.equal(deliveries, 2);
 });
 
 test("健康检查无需告警签名", async (t) => {

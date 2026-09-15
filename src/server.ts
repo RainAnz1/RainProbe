@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { sendToFeishu } from "./feishu.js";
 import { parseGenericAlert, verifyGenericSignature } from "./generic.js";
-import { IdempotencyStore } from "./idempotency.js";
+import { MemoryIdempotencyStore, type IdempotencyStore } from "./idempotency.js";
 import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
 import { RequestError } from "./signature.js";
 import type { GatewayConfig } from "./types.js";
@@ -12,6 +12,7 @@ const MAX_BODY_BYTES = 64 * 1024;
 interface Dependencies {
   fetchImpl?: typeof fetch;
   nowSeconds?: () => number;
+  idempotencyStore?: IdempotencyStore;
 }
 
 function json(response: ServerResponse, status: number, value: unknown, requestId?: string): void {
@@ -40,7 +41,8 @@ async function readBody(request: IncomingMessage): Promise<string> {
 export function createGatewayServer(config: GatewayConfig, dependencies: Dependencies = {}): Server {
   const fetchImpl = dependencies.fetchImpl ?? fetch;
   const nowSeconds = dependencies.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
-  const idempotency = new IdempotencyStore(config.idempotencyTtlSeconds, config.idempotencyMaxEntries);
+  const idempotency = dependencies.idempotencyStore
+    ?? new MemoryIdempotencyStore(config.idempotencyTtlSeconds, config.idempotencyMaxEntries);
 
   return createServer(async (request, response) => {
     const requestId = randomUUID();

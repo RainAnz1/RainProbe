@@ -2,6 +2,7 @@ export interface GatewayConfig {
   host: string;
   port: number;
   timeZone: string;
+  dataDir: string;
   serverSslWebhookSecret: string;
   genericWebhookSecret?: string;
   webhookMaxClockSkewSeconds: number;

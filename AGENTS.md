@@ -14,6 +14,8 @@
 - 修改请求契约时必须保持与 `server-ssl` 当前 `{title, body, ts}` 载荷兼容。
 - 通用入口必须保持默认关闭；只有配置独立的 `GENERIC_WEBHOOK_SECRET` 后才可访问。
 - 通用入口的幂等键由 `source` 与 `id` 共同组成，失败投递不得写入成功缓存。
+- 生产环境幂等状态保存在 Node.js 内置 SQLite 中；结构调整必须兼容已有 `reminder.db`。
+- 不得在数据库中保存 Webhook URL、共享密钥或完整告警正文。
 - 新增功能需要同步更新 README、环境变量示例和相关测试。
 
 ## 验证
