@@ -24,6 +24,13 @@ const BASE_SCHEMA_SQL = `
     timeout_ms INTEGER NOT NULL DEFAULT 3000,
     retries INTEGER NOT NULL DEFAULT 0,
     recovery_threshold INTEGER NOT NULL DEFAULT 1,
+    alerts_enabled INTEGER NOT NULL DEFAULT 1,
+    alert_down_enabled INTEGER NOT NULL DEFAULT 1,
+    alert_ssl_enabled INTEGER NOT NULL DEFAULT 1,
+    alert_gfw_enabled INTEGER NOT NULL DEFAULT 1,
+    quiet_start_min INTEGER,
+    quiet_end_min INTEGER,
+    maintenance_until INTEGER,
     enabled INTEGER NOT NULL DEFAULT 1,
     ssl_monitor INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
@@ -272,6 +279,21 @@ const MIGRATIONS: Migration[] = [
         CREATE INDEX IF NOT EXISTS idx_alerts_channel_dedup_ts
           ON alerts_log (channel, dedup_key, ts);
       `);
+    },
+  },
+  {
+    version: 7,
+    name: "target_alert_rules",
+    up: (sqlite) => {
+      addMissingColumns(sqlite, "targets", [
+        ["alerts_enabled", "INTEGER NOT NULL DEFAULT 1"],
+        ["alert_down_enabled", "INTEGER NOT NULL DEFAULT 1"],
+        ["alert_ssl_enabled", "INTEGER NOT NULL DEFAULT 1"],
+        ["alert_gfw_enabled", "INTEGER NOT NULL DEFAULT 1"],
+        ["quiet_start_min", "INTEGER"],
+        ["quiet_end_min", "INTEGER"],
+        ["maintenance_until", "INTEGER"],
+      ]);
     },
   },
 ];

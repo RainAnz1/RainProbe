@@ -17,6 +17,13 @@ export interface TargetInput {
   timeoutMs: number;
   retries: number;
   recoveryThreshold: number;
+  alertsEnabled: boolean;
+  alertDownEnabled: boolean;
+  alertSslEnabled: boolean;
+  alertGfwEnabled: boolean;
+  quietStartMin: number | null;
+  quietEndMin: number | null;
+  maintenanceUntil: number | null;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -116,6 +123,33 @@ export function validateTargetInput(
     return { ok: false, error: "连续成功恢复阈值必须是 1-10 的整数" };
   }
 
+  const minuteValue = (value: unknown): number | null =>
+    value === undefined || value === null || value === "" ? null : Number(value);
+  const quietStartMin = minuteValue(b.quietStartMin);
+  const quietEndMin = minuteValue(b.quietEndMin);
+  const validMinute = (value: number | null) =>
+    value === null || (Number.isInteger(value) && value >= 0 && value <= 1439);
+  if (!validMinute(quietStartMin) || !validMinute(quietEndMin)) {
+    return { ok: false, error: "静默时段必须是 0-1439 的分钟数" };
+  }
+  if ((quietStartMin === null) !== (quietEndMin === null)) {
+    return { ok: false, error: "静默时段的开始和结束必须同时设置" };
+  }
+  if (quietStartMin !== null && quietStartMin === quietEndMin) {
+    return { ok: false, error: "静默时段的开始和结束不能相同" };
+  }
+
+  const maintenanceRaw = b.maintenanceUntil;
+  const maintenanceUntil = maintenanceRaw === undefined || maintenanceRaw === null || maintenanceRaw === ""
+    ? null
+    : Number(maintenanceRaw);
+  if (
+    maintenanceUntil !== null
+    && (!Number.isInteger(maintenanceUntil) || maintenanceUntil < 0 || maintenanceUntil > 4_102_444_800)
+  ) {
+    return { ok: false, error: "维护窗口结束时间无效" };
+  }
+
   const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";
   if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
@@ -145,6 +179,13 @@ export function validateTargetInput(
       timeoutMs,
       retries,
       recoveryThreshold,
+      alertsEnabled: b.alertsEnabled === undefined ? true : b.alertsEnabled === true || b.alertsEnabled === "true",
+      alertDownEnabled: b.alertDownEnabled === undefined ? true : b.alertDownEnabled === true || b.alertDownEnabled === "true",
+      alertSslEnabled: b.alertSslEnabled === undefined ? true : b.alertSslEnabled === true || b.alertSslEnabled === "true",
+      alertGfwEnabled: b.alertGfwEnabled === undefined ? true : b.alertGfwEnabled === true || b.alertGfwEnabled === "true",
+      quietStartMin,
+      quietEndMin,
+      maintenanceUntil,
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
       // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
       sslMonitor:

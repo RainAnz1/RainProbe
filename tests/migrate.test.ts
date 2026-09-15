@@ -131,6 +131,20 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     const alertColumns = sqlite.pragma("table_info(alerts_log)") as Array<{ name: string }>;
     assert.ok(alertColumns.some((column) => column.name === "attempt"), "告警日志缺少尝试次数字段");
     assert.ok(alertColumns.some((column) => column.name === "next_retry_at"), "告警日志缺少重试时间字段");
+    const targetAlertColumns = new Set(
+      (sqlite.pragma("table_info(targets)") as Array<{ name: string }>).map((column) => column.name),
+    );
+    for (const name of [
+      "alerts_enabled",
+      "alert_down_enabled",
+      "alert_ssl_enabled",
+      "alert_gfw_enabled",
+      "quiet_start_min",
+      "quiet_end_min",
+      "maintenance_until",
+    ]) {
+      assert.ok(targetAlertColumns.has(name), `目标告警规则缺少迁移列 ${name}`);
+    }
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

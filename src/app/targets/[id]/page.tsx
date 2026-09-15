@@ -5,7 +5,7 @@ import { DeleteTargetButton } from "@/components/DeleteTargetButton";
 import { CheckNowButton } from "@/components/CheckNowButton";
 import { LatencyChart } from "@/components/LatencyChart";
 import { Badge, Card, StatusBadge } from "@/components/ui";
-import { db, schema } from "@/lib/db";
+import { db, schema, sqlite } from "@/lib/db";
 import { formatDateTime, formatLatency } from "@/lib/format";
 import { DOWN_THRESHOLD, getTargetById, statusFromRecentProbes } from "@/lib/queries";
 import { and, desc, eq, isNull } from "drizzle-orm";
@@ -44,12 +44,18 @@ function parseJsonArray<T>(raw: string | null): T[] {
   }
 }
 
+function minuteText(value: number | null): string {
+  if (value === null) return "";
+  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+}
+
 export default async function TargetDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id: idRaw } = await params;
   const id = Number(idRaw);
   if (!Number.isInteger(id)) notFound();
   const target = getTargetById(id);
   if (!target) notFound();
+  const { now } = sqlite.prepare("SELECT unixepoch() AS now").get() as { now: number };
 
   const recent = db
     .select()
@@ -132,6 +138,13 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         <StatusBadge status={status} />
         {target.groupName ? <Badge tone="zinc">{target.groupName}</Badge> : null}
         {!target.enabled ? <Badge tone="zinc">已停用</Badge> : null}
+        {!target.alertsEnabled ? <Badge tone="zinc">告警已停用</Badge> : null}
+        {target.alertsEnabled && target.maintenanceUntil && target.maintenanceUntil > now ? (
+          <Badge tone="amber">维护至 {formatDateTime(target.maintenanceUntil)}</Badge>
+        ) : null}
+        {target.alertsEnabled && target.quietStartMin !== null && target.quietEndMin !== null ? (
+          <Badge tone="sky">静默 {minuteText(target.quietStartMin)}–{minuteText(target.quietEndMin)}</Badge>
+        ) : null}
         <div className="ml-auto flex flex-wrap items-center gap-2">
           <CheckNowButton targetId={target.id} />
           <Link href={`/targets/${target.id}/edit`} className="btn btn-ghost">

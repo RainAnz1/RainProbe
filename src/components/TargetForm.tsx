@@ -21,8 +21,32 @@ export interface TargetFormValues {
   timeoutMs: number;
   retries: number;
   recoveryThreshold: number;
+  alertsEnabled: boolean;
+  alertDownEnabled: boolean;
+  alertSslEnabled: boolean;
+  alertGfwEnabled: boolean;
+  quietStartMin: number | null;
+  quietEndMin: number | null;
+  maintenanceUntil: number | null;
   enabled: boolean;
   sslMonitor: boolean;
+}
+
+function minuteToTime(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+}
+
+function timeToMinute(value: string): number | null {
+  if (!value) return null;
+  const [hour, minute] = value.split(":").map(Number);
+  return hour * 60 + minute;
+}
+
+function timestampToLocalInput(value: number | null | undefined): string {
+  if (!value) return "";
+  const date = new Date(value * 1000);
+  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
 }
 
 export function TargetForm({
@@ -59,6 +83,15 @@ export function TargetForm({
   const [retries, setRetries] = useState(String(initial?.retries ?? 0));
   const [recoveryThreshold, setRecoveryThreshold] = useState(
     String(initial?.recoveryThreshold ?? 1),
+  );
+  const [alertsEnabled, setAlertsEnabled] = useState(initial?.alertsEnabled ?? true);
+  const [alertDownEnabled, setAlertDownEnabled] = useState(initial?.alertDownEnabled ?? true);
+  const [alertSslEnabled, setAlertSslEnabled] = useState(initial?.alertSslEnabled ?? true);
+  const [alertGfwEnabled, setAlertGfwEnabled] = useState(initial?.alertGfwEnabled ?? true);
+  const [quietStart, setQuietStart] = useState(minuteToTime(initial?.quietStartMin));
+  const [quietEnd, setQuietEnd] = useState(minuteToTime(initial?.quietEndMin));
+  const [maintenanceUntil, setMaintenanceUntil] = useState(
+    timestampToLocalInput(initial?.maintenanceUntil),
   );
   const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
   const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
@@ -111,6 +144,15 @@ export function TargetForm({
           timeoutMs: Number(timeoutMs),
           retries: Number(retries),
           recoveryThreshold: Number(recoveryThreshold),
+          alertsEnabled,
+          alertDownEnabled,
+          alertSslEnabled,
+          alertGfwEnabled,
+          quietStartMin: timeToMinute(quietStart),
+          quietEndMin: timeToMinute(quietEnd),
+          maintenanceUntil: maintenanceUntil
+            ? Math.floor(new Date(maintenanceUntil).getTime() / 1000)
+            : null,
           enabled,
           sslMonitor,
         }),
@@ -354,6 +396,57 @@ export function TargetForm({
             max={10}
             required
           />
+        </div>
+      </div>
+
+      <div className="space-y-4 rounded-lg border border-zinc-800 bg-zinc-950/40 p-4">
+        <div className="flex flex-wrap items-start justify-between gap-3">
+          <div>
+            <h2 className="text-sm font-medium text-zinc-200">目标告警规则</h2>
+            <p className="mt-1 text-xs text-zinc-500">维护和静默期间仍执行探测、保存结果并生成事件，只抑制通知。</p>
+          </div>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input
+              type="checkbox"
+              checked={alertsEnabled}
+              onChange={(e) => setAlertsEnabled(e.target.checked)}
+              className="size-4 accent-emerald-500"
+            />
+            启用告警
+          </label>
+        </div>
+
+        <div className="grid gap-2 sm:grid-cols-3">
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input type="checkbox" checked={alertDownEnabled} disabled={!alertsEnabled} onChange={(e) => setAlertDownEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
+            宕机与恢复
+          </label>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input type="checkbox" checked={alertSslEnabled} disabled={!alertsEnabled} onChange={(e) => setAlertSslEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
+            SSL 证书
+          </label>
+          <label className="flex items-center gap-2 text-sm text-zinc-300">
+            <input type="checkbox" checked={alertGfwEnabled} disabled={!alertsEnabled} onChange={(e) => setAlertGfwEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
+            被墙辅助检查
+          </label>
+        </div>
+
+        <div className="grid gap-4 sm:grid-cols-2">
+          <div>
+            <label className="label" htmlFor="tf-quiet-start">每日静默开始（可选）</label>
+            <input id="tf-quiet-start" className="input font-mono" type="time" value={quietStart} disabled={!alertsEnabled} onChange={(e) => setQuietStart(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="tf-quiet-end">每日静默结束（可选）</label>
+            <input id="tf-quiet-end" className="input font-mono" type="time" value={quietEnd} disabled={!alertsEnabled} onChange={(e) => setQuietEnd(e.target.value)} />
+          </div>
+        </div>
+        <p className="text-xs text-zinc-600">按部署时区计算，允许跨午夜；不需要静默时请同时清空两个时间。</p>
+
+        <div>
+          <label className="label" htmlFor="tf-maintenance-until">维护窗口结束时间（可选）</label>
+          <input id="tf-maintenance-until" className="input font-mono" type="datetime-local" value={maintenanceUntil} disabled={!alertsEnabled} onChange={(e) => setMaintenanceUntil(e.target.value)} />
+          <p className="mt-1 text-xs text-zinc-600">到期后自动恢复告警；清空表示当前没有维护窗口。</p>
         </div>
       </div>
 

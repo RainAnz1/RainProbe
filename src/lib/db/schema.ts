@@ -33,6 +33,15 @@ export const targets = sqliteTable("targets", {
   timeoutMs: integer("timeout_ms").notNull().default(3000),
   retries: integer("retries").notNull().default(0),
   recoveryThreshold: integer("recovery_threshold").notNull().default(1),
+  alertsEnabled: integer("alerts_enabled", { mode: "boolean" }).notNull().default(true),
+  alertDownEnabled: integer("alert_down_enabled", { mode: "boolean" }).notNull().default(true),
+  alertSslEnabled: integer("alert_ssl_enabled", { mode: "boolean" }).notNull().default(true),
+  alertGfwEnabled: integer("alert_gfw_enabled", { mode: "boolean" }).notNull().default(true),
+  /** 每日静默起止分钟（0-1439）；两个字段必须同时为空或同时有值。 */
+  quietStartMin: integer("quiet_start_min"),
+  quietEndMin: integer("quiet_end_min"),
+  /** 一次性维护窗口结束时间（Unix 秒）；窗口内继续探测和记录事件，但不发送目标告警。 */
+  maintenanceUntil: integer("maintenance_until"),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   sslMonitor: integer("ssl_monitor", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at").notNull(),

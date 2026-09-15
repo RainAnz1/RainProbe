@@ -2,6 +2,8 @@ import { createHmac, randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
 import { and, desc, eq, gt } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import type { Target } from "@/lib/db";
+import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
@@ -238,6 +240,20 @@ export async function sendAlert(
     });
   }
   return results;
+}
+
+/** 应用目标规则后发送；被维护窗口或静默时段抑制时不会写伪造的渠道发送记录。 */
+export async function sendTargetAlert(
+  target: Target,
+  kind: TargetAlertKind,
+  msg: AlertMessage,
+  now = Math.floor(Date.now() / 1000),
+): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
+  const decision = targetAlertDecision(target, kind, now);
+  return {
+    decision,
+    deliveries: decision.allowed ? await sendAlert(msg) : [],
+  };
 }
 
 export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliveryResult> {

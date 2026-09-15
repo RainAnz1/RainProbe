@@ -6,7 +6,7 @@ import { errorText } from "@/lib/errors";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
 import { classifyProbeError } from "@/lib/probes/probe-error";
 import type { PingOutcome } from "@/lib/probes/tcp";
-import { sendAlert } from "@/lib/alerts";
+import { sendTargetAlert } from "@/lib/alerts";
 
 const PROBE_CONCURRENCY = 8;
 
@@ -103,22 +103,22 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       incidentId = Number(result.lastInsertRowid);
     }
     const lastError = recent.find((r) => r.error)?.error ?? null;
-    await sendAlert({
+    await sendTargetAlert(target, "down", {
       title: `🔴 ${target.name} 不可用`,
       body: `${target.host}:${target.port} 连续 3 次探测失败${lastError ? `：${lastError}` : ""}`,
       dedupKey: `down:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
-    });
+    }, now);
   } else if (open && hasRecovered) {
     db.update(schema.incidents)
       .set({ resolvedAt: now })
       .where(eq(schema.incidents.id, open.id))
       .run();
-    await sendAlert({
+    await sendTargetAlert(target, "down", {
       title: `🟢 ${target.name} 已恢复`,
       body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次故障持续 ${Math.max(1, Math.round((now - open.startedAt) / 60))} 分钟`,
       dedupKey: `down:resolved:${open.id}`,
       dedupWindowSec: 3600,
-    });
+    }, now);
   }
 }

@@ -1,6 +1,6 @@
 import { and, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import { sendAlert } from "@/lib/alerts";
+import { sendTargetAlert } from "@/lib/alerts";
 import { errorText } from "@/lib/errors";
 import { formatDateTime } from "@/lib/format";
 import { hostnameFromHostHeader, SSL_STATUS_LABELS, sslCheck } from "@/lib/probes/ssl";
@@ -121,12 +121,12 @@ export async function runSslCycle(): Promise<void> {
     }
 
     if (result.status !== "valid") {
-      await sendAlert({
+      await sendTargetAlert(target, "ssl", {
         title: `⚠️ ${target.name} ${SSL_STATUS_LABELS[result.status]}`,
         body: `${target.host}:${target.port} ${result.error ?? SSL_STATUS_LABELS[result.status]}`,
         dedupKey: `ssl:${target.id}:status:${result.status}`,
         dedupWindowSec: 10 * 86_400,
-      });
+      }, now);
       continue;
     }
     if (daysLeft === null) continue;
@@ -134,11 +134,11 @@ export async function runSslCycle(): Promise<void> {
     const band = THRESHOLD_BANDS.find((b) => daysLeft <= b.max);
     if (!band) continue;
 
-    await sendAlert({
+    await sendTargetAlert(target, "ssl", {
       title: `⚠️ ${target.name} ${band.label}`,
       body: `${target.host} 证书剩余 ${daysLeft} 天（${result.issuer ?? "未知签发者"}，到期 ${formatDateTime(result.notAfter)}）`,
       dedupKey: `ssl:${target.id}:${band.band}`,
       dedupWindowSec: 10 * 86_400,
-    });
+    }, now);
   }
 }

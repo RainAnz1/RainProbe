@@ -135,6 +135,39 @@ test("已停用目标不参与事件判定", async () => {
   assert.equal(openIncidents(id).length, 0);
 });
 
+test("维护窗口继续生成故障事件，但不会发送告警", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = insertTarget(true, "maintenance");
+  db.update(schema.targets)
+    .set({ maintenanceUntil: now + 3600 })
+    .where(eq(schema.targets.id, id))
+    .run();
+  insertProbe(id, now - 30, false);
+  insertProbe(id, now - 20, false);
+  insertProbe(id, now - 10, false);
+  process.env.ALERT_WEBHOOK_URL = "http://127.0.0.1:9/hook";
+  const before = db.select().from(schema.alertsLog).all().length;
+  try {
+    await reconcileDownIncidents();
+    assert.equal(openIncidents(id).length, 1, "维护期间仍应保留真实故障事件");
+    assert.equal(db.select().from(schema.alertsLog).all().length, before, "维护期间不应发送通知");
+
+    db.update(schema.targets)
+      .set({ maintenanceUntil: now - 1 })
+      .where(eq(schema.targets.id, id))
+      .run();
+    await reconcileDownIncidents();
+    assert.ok(db.select().from(schema.alertsLog).all().length > before, "维护结束后仍在持续的故障应发送通知");
+  } finally {
+    delete process.env.ALERT_WEBHOOK_URL;
+    db.update(schema.targets)
+      .set({ enabled: false })
+      .where(eq(schema.targets.id, id))
+      .run();
+    db.delete(schema.alertsLog).run();
+  }
+});
+
 test("告警重试：发送失败后按事件重试，成功后静默", async () => {
   const now = Math.floor(Date.now() / 1000);
   const id = insertTarget(true, "alert-retry");

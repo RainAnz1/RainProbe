@@ -23,6 +23,8 @@
   `security_audit_log` 保存必要审计；旧令牌仅通过 `ADMIN_TOKEN_PREVIOUS` 临时接受。
 - V1.3 告警管理第一阶段已完成：`/alerts` 展示渠道状态、测试通知与发送记录；告警按
   渠道独立去重和退避，Webhook 可使用 `ALERT_WEBHOOK_SECRET` 进行 HMAC-SHA256 签名。
+- 每目标告警规则已支持总开关、事件类型开关、每日静默和一次性维护窗口；抑制仅影响通知，
+  不能停止探测、SSL/GFW 检查或事件记录。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
 - worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
@@ -58,7 +60,7 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. 每目标告警规则、静默时段、维护窗口和升级策略。
+1. 持续故障升级通知和可配置升级策略。
 2. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
 
 更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。

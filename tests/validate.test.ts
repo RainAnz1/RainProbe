@@ -41,6 +41,13 @@ test("validate: 缺省值", () => {
   assert.equal(r.value.timeoutMs, 3000);
   assert.equal(r.value.retries, 0);
   assert.equal(r.value.recoveryThreshold, 1);
+  assert.equal(r.value.alertsEnabled, true);
+  assert.equal(r.value.alertDownEnabled, true);
+  assert.equal(r.value.alertSslEnabled, true);
+  assert.equal(r.value.alertGfwEnabled, true);
+  assert.equal(r.value.quietStartMin, null);
+  assert.equal(r.value.quietEndMin, null);
+  assert.equal(r.value.maintenanceUntil, null);
   assert.equal(r.value.enabled, true);
   assert.equal(r.value.sslMonitor, true);
 });
@@ -80,6 +87,29 @@ test("validate: 拒绝非法 HTTP 配置", () => {
   assert.ok(!validateTargetInput({ ...base, recoveryThreshold: 11 }).ok);
   assert.ok(!validateTargetInput({ ...base, tagId: 0 }).ok);
   assert.ok(!validateTargetInput({ ...base, tagId: "not-a-number" }).ok);
+  assert.ok(!validateTargetInput({ ...base, quietStartMin: 120 }).ok);
+  assert.ok(!validateTargetInput({ ...base, quietStartMin: -1, quietEndMin: 60 }).ok);
+  assert.ok(!validateTargetInput({ ...base, quietStartMin: 60, quietEndMin: 60 }).ok);
+  assert.ok(!validateTargetInput({ ...base, maintenanceUntil: 4_102_444_801 }).ok);
+});
+
+test("validate: 每目标告警规则与跨午夜静默时段", () => {
+  const r = validateTargetInput({
+    name: "quiet",
+    host: "example.com",
+    alertsEnabled: true,
+    alertDownEnabled: false,
+    alertSslEnabled: true,
+    alertGfwEnabled: false,
+    quietStartMin: 22 * 60,
+    quietEndMin: 7 * 60,
+    maintenanceUntil: 2_000_000_000,
+  });
+  assert.ok(r.ok);
+  assert.equal(r.value.alertDownEnabled, false);
+  assert.equal(r.value.quietStartMin, 1320);
+  assert.equal(r.value.quietEndMin, 420);
+  assert.equal(r.value.maintenanceUntil, 2_000_000_000);
 });
 
 test("validate: 非对象请求体", () => {

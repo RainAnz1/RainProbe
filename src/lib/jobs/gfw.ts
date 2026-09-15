@@ -2,7 +2,7 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
-import { sendAlert } from "@/lib/alerts";
+import { sendTargetAlert } from "@/lib/alerts";
 import { classifyGfw, type GfwItem } from "@/lib/probes/classify";
 import { buildHttpProbeUrl } from "@/lib/probes/dispatch";
 import { httpCheck } from "@/lib/probes/http";
@@ -90,22 +90,22 @@ async function reconcileGfwIncident(target: Target, verdict: string, now: number
         .run();
       incidentId = Number(result.lastInsertRowid);
     }
-    await sendAlert({
+    await sendTargetAlert(target, "gfw", {
       title: `🚫 ${target.name} 疑似被墙`,
       body: `${target.host} 连续 ${GFW_CONFIRM_COUNT} 次探测全部超时。单点判定仅供参考，请用国内网络手动验证。`,
       dedupKey: `gfw:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
-    });
+    }, now);
   } else if (verdict === "ok" && open) {
     db.update(schema.incidents)
       .set({ resolvedAt: now })
       .where(eq(schema.incidents.id, open.id))
       .run();
-    await sendAlert({
+    await sendTargetAlert(target, "gfw", {
       title: `✅ ${target.name} 可达性恢复`,
       body: `${target.host} 被墙检测恢复正常。`,
       dedupKey: `gfw:resolved:${open.id}`,
       dedupWindowSec: 3600,
-    });
+    }, now);
   }
 }
