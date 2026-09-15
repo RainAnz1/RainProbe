@@ -1,6 +1,34 @@
 # 访问控制、登录限流与令牌轮换
 
-## 默认权限
+## 当前默认：不启用登录
+
+本实例面向组织内部使用，鉴权总开关 `AUTH_ENABLED` **默认为 `false`**：
+
+- 界面不显示登录入口，`/login` 只提示「登录未启用」，登录接口返回 `409` 且不签发会话。
+- 所有访问者都拥有管理权限，可以新增、编辑、删除目标，立即检测，管理标签，以及创建和
+  下载数据库备份。
+- `ADMIN_TOKEN` 等配置即使已经写在 `.env` 里也不会生效，但会原样保留，随时可以启用。
+
+> 因此这种配置只适合内网、VPN 或已有外层防护的部署。公网直接暴露意味着任何人都能删除
+> 监控目标并下载整个数据库备份。
+
+本页其余内容描述**启用鉴权后**的行为；登录、签名会话、失败限流和安全审计的代码没有删除，
+启用后即完整恢复。
+
+## 启用登录
+
+在 `.env` 中打开总开关并配置强随机令牌，然后重建 Web 容器：
+
+```dotenv
+AUTH_ENABLED=true
+ADMIN_TOKEN=用 openssl rand -hex 32 生成的值
+```
+
+```bash
+docker compose up -d --force-recreate web
+```
+
+## 启用鉴权后的默认权限
 
 - 所有人可以读取监控状态、事件和图表。
 - 新增、编辑、删除、立即检测、标签和备份管理等操作必须具有管理员权限。
@@ -19,6 +47,7 @@ openssl rand -hex 32
 ```
 
 ```dotenv
+AUTH_ENABLED=true
 ADMIN_TOKEN=上一步生成的值
 ADMIN_TOKEN_PREVIOUS=
 ADMIN_SESSION_DAYS=30
@@ -39,9 +68,10 @@ ALLOW_UNAUTHENTICATED_MUTATIONS=false
 
 旧令牌过渡期间，`/security` 会显示提醒。不要长期保留 `ADMIN_TOKEN_PREVIOUS`。
 
-## Caddy Basic Auth（可选第二层）
+## Caddy Basic Auth（未启用登录时的推荐防护）
 
-应用层认证只限制变更操作；若监控数据本身也不应公开，可再启用 Caddy Basic Auth。
+未启用 `AUTH_ENABLED` 时，应用层不做任何拦截，Caddy Basic Auth 是唯一防线；启用登录后
+它仍可作为第二层，让监控数据本身也不公开。
 
 先生成密码哈希：
 
@@ -66,6 +96,6 @@ docker run --rm caddy:2 caddy hash-password --plaintext '替换为强密码'
 
 ## 审计范围
 
-`/security` 仅向管理员展示最近 100 条记录，包括登录成功、登录失败、限流、退出和被拒绝的
+`/security` 展示最近 100 条记录，包括登录成功、登录失败、限流、退出和被拒绝的
 管理请求。记录来源 IP、User-Agent、路径和必要结果，不记录令牌、Cookie 或请求体；默认保留
-180 天，由每小时维护任务清理。
+180 天，由每小时维护任务清理。未启用鉴权时不再产生越权拒绝记录，页面只显示历史数据。

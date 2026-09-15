@@ -2,6 +2,7 @@ import {
   ADMIN_SESSION_COOKIE,
   LEGACY_ADMIN_COOKIE,
   adminTokenConfigured,
+  authEnabled,
   createAdminSession,
   getAuthState,
 } from "@/lib/auth";
@@ -22,6 +23,13 @@ function cookie(name: string, value: string, maxAge: number, secure: boolean): s
 
 /** 管理令牌登录：写入签名会话，不再将原始 ADMIN_TOKEN 保存在浏览器 Cookie 中。 */
 export async function POST(req: Request) {
+  // 鉴权关闭时不签发会话，避免留下一个无意义但看起来有效的管理 Cookie。
+  if (!authEnabled()) {
+    return Response.json(
+      { error: "当前实例未启用登录，所有访问者均可执行管理操作" },
+      { status: 409 },
+    );
+  }
   if (!adminTokenConfigured()) {
     return Response.json(
       { error: "服务端未设置 ADMIN_TOKEN，当前实例仅允许只读访问" },

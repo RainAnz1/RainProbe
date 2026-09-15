@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 
 interface SessionState {
   role: "admin" | "viewer";
-  mode: "token" | "read_only" | "insecure_compat";
+  mode: "disabled" | "token" | "read_only" | "insecure_compat";
   authenticated: boolean;
 }
 
@@ -20,6 +20,8 @@ export function AuthNav() {
   }, []);
 
   const isAdmin = session?.role === "admin";
+  // 未启用登录时不展示任何权限徽章和登录入口，界面上不再有「登录」这个概念。
+  const authDisabled = session?.mode === "disabled";
   const label =
     session?.mode === "insecure_compat"
       ? "不安全管理模式"
@@ -37,9 +39,11 @@ export function AuthNav() {
 
   return (
     <div className="ml-auto flex items-center gap-2">
-      <Link href="/login" className={`rounded-md border px-2 py-1 text-xs ${color}`}>
-        {session ? label : "检查权限…"}
-      </Link>
+      {authDisabled ? null : (
+        <Link href="/login" className={`rounded-md border px-2 py-1 text-xs ${color}`}>
+          {session ? label : "检查权限…"}
+        </Link>
+      )}
       {isAdmin ? (
         <Link href="/targets/new" className="btn btn-primary">
           + 添加监控

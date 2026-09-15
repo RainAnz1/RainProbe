@@ -4,7 +4,7 @@ import { recordSecurityAudit } from "@/lib/security-audit";
 export const ADMIN_SESSION_COOKIE = "admin_session";
 export const LEGACY_ADMIN_COOKIE = "admin_token";
 
-export type AuthMode = "token" | "read_only" | "insecure_compat";
+export type AuthMode = "disabled" | "token" | "read_only" | "insecure_compat";
 export type AuthRole = "admin" | "viewer";
 
 export interface AuthState {
@@ -31,6 +31,17 @@ function previousToken(): string | null {
 
 function insecureCompatibilityEnabled(): boolean {
   return process.env.ALLOW_UNAUTHENTICATED_MUTATIONS === "true";
+}
+
+/**
+ * 鉴权总开关，默认关闭。
+ *
+ * 本实例面向组织内部展示，不需要登录。关闭时所有访问者都拥有管理权限，登录入口在界面隐藏，
+ * 登录接口直接拒绝签发会话。登录页、签名会话、失败限流和安全审计的实现全部原样保留，
+ * 只要在 `.env` 设置 `AUTH_ENABLED=true` 并配置 `ADMIN_TOKEN` 即可恢复，无需改动代码。
+ */
+export function authEnabled(): boolean {
+  return process.env.AUTH_ENABLED === "true";
 }
 
 export function adminTokenConfigured(): boolean {
@@ -110,6 +121,16 @@ export function readCookie(req: Request, name: string): string | null {
 }
 
 export function getAuthState(req: Request): AuthState {
+  // 鉴权关闭时不读取任何令牌配置，也不暴露服务端是否已设置 ADMIN_TOKEN。
+  if (!authEnabled()) {
+    return {
+      role: "admin",
+      mode: "disabled",
+      authenticated: false,
+      adminTokenConfigured: false,
+      previousTokenConfigured: false,
+    };
+  }
   const configured = adminTokenConfigured();
   if (!configured) {
     const insecure = insecureCompatibilityEnabled();
@@ -138,8 +159,10 @@ export function getAuthState(req: Request): AuthState {
 }
 
 /**
- * 所有管理操作默认拒绝。没有 ADMIN_TOKEN 时仅开放读取；旧部署如确需原行为，必须显式设置
- * ALLOW_UNAUTHENTICATED_MUTATIONS=true，并会在界面显示不安全兼容模式。
+ * 管理操作授权。`AUTH_ENABLED` 关闭时一律放行，不写越权审计。
+ *
+ * 启用鉴权后恢复原策略：所有管理操作默认拒绝，没有 ADMIN_TOKEN 时仅开放读取；旧部署如确需
+ * 原行为，必须显式设置 ALLOW_UNAUTHENTICATED_MUTATIONS=true，并会在界面显示不安全兼容模式。
  */
 export function isAuthorizedMutation(req: Request): boolean {
   const authorized = getAuthState(req).role === "admin";

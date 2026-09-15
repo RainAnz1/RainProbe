@@ -19,14 +19,19 @@
   `group_name` 仅为兼容字段，标签重命名/删除时必须同步更新。
 - V1.2 运行可观测性已完成：`/system` 展示运行、存储和任务状态；`job_statuses`
   持久化任务结果；`/api/health/live`、`/api/health/ready` 与 `/api/health` 语义不可混用。
-- V1.3 安全加固已完成：未配置令牌时管理操作默认拒绝；登录使用签名会话并按 IP 限流，
-  `security_audit_log` 保存必要审计；旧令牌仅通过 `ADMIN_TOKEN_PREVIOUS` 临时接受。
+- V1.3 安全加固已完成但**默认不启用**：鉴权总开关 `AUTH_ENABLED` 默认 `false`，界面隐藏登录
+  入口、登录接口返回 409、所有访问者都是管理员。登录页、签名会话、失败限流和
+  `security_audit_log` 审计代码全部保留，设置 `AUTH_ENABLED=true` 并配置 `ADMIN_TOKEN`
+  即可原样恢复，不需要改动源码。账号体系不再作为后续开发方向，见 `docs/roadmap.md` 暂不优先。
 - V1.3 告警管理第一阶段已完成：`/alerts` 展示渠道状态、测试通知与发送记录；告警按
   渠道独立去重和退避，Webhook 可使用 `ALERT_WEBHOOK_SECRET` 进行 HMAC-SHA256 签名。
 - V1.3 飞书群自定义机器人渠道已完成：独立 `sendFeishu` 发送器使用消息卡片和飞书签名规范，
   业务响应完整校验，复用现有去重、退避和发送记录；12 项专项测试覆盖全部场景。
 - 每目标告警规则已支持总开关、事件类型开关、每日静默和一次性维护窗口；抑制仅影响通知，
   不能停止探测、SSL/GFW 检查或事件记录。
+- 持续故障升级通知已完成：宕机与被墙事件按故障时长升级，阶梯由 `ALERT_ESCALATION_STEPS`
+  提供全局默认，每目标可覆盖或单独关闭；每轮只通知当前最高等级，去重键为
+  `<kind>:escalate:<事件 id>:L<等级>`，复用按渠道去重、失败退避与发送记录。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
 - worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
@@ -40,7 +45,9 @@
   `CREATE TABLE IF NOT EXISTS`。
 - 不能破坏未恢复事件的唯一约束：同一目标、同一事件类型最多一个未恢复事件。
 - 探测失败必须返回可展示的错误文本，不能让单个目标异常终止整轮 worker。
-- 新管理员类 API 必须继续经过 `isAuthorizedMutation`。
+- 新管理员类 API 必须继续经过 `isAuthorizedMutation`。即使当前 `AUTH_ENABLED=false` 时它一律
+  放行，也不能省略这个调用，否则重新启用鉴权后会出现绕过缺口。
+- 不要删除登录、签名会话、限流和安全审计的实现。它们是被开关关闭，不是被废弃。
 - GFW 和第三方节点结果只能标注为实验性参考，不能宣称为中国三网的确定结论。
 - 新功能需要同步更新 README、API/部署文档和相关测试。
 
@@ -62,7 +69,6 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. 持续故障升级通知和可配置升级策略。
-2. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
+1. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
 
 更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。

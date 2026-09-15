@@ -14,11 +14,11 @@
 - **SSL 证书监控**：分别验证有效期、域名、信任链与自签名状态，展示 SAN、SHA-256 指纹和证书链摘要，到期前分级告警
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
-- **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默和一次性维护窗口，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试
+- **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默、一次性维护窗口和持续故障分级升级通知，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 - **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
 - **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
-- **访问安全**：默认只读、管理员签名会话、登录失败限流、令牌无中断轮换和安全审计
+- **访问安全**：默认不启用登录，面向组织内部使用；需要时可一键启用管理员签名会话、登录失败限流、令牌无中断轮换和安全审计
 
 ## 技术栈
 
@@ -40,8 +40,9 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 - `/system` 展示运行和存储详情；Compose 默认将每个容器日志限制为 3 个、每个 10 MiB
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
 - 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），升级时备份该目录即可
-- 首次部署必须在 `.env` 设置强随机 `ADMIN_TOKEN`，否则实例保持只读；公网如需隐藏监控数据，
-  再按[安全配置文档](docs/security.md)启用 Caddy `basic_auth`
+- 默认不启用登录（`AUTH_ENABLED=false`），任何能访问站点的人都可以新增/删除监控目标和下载备份。
+  适合内网或组织内部使用；公网部署请设置 `AUTH_ENABLED=true` 并配置强随机 `ADMIN_TOKEN`，
+  或按[安全配置文档](docs/security.md)启用 Caddy `basic_auth`
 
 纯 IPv6 目标要求 Linux 宿主机自身已有可用 IPv6 地址、默认路由和 DNS。可先运行
 `curl -6 https://v6.ident.me` 验证；如果宿主机不可达，应用容器也无法代替网络提供 IPv6 出口。
@@ -60,22 +61,26 @@ IPv6 地址可填写裸地址或 `[IPv6]`，系统会统一保存为不带方括
 
 | 变量 | 说明 |
 |---|---|
-| `ADMIN_TOKEN` | 管理令牌；未设置时实例默认只读，登录后浏览器保存不含原始令牌的签名 HttpOnly 会话 |
+| `AUTH_ENABLED` | 鉴权总开关，默认 `false`：不启用登录，任何访问者都可执行管理操作。设为 `true` 并配置 `ADMIN_TOKEN` 即可恢复登录 |
+| `ADMIN_TOKEN` | 管理令牌（仅在 `AUTH_ENABLED=true` 时生效）；登录后浏览器保存不含原始令牌的签名 HttpOnly 会话 |
 | `ADMIN_TOKEN_PREVIOUS` | 无中断轮换期间临时接受的旧令牌，验证新令牌后应立即清空 |
 | `ADMIN_SESSION_DAYS` | 管理会话天数，范围 1-30，默认 30 |
 | `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | 每来源 IP 的登录失败阈值与窗口，默认 5 次 / 900 秒 |
-| `ALLOW_UNAUTHENTICATED_MUTATIONS` | 旧内网部署临时兼容开关；默认 `false`，公网严禁开启 |
+| `ALLOW_UNAUTHENTICATED_MUTATIONS` | 旧内网部署临时兼容开关；仅在 `AUTH_ENABLED=true` 且未配置令牌时有意义 |
 | `ALERT_TELEGRAM_BOT_TOKEN` / `ALERT_TELEGRAM_CHAT_ID` | Telegram Bot 通知 |
 | `ALERT_SMTP_HOST/PORT/USER/PASS/FROM/TO` | 邮件通知（465 端口走 SSL） |
 | `ALERT_WEBHOOK_URL` | 通用 Webhook，POST `{title, body, ts}` |
 | `ALERT_WEBHOOK_SECRET` | 可选 Webhook HMAC-SHA256 签名密钥 |
 | `ALERT_FEISHU_WEBHOOK_URL` | 飞书群自定义机器人 Webhook 地址（地址含凭据，请勿泄露） |
 | `ALERT_FEISHU_SECRET` | 可选飞书签名密钥；启用后按飞书规范生成 timestamp 与 sign |
+| `ALERT_ESCALATION_STEPS` | 持续故障升级阶梯（分钟，逗号分隔、严格递增，最多 5 级）；默认 `30,120,360`，留空表示全局关闭 |
 
 未配置的渠道自动跳过；同一事件按渠道独立去重，失败按 1 分钟、5 分钟、15 分钟、1 小时、6 小时上限退避，
 不会因另一个渠道成功而停止重试。管理员可在 `/alerts` 查看渠道状态、发送测试通知和最近 100 条记录。
 每个目标可在新增/编辑页分别控制宕机、SSL 与被墙辅助告警，设置可跨午夜的每日静默时段和维护截止时间；
 被抑制期间探测、历史数据和事件仍正常记录，维护或静默结束后仍持续的故障会恢复通知。
+宕机和疑似被墙事件还会按故障时长逐级升级通知，阶梯可按目标覆盖或单独关闭；每轮只通知当前最高等级，
+因此长维护窗口结束后不会一次性补发一串过期的低等级通知。详见 `docs/alerts.md`。
 
 ## 本地开发
 

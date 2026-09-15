@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, before, test } from "node:test";
+import { afterEach, before, beforeEach, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -23,7 +23,13 @@ before(async () => {
   auth = await import("@/lib/auth");
 });
 
+beforeEach(() => {
+  // 仓库默认不启用登录，鉴权行为用例需要显式打开总开关。
+  process.env.AUTH_ENABLED = "true";
+});
+
 afterEach(() => {
+  delete process.env.AUTH_ENABLED;
   delete process.env.ADMIN_TOKEN;
   delete process.env.ADMIN_TOKEN_PREVIOUS;
   delete process.env.ADMIN_SESSION_DAYS;
@@ -39,7 +45,36 @@ function request(ip = "203.0.113.10", init?: RequestInit): Request {
   return new Request("http://localhost/api/targets", { ...init, headers });
 }
 
-test("未配置管理员令牌时管理操作默认拒绝，仅显式兼容开关可放行", () => {
+test("未启用鉴权时所有访问者都是管理员，且不写越权审计", () => {
+  delete process.env.AUTH_ENABLED;
+  process.env.ADMIN_TOKEN = "token-should-be-ignored";
+
+  const state = auth.getAuthState(request());
+  assert.equal(state.mode, "disabled");
+  assert.equal(state.role, "admin");
+  assert.equal(state.authenticated, false);
+  // 不对外暴露服务端是否已经配置了 ADMIN_TOKEN
+  assert.equal(state.adminTokenConfigured, false);
+  assert.equal(auth.isAuthorizedMutation(request()), true);
+  assert.equal(db.select().from(schema.securityAuditLog).all().length, 0);
+});
+
+test("未启用鉴权时登录接口拒绝签发会话", async () => {
+  delete process.env.AUTH_ENABLED;
+  process.env.ADMIN_TOKEN = "route-secret-token";
+  const { POST } = await import("@/app/api/auth/login/route");
+  const response = await POST(
+    new Request("https://localhost/api/auth/login", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.72" },
+      body: JSON.stringify({ token: "route-secret-token" }),
+    }),
+  );
+  assert.equal(response.status, 409);
+  assert.equal(response.headers.get("set-cookie"), null);
+});
+
+test("启用鉴权后未配置管理员令牌时管理操作默认拒绝，仅显式兼容开关可放行", () => {
   assert.equal(auth.getAuthState(request()).mode, "read_only");
   assert.equal(auth.isAuthorizedMutation(request()), false);
   assert.equal(db.select().from(schema.securityAuditLog).all().length, 1);

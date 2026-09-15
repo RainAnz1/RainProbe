@@ -5,7 +5,7 @@ import { Badge, Card } from "@/components/ui";
 
 interface SessionState {
   role: "admin" | "viewer";
-  mode: "token" | "read_only" | "insecure_compat";
+  mode: "disabled" | "token" | "read_only" | "insecure_compat";
   adminTokenConfigured: boolean;
   previousTokenConfigured: boolean;
   loginRateLimit: { limit: number; windowSeconds: number };
@@ -60,18 +60,32 @@ export function SecurityPanel() {
     return () => controller.abort();
   }, []);
 
-  const modeLabel =
-    session?.mode === "insecure_compat"
+  const authDisabled = session?.mode === "disabled";
+  const modeLabel = authDisabled
+    ? "登录未启用"
+    : session?.mode === "insecure_compat"
       ? "不安全兼容模式"
       : session?.role === "admin"
         ? "管理员"
         : "只读访问";
-  const modeTone = session?.mode === "insecure_compat" ? "red" : session?.role === "admin" ? "emerald" : "amber";
+  const modeTone = authDisabled
+    ? "zinc"
+    : session?.mode === "insecure_compat"
+      ? "red"
+      : session?.role === "admin"
+        ? "emerald"
+        : "amber";
 
   return (
     <div className="space-y-6">
       <Card title="访问控制" extra={<Badge tone={modeTone}>{modeLabel}</Badge>}>
-        {session ? (
+        {authDisabled ? (
+          <p className="text-sm leading-relaxed text-zinc-500">
+            本实例未启用登录，所有访问者均可执行管理操作。需要恢复登录时在 <span className="font-mono text-zinc-300">.env</span> 设置
+            <span className="font-mono text-zinc-300"> AUTH_ENABLED=true</span> 并配置
+            <span className="font-mono text-zinc-300"> ADMIN_TOKEN</span> 后重启 Web 容器。
+          </p>
+        ) : session ? (
           <div className="grid gap-4 text-sm sm:grid-cols-3">
             <div><div className="text-xs text-zinc-500">管理员令牌</div><div className="mt-1">{session.adminTokenConfigured ? "已配置" : "未配置，变更默认拒绝"}</div></div>
             <div><div className="text-xs text-zinc-500">旧令牌过渡</div><div className="mt-1">{session.previousTokenConfigured ? "已启用，请轮换后及时移除" : "未启用"}</div></div>

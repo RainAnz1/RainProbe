@@ -6,7 +6,7 @@ import { Badge } from "@/components/ui";
 
 interface SessionState {
   role: "admin" | "viewer";
-  mode: "token" | "read_only" | "insecure_compat";
+  mode: "disabled" | "token" | "read_only" | "insecure_compat";
   authenticated: boolean;
   adminTokenConfigured: boolean;
   previousTokenConfigured: boolean;
@@ -83,12 +83,35 @@ export default function LoginPage() {
     setMessage("已退出管理员会话");
   }
 
-  const status =
-    session?.mode === "insecure_compat"
+  const authDisabled = session?.mode === "disabled";
+  const status = authDisabled
+    ? { label: "登录未启用", tone: "zinc" as const }
+    : session?.mode === "insecure_compat"
       ? { label: "不安全兼容模式", tone: "red" as const }
       : session?.role === "admin"
         ? { label: "管理员已登录", tone: "emerald" as const }
         : { label: "只读访问", tone: "amber" as const };
+
+  if (authDisabled) {
+    return (
+      <div className="mx-auto max-w-lg space-y-5">
+        <div className="flex items-center justify-between gap-3">
+          <h1 className="text-lg font-semibold">管理登录</h1>
+          <Badge tone={status.tone}>{status.label}</Badge>
+        </div>
+        <div className="card space-y-3 text-xs leading-relaxed text-zinc-500">
+          <p className="text-sm text-zinc-200">当前实例未启用登录。</p>
+          <p>所有访问者都可以查看监控数据并执行新增、编辑、删除、立即检测和备份管理等操作。</p>
+          <p>
+            需要恢复登录时，在部署环境的 <span className="font-mono text-zinc-300">.env</span> 中设置
+            <span className="font-mono text-zinc-300"> AUTH_ENABLED=true</span> 并配置强随机
+            <span className="font-mono text-zinc-300"> ADMIN_TOKEN</span>，然后重启 Web 容器即可，
+            登录、会话、失败限流和安全审计功能均已保留。
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="mx-auto max-w-lg space-y-5">
