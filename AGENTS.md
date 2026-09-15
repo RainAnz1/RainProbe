@@ -23,8 +23,9 @@
   入口、登录接口返回 409、所有访问者都是管理员。登录页、签名会话、失败限流和
   `security_audit_log` 审计代码全部保留，设置 `AUTH_ENABLED=true` 并配置 `ADMIN_TOKEN`
   即可原样恢复，不需要改动源码。账号体系不再作为后续开发方向，见 `docs/roadmap.md` 暂不优先。
-- V1.3 告警管理第一阶段已完成：`/alerts` 展示渠道状态、测试通知与发送记录；告警按
-  渠道独立去重和退避，Webhook 可使用 `ALERT_WEBHOOK_SECRET` 进行 HMAC-SHA256 签名。
+- V1.3 告警管理第一阶段已完成：告警按渠道独立去重和退避，Webhook 可使用
+  `ALERT_WEBHOOK_SECRET` 进行 HMAC-SHA256 签名。渠道状态、测试通知与发送记录由
+  `/api/admin/alerts` 提供；渠道管理页面和 `AlertManager` 组件已删除，接口和四个发送器保留。
 - V1.3 飞书群自定义机器人渠道已完成：独立 `sendFeishu` 发送器使用消息卡片和飞书签名规范，
   业务响应完整校验，复用现有去重、退避和发送记录；12 项专项测试覆盖全部场景。
 - 每目标告警规则已支持总开关、事件类型开关、每日静默和一次性维护窗口；抑制仅影响通知，
@@ -44,6 +45,10 @@
   节点在 `/nodes` 管理，Agent 客户端在 `agent/`。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。- worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
+- 外部通知机器人对接已完成：`notification_outbox`（迁移 v11）作为对外事件流，
+  `sendAlert()` 在渠道循环前写入，因此不配置任何推送渠道时拉取方仍能拿到完整事件。
+  推送走第 5 个渠道 `bot`（`ALERT_BOT_URL`），拉取走
+  `GET /api/integrations/notifications`（`ALERT_BOT_PULL_TOKEN`）。契约见 `docs/integrations.md`。
 - `docs/roadmap.md` 是后续开发优先级和验收标准的唯一主路线图。
 
 ## 开发约束
@@ -70,6 +75,14 @@
 - 事件裁决只统计活跃节点（`last_seen_at` 在 600 秒内）。新增裁决逻辑时必须保持
   「离线节点不参与」这一性质，否则僵尸节点会永久阻塞事件关闭。内置 `__local__` 节点
   不可删除，也不会被 `runMaintenance()` 的 30 天未见自动停用逻辑影响。
+- `/api/integrations/notifications` **不得**改用 `isAuthorizedMutation`。它的载荷含 host、port
+  和探测错误原文，而该函数在 `AUTH_ENABLED=false` 时对所有访问者放行。必须继续使用独立的
+  `ALERT_BOT_PULL_TOKEN` 做恒定时间比较，未配置时返回 404 而不是 401。
+- 对外通知载荷（`src/lib/notify-bot.ts` 的 `NotificationPayload`）是版本化契约：只能新增字段，
+  不能改变已有字段语义或删除字段。不兼容变更必须提升 `NOTIFICATION_PAYLOAD_VERSION`，
+  并同步更新 `docs/integrations.md`。`id` 字段必须始终等于告警去重键，外部消费方依赖它做幂等。
+- 新增 `sendTargetAlert` 调用点时必须同时提供 `event` 元数据，否则该通知不会进入对外事件流，
+  外部机器人会静默漏掉这类告警。
 - 新功能需要同步更新 README、API/部署文档和相关测试。
 
 ## 必须执行的验证

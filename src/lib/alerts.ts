@@ -4,8 +4,9 @@ import { and, desc, eq, gt } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
+import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type NotificationEvent } from "@/lib/notify-bot";
 
-export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu"] as const;
+export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
 export interface AlertMessage {
@@ -14,6 +15,8 @@ export interface AlertMessage {
   /** 去重键：同一渠道、同一键在窗口期内成功后不再重复发送。 */
   dedupKey: string;
   dedupWindowSec: number;
+  /** 结构化事件元数据；有此字段的通知会进入对外事件流，供外部机器人推送或拉取。 */
+  event?: NotificationEvent;
 }
 
 export interface AlertChannelStatus {
@@ -108,6 +111,18 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
       ready: feishuReady,
       detail: feishuReady ? "Webhook 地址已配置" : feishuConfigured ? "地址格式无效" : "未配置",
       signed: feishuReady && hasValue(process.env.ALERT_FEISHU_SECRET),
+    },
+    {
+      id: "bot",
+      label: "通知机器人",
+      configured: botUrlConfigured(),
+      ready: botUrlReady(),
+      detail: botUrlReady()
+        ? "结构化载荷推送地址已配置"
+        : botUrlConfigured()
+          ? "地址格式无效"
+          : "未配置",
+      signed: botSigned(),
     },
   ];
 }
@@ -266,11 +281,12 @@ async function sendFeishu(title: string, body: string): Promise<void> {
   }
 }
 
-const SENDERS: Record<AlertChannel, (title: string, body: string) => Promise<void>> = {
+const SENDERS: Record<AlertChannel, (title: string, body: string, msg: AlertMessage) => Promise<void>> = {
   telegram: sendTelegram,
   email: sendEmail,
   webhook: sendWebhook,
   feishu: sendFeishu,
+  bot: sendBot,
 };
 
 /** 向已配置渠道发送告警。每个渠道独立去重、记录与退避，单渠道成功不会遮蔽其他渠道失败。 */
@@ -278,6 +294,9 @@ export async function sendAlert(
   msg: AlertMessage,
   options: { channels?: AlertChannel[]; bypassDedup?: boolean } = {},
 ): Promise<AlertDeliveryResult[]> {
+  // 先写事件流：即使一个推送渠道都没配置，外部机器人依然能通过拉取接口拿到完整事件。
+  writeOutbox(msg, { bypassDedup: options.bypassDedup });
+
   const configured = alertChannelsConfigured();
   const channels = options.channels?.filter((channel) => configured.includes(channel)) ?? configured;
   const results: AlertDeliveryResult[] = [];
@@ -297,7 +316,7 @@ export async function sendAlert(
     const attempt = previous && !previous.ok ? previous.attempt + 1 : 1;
     let error: string | null = null;
     try {
-      await SENDERS[channel](msg.title, msg.body);
+      await SENDERS[channel](msg.title, msg.body, msg);
     } catch (reason) {
       error = (reason instanceof Error ? reason.message : String(reason)).slice(0, 1_000);
       console.error(`[alert] ${channel} 发送失败:`, error);
@@ -325,9 +344,11 @@ export async function sendTargetAlert(
   now = Math.floor(Date.now() / 1000),
 ): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
   const decision = targetAlertDecision(target, kind, now);
+  // 把目标上下文注入事件元数据，调用点只需声明 kind/action，不必重复传目标。
+  const enriched: AlertMessage = msg.event ? { ...msg, event: { ...msg.event, target } } : msg;
   return {
     decision,
-    deliveries: decision.allowed ? await sendAlert(msg) : [],
+    deliveries: decision.allowed ? await sendAlert(enriched) : [],
   };
 }
 
@@ -335,9 +356,10 @@ export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliver
   const result = await sendAlert(
     {
       title: "Server SSL 测试通知",
-      body: "告警渠道测试成功。此消息由管理员在告警管理页面手动触发。",
+      body: "告警渠道测试成功。此消息由管理员手动触发。",
       dedupKey: `test:${channel}:${randomUUID()}`,
       dedupWindowSec: 0,
+      event: { kind: "test", action: "test" },
     },
     { channels: [channel], bypassDedup: true },
   );

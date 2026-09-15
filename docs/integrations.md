@@ -1,0 +1,177 @@
+# 外部通知机器人对接
+
+本文件是 server-ssl 对外输出告警事件的**契约**，供独立的通知机器人项目（例如飞书推送机器人仓库）
+照此实现接收端。
+
+server-ssl 内置的 Telegram / 邮件 / Webhook / 飞书四个发送渠道仍然保留可用，本对接层是**额外**
+的一条结构化出口：内置渠道输出的是给人看的中文标题正文，而这里输出的是可路由、可模板化的
+结构化字段，适合由外部机器人自己决定推送到哪个群、用什么卡片样式。
+
+## 两种投递方式
+
+| 方式 | 触发者 | 适用场景 |
+|---|---|---|
+| **推送**（Push） | server-ssl 主动 POST | 机器人有公网可达地址，要求低延迟 |
+| **拉取**（Pull） | 机器人定时 GET | 机器人在内网、无公网入口，或希望自己控制消费节奏 |
+
+两种方式的载荷**完全一致**，由同一个构造函数产生。可以只用一种，也可以两种都开：
+两边都带同一个幂等键 `id`，接收端按 `id` 去重即可，不会重复推送到群里。
+
+事件会先写入服务端的 `notification_outbox` 事件流，再进入推送渠道。因此**即使一个推送渠道都
+没配置，拉取方依旧能拿到完整事件**。事件流保留 90 天，由每小时的数据清理任务自动过期。
+
+## 通知载荷
+
+```json
+{
+  "version": 1,
+  "id": "down:open:12",
+  "ts": 1700000000,
+  "kind": "down",
+  "action": "open",
+  "level": null,
+  "severity": "critical",
+  "title": "🔴 生产 API 不可用",
+  "body": "api.example.com:443 连续 3 次探测失败：connect ETIMEDOUT",
+  "target": {
+    "id": 6,
+    "name": "生产 API",
+    "host": "api.example.com",
+    "port": 443,
+    "tag": "生产"
+  },
+  "incidentId": 12,
+  "source": { "app": "server-ssl", "version": "0.3.2" }
+}
+```
+
+| 字段 | 类型 | 说明 |
+|---|---|---|
+| `version` | number | 载荷契约版本，当前为 `1`。接收端应拒绝或降级处理不认识的版本 |
+| `id` | string | **幂等键**，等于服务端的告警去重键（如 `down:open:12`、`ssl:6:d7`、`down:escalate:12:L2`）。同一 `id` 只应向群里推送一次 |
+| `ts` | number | 事件生成时间，Unix 秒 |
+| `kind` | string | `down` \| `ssl` \| `gfw` \| `test` |
+| `action` | string | `open` 新发生 \| `resolved` 已恢复 \| `escalate` 持续故障升级 \| `test` 管理员测试 |
+| `level` | number \| null | 升级等级（1 起）；非升级通知为 `null` |
+| `severity` | string | `critical` \| `warning` \| `info` \| `recovery`，可直接映射卡片颜色 |
+| `title` | string | 中文标题，可直接展示 |
+| `body` | string | 中文正文，可直接展示 |
+| `target` | object \| null | 目标上下文；测试通知为 `null` |
+| `incidentId` | number \| null | 关联事件 id，可用于拼接事件详情链接 |
+| `source` | object | 发送方标识与版本 |
+
+### 兼容性承诺
+
+契约**只增字段，不改语义，不删字段**。接收端必须忽略未知字段。任何不兼容变更都会提升
+`version`，且在一段时间内新旧版本并行输出。
+
+`severity` 的推导规则：`action=resolved` → `recovery`；`action=test` → `info`；
+`kind=down` → `critical`；其余 → `warning`。升级通知显式标记为 `critical`。
+
+## 推送模式
+
+在 server-ssl 的 `.env` 中配置：
+
+```bash
+# 机器人接收地址
+ALERT_BOT_URL=https://bot.example.com/hooks/server-ssl
+# 可选但强烈建议：HMAC-SHA256 签名密钥
+ALERT_BOT_SECRET=<openssl rand -base64 32>
+```
+
+server-ssl 会以 `POST` + `Content-Type: application/json` 发送上面的载荷，超时 10 秒。
+**接收端必须在 2xx 内返回**，非 2xx 视为失败。
+
+失败会复用内置渠道的退避阶梯自动重试：1 分钟、5 分钟、15 分钟、1 小时，之后最多 6 小时；
+重试搭载在下一轮调度任务上，不占用独立定时器。因此机器人短时间宕机不会丢事件。
+
+### 签名校验
+
+设置 `ALERT_BOT_SECRET` 后请求会带两个头：
+
+```text
+X-Server-SSL-Timestamp: 1700000000
+X-Server-SSL-Signature: sha256=<64 位十六进制 HMAC>
+```
+
+签名基串是 `<timestamp>.<原始 JSON 请求体>`。**必须用原始请求体验签**，不能先 `JSON.parse`
+再 `JSON.stringify`——键顺序和空白都会变，签名必然对不上。
+
+```js
+import { createHmac, timingSafeEqual } from "node:crypto";
+
+// 注意：rawBody 必须是未经解析的原始 Buffer/字符串
+export function verify(rawBody, timestamp, signature, secret) {
+  // 拒绝时间戳偏差过大的请求，防重放
+  if (Math.abs(Date.now() / 1000 - Number(timestamp)) > 300) return false;
+  const expected = createHmac("sha256", secret)
+    .update(`${timestamp}.${rawBody}`)
+    .digest("hex");
+  const a = Buffer.from(signature.replace(/^sha256=/, ""), "hex");
+  const b = Buffer.from(expected, "hex");
+  return a.length === b.length && timingSafeEqual(a, b);
+}
+```
+
+Express 里取原始体：`app.use(express.raw({ type: "application/json" }))`，
+或 `express.json({ verify: (req, _res, buf) => { req.rawBody = buf; } })`。
+
+## 拉取模式
+
+在 server-ssl 的 `.env` 中配置：
+
+```bash
+# 留空时接口返回 404，功能默认关闭
+ALERT_BOT_PULL_TOKEN=<openssl rand -base64 32>
+```
+
+```text
+GET /api/integrations/notifications?since=<游标>&limit=<1..200>
+Authorization: Bearer <ALERT_BOT_PULL_TOKEN>
+```
+
+响应：
+
+```json
+{
+  "notifications": [ /* 上面的载荷，按 id 升序 */ ],
+  "nextCursor": 42,
+  "serverTime": 1700000000
+}
+```
+
+- `since` 是**上一次返回的 `nextCursor`**（不含），由消费方自己持久化。初次接入用
+  `?since=latest` 可以只取到当前游标、跳过全部历史事件，避免一上线就往群里刷一屏旧告警。
+- `limit` 默认 50，钳制在 1..200。返回条数等于 `limit` 时说明可能还有更多，应立即再拉一次。
+- 没有新事件时返回空数组，`nextCursor` 保持不变。
+- 建议轮询间隔 30~60 秒。
+
+### 鉴权说明（重要）
+
+该接口**不走**管理员鉴权，只认 `ALERT_BOT_PULL_TOKEN`，使用恒定时间比较。
+
+原因：server-ssl 默认 `AUTH_ENABLED=false`，此时管理员鉴权对所有访问者放行；而本接口的载荷
+包含 `host`、`port` 和探测错误原文，属于不应公开的内部信息。因此它必须有自己的独立令牌。
+后续开发**不得**把这个接口改成复用 `isAuthorizedMutation()`。
+
+未配置令牌时接口返回 `404` 而不是 `401`，避免向未授权访问者暴露该功能是否存在。
+
+## 接收端实现建议
+
+1. **先去重再推送**：用 `id` 做幂等键落库或进 Redis，重复 `id` 直接丢弃。推送与拉取同时开启时
+   这一步是必需的。
+2. **按 `severity` 映射样式**：`critical` 红、`warning` 橙、`recovery` 绿、`info` 灰。
+3. **按 `target.tag` 分流群聊**：标签是 server-ssl 侧的业务分组，适合作为路由键。
+4. **`action=resolved` 可考虑合并**：在同一 `incidentId` 的原消息上更新，而不是再发一条。
+5. **不要把载荷原样转发到公开频道**：`body` 和 `host` 含内部主机名与错误详情。
+6. **收到未知 `kind`/`action` 时降级展示 `title` + `body`**，不要报错丢弃——新类型会持续增加。
+
+## 排查
+
+- 推送没到：在 server-ssl 上 `GET /api/admin/alerts` 查看 `bot` 渠道的发送记录，里面有错误摘要、
+  尝试次数和下次重试时间。错误摘要不含地址与密钥。
+- 签名校验失败：99% 是接收端用了解析后重新序列化的 body。
+- 拉取返回 404：`ALERT_BOT_PULL_TOKEN` 没配置，或 Web 容器没重建（环境变量变更后需要
+  `docker compose up -d --build`）。
+- 拉不到新事件：确认目标的告警开关没被关闭，也不在静默时段或维护窗口内——被抑制的通知
+  不会进入事件流。

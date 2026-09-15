@@ -200,6 +200,40 @@ export const alertsLog = sqliteTable(
   ],
 );
 
+/**
+ * 对外通知事件流。每条告警在进入渠道发送前先落一行，外部机器人可以按 `id` 游标增量拉取。
+ * 与 `alerts_log` 的区别：`alerts_log` 记录「某渠道发送成功与否」，本表记录「发生了什么事」，
+ * 因此即使一个推送渠道都没配置，拉取方依旧能拿到完整事件。
+ */
+export const notificationOutbox = sqliteTable(
+  "notification_outbox",
+  {
+    /** 自增主键，同时作为外部消费方的拉取游标。 */
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    /** 与告警去重键一致，外部可直接当幂等键使用。 */
+    dedupKey: text("dedup_key").notNull(),
+    ts: integer("ts").notNull(),
+    /** down | ssl | gfw | test */
+    kind: text("kind").notNull(),
+    /** open | resolved | escalate | test */
+    action: text("action").notNull(),
+    /** 升级等级，非升级通知为空。 */
+    level: integer("level"),
+    /** critical | warning | info | recovery */
+    severity: text("severity").notNull(),
+    targetId: integer("target_id"),
+    incidentId: integer("incident_id"),
+    title: text("title").notNull(),
+    body: text("body").notNull(),
+    /** 推送给机器人的完整 JSON，拉取时原样返回，保证两种投递方式契约一致。 */
+    payload: text("payload").notNull(),
+  },
+  (t) => [
+    index("idx_outbox_ts").on(t.ts),
+    index("idx_outbox_dedup_ts").on(t.dedupKey, t.ts),
+  ],
+);
+
 /** Web/worker 等后台服务的最后存活时间，用于部署健康检查。 */
 export const serviceHeartbeats = sqliteTable("service_heartbeats", {
   service: text("service").primaryKey(),

@@ -179,6 +179,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       body: `${target.host}:${target.port} 连续 3 次探测失败${lastError ? `：${lastError}` : ""}`,
       dedupKey: `down:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
+      event: { kind: "down", action: "open", incidentId },
     }, now);
     // 新建事件的 startedAt 就是 now，时长为 0，不会触发升级。
     const startedAt = open?.startedAt ?? now;
@@ -195,6 +196,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次故障持续 ${Math.max(1, Math.round((now - open.startedAt) / 60))} 分钟`,
       dedupKey: `down:resolved:${open.id}`,
       dedupWindowSec: 3600,
+      event: { kind: "down", action: "resolved", incidentId: open.id },
     }, now);
   }
 }

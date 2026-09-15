@@ -15,7 +15,7 @@
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
 - **多探测节点**：内置 worker 自动作为 `__local__` 节点，可另行注册国内/海外 Agent 节点交叉验证；宕机需全部活跃节点同时失败才开启事件，被墙判定升级为跨区域确认
-- **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默、一次性维护窗口和持续故障分级升级通知，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试
+- **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默、一次性维护窗口和持续故障分级升级通知，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试；另提供结构化通知出口供外部机器人推送或拉取
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 - **公开状态页**：`/status` 对外展示勾选公开的目标，含整体横幅、最近 30 天逐日可用率条和维护公告；只输出对外名称、状态和可用率，不暴露主机、端口或错误详情
 - **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
@@ -95,17 +95,23 @@ Agent 环境变量：`AGENT_PROBE_INTERVAL`（默认 300 秒）、`AGENT_GFW_INT
 | `ALERT_WEBHOOK_SECRET` | 可选 Webhook HMAC-SHA256 签名密钥 |
 | `ALERT_FEISHU_WEBHOOK_URL` | 飞书群自定义机器人 Webhook 地址（地址含凭据，请勿泄露） |
 | `ALERT_FEISHU_SECRET` | 可选飞书签名密钥；启用后按飞书规范生成 timestamp 与 sign |
+| `ALERT_BOT_URL` | 外部通知机器人接收地址，POST 结构化通知载荷；留空不推送 |
+| `ALERT_BOT_SECRET` | 可选通知机器人 HMAC-SHA256 签名密钥 |
+| `ALERT_BOT_PULL_TOKEN` | 通知拉取接口的 Bearer 令牌；留空时 `/api/integrations/notifications` 返回 404 |
 | `ALERT_ESCALATION_STEPS` | 持续故障升级阶梯（分钟，逗号分隔、严格递增，最多 5 级）；默认 `30,120,360`，留空表示全局关闭 |
 | `STATUS_PAGE_ENABLED` | 公开状态页开关，默认 `true`；设为 `false` 时 `/status` 与 `/api/status` 返回 404 |
 | `STATUS_PAGE_TITLE` | 公开状态页标题，默认「服务状态」 |
 | `STATUS_PAGE_DESCRIPTION` | 公开状态页副标题，留空不显示（会原样公开展示） |
 
 未配置的渠道自动跳过；同一事件按渠道独立去重，失败按 1 分钟、5 分钟、15 分钟、1 小时、6 小时上限退避，
-不会因另一个渠道成功而停止重试。管理员可在 `/alerts` 查看渠道状态、发送测试通知和最近 100 条记录。
+不会因另一个渠道成功而停止重试。渠道状态、测试通知和最近 100 条发送记录通过 `/api/admin/alerts` 查询（平台不提供渠道管理页面）。
 每个目标可在新增/编辑页分别控制宕机、SSL 与被墙辅助告警，设置可跨午夜的每日静默时段和维护截止时间；
 被抑制期间探测、历史数据和事件仍正常记录，维护或静默结束后仍持续的故障会恢复通知。
 宕机和疑似被墙事件还会按故障时长逐级升级通知，阶梯可按目标覆盖或单独关闭；每轮只通知当前最高等级，
 因此长维护窗口结束后不会一次性补发一串过期的低等级通知。详见 `docs/alerts.md`。
+
+需要把告警接到独立的机器人项目（例如飞书推送机器人）时，使用结构化通知出口：`ALERT_BOT_URL`
+推送或 `GET /api/integrations/notifications` 拉取，两者载荷一致并带幂等键，契约见 `docs/integrations.md`。
 
 ## 本地开发
 
@@ -127,7 +133,7 @@ npm run typecheck && npm run lint
 | SSL 检查 | 每日 04:00 | 读取证书链，记录签发者/有效期，分级告警 |
 | 被墙检测 | 每 30 分钟 | TCP 80/443 + HTTP + ICMP，全部超时计 1 次，连续 3 次判疑似被墙 |
 | 亚太节点延迟 | 每 6 小时 | check-host.net 亚太观察点 ping，失败静默跳过 |
-| 数据清理 | 每小时 | 按保留策略清理：探测原始数据 30 天、事件 90 天、GFW/节点 180 天、SSL 快照 1 年；连续 30 天未上报的远程节点自动停用 |
+| 数据清理 | 每小时 | 按保留策略清理：探测原始数据 30 天、事件 90 天、GFW/节点 180 天、SSL 快照 1 年、告警与通知事件流 90 天；连续 30 天未上报的远程节点自动停用 |
 | SQLite 备份 | 每日 03:00 | 在线生成一致性快照，立即校验，默认保留最近 14 份 |
 
 ## API 概览
@@ -165,6 +171,7 @@ GET    /api/targets/:id/probes?range=24h|7d|30d 延迟序列（分桶）
 GET    /api/targets/:id/ssl                     证书历史
 GET    /api/targets/:id/incidents               事件列表
 GET    /api/targets/:id/routes                  三网记录
+GET    /api/integrations/notifications          外部机器人拉取结构化通知（独立 Bearer 令牌）
 GET    /api/agent/nodes                         探测节点列表（含在线状态）
 POST   /api/agent/register                      注册探测节点，返回一次性 Token（需管理授权）
 PATCH  /api/agent/nodes/:id                     编辑节点名称/区域/运营商/启用状态（需管理授权）
@@ -182,5 +189,6 @@ POST   /api/agent/gfw-results                   Agent 批量上报被墙检测�
 - 💾 [SQLite 备份与恢复](docs/backup-restore.md) — 自动备份配置、下载、校验与恢复演练
 - 🔐 [访问控制与令牌轮换](docs/security.md) — 默认权限、登录限流、审计和 Caddy Basic Auth
 - 🔔 [告警渠道与 Webhook 签名](docs/alerts.md) — 渠道配置、测试通知、失败重试与签名校验
+- 🤝 [外部通知机器人对接](docs/integrations.md) — 结构化通知载荷契约、推送签名、拉取游标与接收端实现建议
 - 📢 [公开状态页](docs/status-page.md) — 公开范围与泄露边界、目标公开方式、维护公告与配置项
 - 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

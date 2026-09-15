@@ -14,9 +14,12 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 - Webhook：设置 HTTP(S) `ALERT_WEBHOOK_URL`；推荐同时设置强随机 `ALERT_WEBHOOK_SECRET`。
 - 飞书：设置 `ALERT_FEISHU_WEBHOOK_URL`（飞书群自定义机器人的 Webhook 地址）；推荐同时设置
   `ALERT_FEISHU_SECRET` 启用签名校验。Webhook 地址本身包含凭据，请与签名密钥同等保密。
+- 通知机器人（`bot`）：设置 `ALERT_BOT_URL` 把结构化载荷推送给外部机器人项目，详见
+  [外部通知机器人对接](integrations.md)。
 
-管理员登录后可打开 `/alerts` 查看配置是否完整，并对单个可用渠道发送测试通知。接口只返回
-“已配置/可用”状态，不会返回任何令牌、密码、地址或收件人。
+渠道状态与最近 100 条发送记录通过 `GET /api/admin/alerts` 查询，`POST /api/admin/alerts`
+可对单个可用渠道发送测试通知。接口只返回「已配置/可用」状态，不会返回任何令牌、密码、
+地址或收件人。平台不再提供告警渠道管理页面。
 
 ## 独立去重与失败退避
 
@@ -24,7 +27,7 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 失败记录会保存错误、尝试次数和最早重试时间，退避间隔依次为 1 分钟、5 分钟、15 分钟、
 1 小时，之后最多 6 小时。到达最早重试时间后，由产生该告警的下一次调度任务继续尝试。
 
-发送记录默认保留 90 天，可在 `/alerts` 查看最近 100 条。测试通知也会写入记录。
+发送记录默认保留 90 天，可通过 `GET /api/admin/alerts` 查看最近 100 条。测试通知也会写入记录。
 
 ## 每目标规则、静默与维护
 
@@ -70,7 +73,7 @@ ALERT_ESCALATION_STEPS=
 - 升级通知同样经过目标告警规则：总开关、事件类型开关、维护窗口和静默时段都会照常抑制它。
 - 升级通知发往全部已配置且就绪的渠道。
 - 去重键为 `<kind>:escalate:<事件 id>:L<等级>`，因此复用既有的按渠道独立去重、失败退避和发送记录：
-  同一等级成功后不再重复通知；全部渠道失败时会按退避阶梯在后续每轮自动重试，并在 `/alerts` 中可追踪。
+  同一等级成功后不再重复通知；全部渠道失败时会按退避阶梯在后续每轮自动重试，并可在 `GET /api/admin/alerts` 的发送记录中追踪。
 
 SSL 证书告警不使用时长阶梯：它本身已按剩余天数分为 30/14/7/3/1 天档位，这个档位就是它的升级阶梯。
 
@@ -134,3 +137,10 @@ const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.fro
 - 请求超时（10 秒）或网络错误
 
 错误摘要保存在发送记录中，但不含 Webhook 地址或密钥。
+
+## 外部通知机器人
+
+除上述四个内置渠道外，平台还提供一条结构化出口，供独立的机器人项目消费：`bot` 推送渠道
+（`ALERT_BOT_URL`）和拉取接口 `GET /api/integrations/notifications`（`ALERT_BOT_PULL_TOKEN`）。
+载荷含 `kind`/`action`/`severity`/`target` 等结构化字段和幂等键，完整契约见
+[外部通知机器人对接](integrations.md)。

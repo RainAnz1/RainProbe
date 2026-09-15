@@ -99,8 +99,10 @@ export async function runSslCycle(): Promise<void> {
         ),
       )
       .get();
+    // 通知载荷要带事件 id，新建分支必须回填，否则外部机器人拿不到关联事件。
+    let incidentId: number | null = open?.id ?? null;
     if (hasValidityIncident && !open) {
-      db.insert(schema.incidents)
+      const inserted = db.insert(schema.incidents)
         .values({
           targetId: target.id,
           kind: "ssl",
@@ -108,6 +110,7 @@ export async function runSslCycle(): Promise<void> {
           startedAt: now,
         })
         .run();
+      incidentId = Number(inserted.lastInsertRowid);
     } else if (hasValidityIncident && open && open.summary !== incidentSummary) {
       db.update(schema.incidents)
         .set({ summary: incidentSummary })
@@ -126,6 +129,7 @@ export async function runSslCycle(): Promise<void> {
         body: `${target.host}:${target.port} ${result.error ?? SSL_STATUS_LABELS[result.status]}`,
         dedupKey: `ssl:${target.id}:status:${result.status}`,
         dedupWindowSec: 10 * 86_400,
+        event: { kind: "ssl", action: "open", incidentId },
       }, now);
       continue;
     }
@@ -139,6 +143,7 @@ export async function runSslCycle(): Promise<void> {
       body: `${target.host} 证书剩余 ${daysLeft} 天（${result.issuer ?? "未知签发者"}，到期 ${formatDateTime(result.notAfter)}）`,
       dedupKey: `ssl:${target.id}:${band.band}`,
       dedupWindowSec: 10 * 86_400,
+      event: { kind: "ssl", action: "open", incidentId },
     }, now);
   }
 }

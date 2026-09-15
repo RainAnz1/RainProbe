@@ -163,6 +163,7 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       body,
       dedupKey: `gfw:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
+      event: { kind: "gfw", action: "open", incidentId },
     }, now);
     const startedAt = open?.startedAt ?? now;
     await escalateSustainedIncident(target, "gfw", { id: incidentId, startedAt }, now, () =>
@@ -180,6 +181,7 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       body: `${target.host} 被墙检测恢复正常。`,
       dedupKey: `gfw:resolved:${open.id}`,
       dedupWindowSec: 3600,
+      event: { kind: "gfw", action: "resolved", incidentId: open.id },
     }, now);
   }
 }

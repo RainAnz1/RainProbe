@@ -118,6 +118,11 @@ Dashboard 能按节点对比延迟和可达性。
   只展示显式勾选「在公开状态页展示」的目标，输出对外名称、状态和最近 30 天可用率，
   不暴露主机、端口、证书指纹和探测错误原文；公告支持草稿、生效区间和三档严重程度。
   详见 [status-page.md](status-page.md)。
+- [x] 外部通知机器人对接：告警事件以版本化结构化载荷对外输出，支持推送（`bot` 渠道，
+  `ALERT_BOT_URL`，复用去重与失败退避）和拉取（`GET /api/integrations/notifications`，
+  按 `notification_outbox` 自增 id 作游标，独立 `ALERT_BOT_PULL_TOKEN` 鉴权）两种方式，
+  载荷一致并带幂等键，便于独立的飞书/其他机器人项目接入。平台内置的告警渠道管理页面
+  已删除，接口与四个发送器保留。详见 [integrations.md](integrations.md)。
 - 被监控服务器 Agent：CPU、内存、磁盘、负载、网络与进程状态。
 - Status Page 后续：订阅（邮件/Webhook 通知公开事件）与 SLA 报表。
 - 目标多标签、搜索、批量操作和导入导出。

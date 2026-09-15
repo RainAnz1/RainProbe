@@ -50,6 +50,7 @@ export async function escalateSustainedIncident(
         + `升级阶梯 ${stepsMin.join("/")} 分钟，本次触发第 ${level} 级。`,
       dedupKey: `${kind}:escalate:${incident.id}:L${level}`,
       dedupWindowSec: 30 * 86_400,
+      event: { kind, action: "escalate", level, incidentId: incident.id, severity: "critical" },
     },
     now,
   );

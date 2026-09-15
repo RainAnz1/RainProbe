@@ -28,9 +28,6 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
             <Link href="/incidents" className="hover:text-zinc-100">
               事件
             </Link>
-            <Link href="/alerts" className="hover:text-zinc-100">
-              告警
-            </Link>
             <Link href="/tags" className="hover:text-zinc-100">
               标签管理
             </Link>

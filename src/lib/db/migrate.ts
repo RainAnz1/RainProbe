@@ -375,6 +375,33 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 11,
+    name: "notification_outbox",
+    up: (sqlite) => {
+      // 对外通知事件流：告警进入渠道发送前先落一行，外部机器人按 id 游标增量拉取。
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS notification_outbox (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          dedup_key TEXT NOT NULL,
+          ts INTEGER NOT NULL,
+          kind TEXT NOT NULL,
+          action TEXT NOT NULL,
+          level INTEGER,
+          severity TEXT NOT NULL,
+          target_id INTEGER,
+          incident_id INTEGER,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL,
+          payload TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_outbox_ts
+          ON notification_outbox (ts);
+        CREATE INDEX IF NOT EXISTS idx_outbox_dedup_ts
+          ON notification_outbox (dedup_key, ts);
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -187,6 +187,37 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     assert.ok(gfwColumns.some((c) => c.name === "node_id"), "gfw_checks 缺少 node_id 列");
     const legacyProbe = sqlite.prepare("SELECT node_id FROM probe_results LIMIT 0").columns();
     assert.ok(legacyProbe.length > 0, "probe_results node_id 列查询失败");
+
+    // v11: 对外通知事件流
+    assert.ok(
+      sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'notification_outbox'",
+        )
+        .get(),
+      "缺少通知事件流表",
+    );
+    const outboxColumns = new Set(
+      (sqlite.pragma("table_info(notification_outbox)") as Array<{ name: string }>).map(
+        (c) => c.name,
+      ),
+    );
+    for (const name of [
+      "id",
+      "dedup_key",
+      "ts",
+      "kind",
+      "action",
+      "level",
+      "severity",
+      "target_id",
+      "incident_id",
+      "title",
+      "body",
+      "payload",
+    ]) {
+      assert.ok(outboxColumns.has(name), `通知事件流表缺少列 ${name}`);
+    }
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });
