@@ -228,3 +228,21 @@ GET    /api/overview                             总览统计
 
 暂不在这一项实现：飞书应用机器人 App ID/App Secret、私聊用户、读取消息、交互回调、群管理，
 以及在网页中保存或回显机器人密钥。完成原生飞书渠道后，再按 `docs/roadmap.md` 实现持续故障升级策略。
+
+### 2. 飞书渠道实施记录（2026-09-15）
+
+1. **渠道接入**：`feishu` 加入 `ALERT_CHANNELS`，实现独立 `sendFeishu(title, body)` 发送器。
+   请求使用飞书消息卡片（`msg_type: "interactive"`），包含红色标题栏、告警正文和时间标注。
+2. **签名规范**：严格按飞书开放平台当前规范实现：以 `timestamp + "\n" + secret` 作为
+   HMAC-SHA256 密钥，对空字符串签名后 Base64 编码；`timestamp` 和 `sign` 放在请求 JSON 中。
+3. **成功判定**：10 秒超时；HTTP 状态码、飞书 JSON 业务码（`code` 和兼容的 `StatusCode`）
+   均参与判定。HTTP 200 但业务码非 0、非法 JSON、超时和网络错误均视为失败。
+4. **安全**：错误信息中 URL 被替换为 `[REDACTED]`，密钥不出现在日志、API 或数据库中。
+   渠道状态 API 仅返回是否已配置、是否可用和是否启用签名。
+5. **可靠性**：复用现有 `alerts_log`、独立去重、失败退避和重试机制。
+6. **管理页面**：`/alerts` 自动显示飞书配置状态和签名状态；测试按钮复用
+   `POST /api/admin/alerts { "channel": "feishu" }`。
+7. **测试**：12 项飞书专项测试覆盖未签名成功、签名格式验证、HTTP 错误、业务码失败、
+   非法 JSON、网络失败、独立去重、失败退避及到期重试、敏感信息不泄露、管理员测试权限、
+   消息卡片结构和 StatusCode 兼容格式。
+8. **无数据库迁移**：`alerts_log.channel` 为纯文本列，存储 `"feishu"` 无需结构变更。

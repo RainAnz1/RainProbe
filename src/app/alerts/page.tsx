@@ -10,7 +10,7 @@ export default function AlertsPage() {
       <div>
         <h1 className="text-xl font-semibold text-zinc-100">告警管理</h1>
         <p className="mt-1 text-sm text-zinc-500">
-          查看 Telegram、邮件与 Webhook 配置状态，发送测试通知并追踪失败重试。
+          查看 Telegram、邮件、Webhook 与飞书配置状态，发送测试通知并追踪失败重试。
         </p>
       </div>
       <AlertManager />

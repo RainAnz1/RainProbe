@@ -5,7 +5,7 @@ import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 
-export const ALERT_CHANNELS = ["telegram", "email", "webhook"] as const;
+export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 
 export interface AlertMessage {
@@ -75,6 +75,9 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
   const webhookConfigured = hasValue(process.env.ALERT_WEBHOOK_URL);
   const webhookReady = validHttpUrl(process.env.ALERT_WEBHOOK_URL);
 
+  const feishuConfigured = hasValue(process.env.ALERT_FEISHU_WEBHOOK_URL);
+  const feishuReady = validHttpUrl(process.env.ALERT_FEISHU_WEBHOOK_URL);
+
   return [
     {
       id: "telegram",
@@ -97,6 +100,14 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
       ready: webhookReady,
       detail: webhookReady ? "HTTP(S) 地址已配置" : webhookConfigured ? "地址格式无效" : "未配置",
       signed: webhookReady && hasValue(process.env.ALERT_WEBHOOK_SECRET),
+    },
+    {
+      id: "feishu",
+      label: "飞书",
+      configured: feishuConfigured,
+      ready: feishuReady,
+      detail: feishuReady ? "Webhook 地址已配置" : feishuConfigured ? "地址格式无效" : "未配置",
+      signed: feishuReady && hasValue(process.env.ALERT_FEISHU_SECRET),
     },
   ];
 }
@@ -192,10 +203,74 @@ async function sendWebhook(title: string, body: string): Promise<void> {
   if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
 }
 
+async function sendFeishu(title: string, body: string): Promise<void> {
+  const url = process.env.ALERT_FEISHU_WEBHOOK_URL;
+  if (!url) throw new Error("飞书 Webhook 未配置");
+  const timestamp = String(nowSec());
+  const secret = process.env.ALERT_FEISHU_SECRET;
+  const payload: Record<string, unknown> = {
+    msg_type: "interactive",
+    card: {
+      header: {
+        title: { tag: "plain_text", content: title },
+        template: "red",
+      },
+      elements: [
+        { tag: "div", text: { tag: "plain_text", content: body } },
+        { tag: "hr" },
+        {
+          tag: "note",
+          elements: [
+            { tag: "plain_text", content: `Server SSL · ${new Date(Number(timestamp) * 1000).toLocaleString("zh-CN", { hour12: false, timeZone: process.env.TZ || "Asia/Shanghai" })}` },
+          ],
+        },
+      ],
+    },
+  };
+  if (secret) {
+    const stringToSign = `${timestamp}\n${secret}`;
+    const sign = createHmac("sha256", stringToSign).update("").digest("base64");
+    payload.timestamp = timestamp;
+    payload.sign = sign;
+  }
+  const jsonBody = JSON.stringify(payload);
+  let res: Response;
+  try {
+    res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: jsonBody,
+      signal: AbortSignal.timeout(10_000),
+    });
+  } catch (err) {
+    const msg = err instanceof Error ? err.message : String(err);
+    if (msg.includes("TimeoutError") || msg.includes("abort")) throw new Error("飞书请求超时");
+    throw new Error(`飞书网络错误: ${msg.replace(/https?:\/\/\S+/g, "[REDACTED]")}`);
+  }
+  if (!res.ok) throw new Error(`飞书 HTTP ${res.status}`);
+  let json: Record<string, unknown>;
+  try {
+    json = (await res.json()) as Record<string, unknown>;
+  } catch {
+    throw new Error("飞书响应不是合法 JSON");
+  }
+  if (typeof json.code !== "number" || json.code !== 0) {
+    const statusCode = json.code ?? json.StatusCode;
+    if (statusCode === 0) return;
+    const bizMsg = typeof json.msg === "string"
+      ? json.msg.replace(/https?:\/\/\S+/g, "[REDACTED]")
+      : typeof json.StatusMessage === "string"
+        ? json.StatusMessage.replace(/https?:\/\/\S+/g, "[REDACTED]")
+        : "未知业务错误";
+    throw new Error(`飞书业务错误 ${statusCode ?? "unknown"}: ${bizMsg}`);
+  }
+}
+
 const SENDERS: Record<AlertChannel, (title: string, body: string) => Promise<void>> = {
   telegram: sendTelegram,
   email: sendEmail,
   webhook: sendWebhook,
+  feishu: sendFeishu,
 };
 
 /** 向已配置渠道发送告警。每个渠道独立去重、记录与退避，单渠道成功不会遮蔽其他渠道失败。 */

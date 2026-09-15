@@ -12,6 +12,8 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 - Telegram：同时设置 `ALERT_TELEGRAM_BOT_TOKEN` 和 `ALERT_TELEGRAM_CHAT_ID`。
 - 邮件：至少设置 `ALERT_SMTP_HOST` 以及 `ALERT_SMTP_TO`；未设置收件人时会回退到 `ALERT_SMTP_USER`。
 - Webhook：设置 HTTP(S) `ALERT_WEBHOOK_URL`；推荐同时设置强随机 `ALERT_WEBHOOK_SECRET`。
+- 飞书：设置 `ALERT_FEISHU_WEBHOOK_URL`（飞书群自定义机器人的 Webhook 地址）；推荐同时设置
+  `ALERT_FEISHU_SECRET` 启用签名校验。Webhook 地址本身包含凭据，请与签名密钥同等保密。
 
 管理员登录后可打开 `/alerts` 查看配置是否完整，并对单个可用渠道发送测试通知。接口只返回
 “已配置/可用”状态，不会返回任何令牌、密码、地址或收件人。
@@ -60,3 +62,39 @@ const expected = createHmac("sha256", secret)
   .digest("hex");
 const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.from(expected, "hex"));
 ```
+
+## 飞书群自定义机器人
+
+飞书渠道使用飞书群自定义机器人 Webhook，不需要创建飞书企业自建应用。
+
+### 配置
+
+在 `.env` 中设置：
+
+- `ALERT_FEISHU_WEBHOOK_URL`：飞书群自定义机器人的 Webhook 地址（格式为
+  `https://open.feishu.cn/open-apis/bot/v2/hook/<token>`）。地址本身包含凭据，请勿泄露。
+- `ALERT_FEISHU_SECRET`（可选）：在飞书机器人安全设置中启用"签名校验"后生成的密钥。
+
+### 消息格式
+
+发送的消息使用飞书消息卡片（`msg_type: "interactive"`），包含红色标题栏、告警正文和底部时间标注。
+
+### 签名
+
+设置 `ALERT_FEISHU_SECRET` 后，请求 JSON 中会携带 `timestamp` 和 `sign` 字段。签名算法
+严格遵循飞书开放平台规范：
+
+1. 签名字符串 = `timestamp + "\n" + secret`
+2. 以该字符串作为 HMAC-SHA256 密钥，对空字符串签名
+3. 对签名结果进行 Base64 编码
+
+### 成功判定
+
+除检查 HTTP 状态码外，还会解析飞书 JSON 业务响应。以下情况均视为发送失败：
+
+- HTTP 状态码非 200
+- HTTP 200 但 `code` 非 0（如 `19021` 签名失败、`19001` 地址无效）
+- 响应不是合法 JSON
+- 请求超时（10 秒）或网络错误
+
+错误摘要保存在发送记录中，但不含 Webhook 地址或密钥。

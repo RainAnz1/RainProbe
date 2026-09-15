@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { Badge, Card } from "@/components/ui";
 
-type ChannelId = "telegram" | "email" | "webhook";
+type ChannelId = "telegram" | "email" | "webhook" | "feishu";
 
 interface ChannelStatus {
   id: ChannelId;
@@ -99,7 +99,7 @@ export function AlertManager() {
         {!data ? (
           <p className="text-sm text-zinc-500">正在读取告警配置…</p>
         ) : (
-          <div className="grid gap-3 md:grid-cols-3">
+          <div className="grid gap-3 md:grid-cols-2 lg:grid-cols-4">
             {data.channels.map((channel) => (
               <div key={channel.id} className="rounded-lg border border-zinc-800 bg-zinc-950/40 p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -110,7 +110,7 @@ export function AlertManager() {
                 </div>
                 <p className="mt-2 min-h-10 text-xs leading-5 text-zinc-500">
                   {channel.detail}
-                  {channel.id === "webhook" && channel.ready ? ` · ${channel.signed ? "已启用签名" : "未启用签名"}` : ""}
+                  {(channel.id === "webhook" || channel.id === "feishu") && channel.ready ? ` · ${channel.signed ? "已启用签名" : "未启用签名"}` : ""}
                 </p>
                 <button
                   type="button"
