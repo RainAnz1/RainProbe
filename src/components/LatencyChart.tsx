@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useChartTheme } from "@/lib/chart-theme";
 import { formatDateTime, formatUptime } from "@/lib/format";
 
 type SeriesPoint = { ts: number; latencyMs: number | null; okCount: number; failCount: number };
@@ -17,6 +18,7 @@ export function LatencyChart({ targetId }: { targetId: number }) {
   const [range, setRange] = useState("24h");
   const [data, setData] = useState<ApiData | null>(null);
   const [loading, setLoading] = useState(true);
+  const chart = useChartTheme();
 
   useEffect(() => {
     let active = true;
@@ -88,11 +90,11 @@ export function LatencyChart({ targetId }: { targetId: number }) {
             <AreaChart data={series} margin={{ top: 5, right: 8, bottom: 0, left: 0 }}>
               <defs>
                 <linearGradient id="latencyFill" x1="0" y1="0" x2="0" y2="1">
-                  <stop offset="0%" stopColor="#34d399" stopOpacity={0.35} />
-                  <stop offset="100%" stopColor="#34d399" stopOpacity={0} />
+                  <stop offset="0%" stopColor={chart.series[0]} stopOpacity={0.35} />
+                  <stop offset="100%" stopColor={chart.series[0]} stopOpacity={0} />
                 </linearGradient>
               </defs>
-              <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke={chart.grid} strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="ts"
                 type="number"
@@ -105,13 +107,13 @@ export function LatencyChart({ targetId }: { targetId: number }) {
                     hour12: false,
                   })
                 }
-                stroke="#52525b"
+                stroke={chart.axis}
                 tick={{ fontSize: 11 }}
                 tickLine={false}
                 minTickGap={48}
               />
               <YAxis
-                stroke="#52525b"
+                stroke={chart.axis}
                 tick={{ fontSize: 11 }}
                 tickLine={false}
                 axisLine={false}
@@ -120,8 +122,8 @@ export function LatencyChart({ targetId }: { targetId: number }) {
               />
               <Tooltip
                 contentStyle={{
-                  background: "#18181b",
-                  border: "1px solid #3f3f46",
+                  background: chart.tooltipBg,
+                  border: `1px solid ${chart.tooltipBorder}`,
                   borderRadius: 8,
                   fontSize: 12,
                 }}
@@ -131,7 +133,7 @@ export function LatencyChart({ targetId }: { targetId: number }) {
               <Area
                 type="monotone"
                 dataKey="latencyMs"
-                stroke="#34d399"
+                stroke={chart.series[0]}
                 strokeWidth={1.5}
                 fill="url(#latencyFill)"
                 connectNulls={false}

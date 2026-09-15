@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { AuthNav } from "@/components/AuthNav";
+import { ThemeToggle } from "@/components/ThemeToggle";
 
 /** 管理界面布局：顶部导航、内容区和页脚。公开状态页不使用该布局。 */
 export default function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
@@ -9,10 +10,12 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
         <div className="mx-auto flex min-h-14 max-w-6xl flex-wrap items-center gap-x-6 gap-y-2 px-4 py-2">
           <Link href="/" className="flex items-center gap-2 text-sm font-semibold tracking-wide">
             <svg width="20" height="20" viewBox="0 0 64 64" aria-hidden="true">
-              <rect width="64" height="64" rx="14" fill="#18181b" />
+              {/* 用 Tailwind 的 fill/stroke 工具类而不是写死十六进制：它们同样走
+                  色阶 CSS 变量，浅色主题下才不会变成白底上的白方块。 */}
+              <rect width="64" height="64" rx="14" className="fill-zinc-800" />
               <path
                 d="M10 34h10l6-14 10 24 6-10h12"
-                stroke="#34d399"
+                className="stroke-emerald-400"
                 strokeWidth="5"
                 fill="none"
                 strokeLinecap="round"
@@ -44,7 +47,10 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
               状态页 ↗
             </a>
           </nav>
-          <AuthNav />
+          <div className="ml-auto flex items-center gap-2">
+            <ThemeToggle />
+            <AuthNav />
+          </div>
         </div>
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>

@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { OverallBanner, UptimeBars } from "@/components/StatusPageParts";
+import { ThemeToggle } from "@/components/ThemeToggle";
 import { ANNOUNCEMENT_SEVERITY_LABEL, type AnnouncementSeverity } from "@/lib/announcements";
 import { formatDateTime, formatDuration, formatUptime } from "@/lib/format";
 import type { TargetStatus } from "@/lib/queries";
@@ -55,7 +56,11 @@ export default function StatusPage() {
       <AutoRefresh seconds={60} />
 
       <header className="mb-6">
-        <h1 className="text-2xl font-semibold text-zinc-100">{config.title}</h1>
+        <div className="flex items-start justify-between gap-4">
+          <h1 className="text-2xl font-semibold text-zinc-100">{config.title}</h1>
+          {/* 状态页不在 (dashboard) 分组里，没有导航栏，主题按钮要单独挂一次。 */}
+          <ThemeToggle />
+        </div>
         {config.description ? (
           <p className="mt-2 text-sm text-zinc-400">{config.description}</p>
         ) : null}

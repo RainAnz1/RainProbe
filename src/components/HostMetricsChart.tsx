@@ -10,6 +10,7 @@ import {
   XAxis,
   YAxis,
 } from "recharts";
+import { type ChartTheme, useChartTheme } from "@/lib/chart-theme";
 import { formatBytesPerSec, formatDateTime } from "@/lib/format";
 
 export interface HostMetricBucketPoint {
@@ -33,19 +34,25 @@ const RANGES: Array<{ value: string; label: string }> = [
   { value: "7d", label: "7 天" },
 ];
 
-const AXIS = {
-  stroke: "#52525b",
-  tick: { fontSize: 11 },
-  tickLine: false,
-  axisLine: false,
-} as const;
+// 坐标轴和提示框的样式跟着主题走，所以由 `useChartTheme()` 的返回值现算，
+// 不能再是模块级常量——模块级的值只会在首次加载时求值一次，切换主题不会更新。
+function axisProps(chart: ChartTheme) {
+  return {
+    stroke: chart.axis,
+    tick: { fontSize: 11 },
+    tickLine: false,
+    axisLine: false,
+  } as const;
+}
 
-const TOOLTIP_STYLE = {
-  background: "#18181b",
-  border: "1px solid #3f3f46",
-  borderRadius: 8,
-  fontSize: 12,
-} as const;
+function tooltipStyle(chart: ChartTheme) {
+  return {
+    background: chart.tooltipBg,
+    border: `1px solid ${chart.tooltipBorder}`,
+    borderRadius: 8,
+    fontSize: 12,
+  } as const;
+}
 
 function timeTick(ts: number): string {
   return new Date(ts * 1000).toLocaleTimeString("zh-CN", {
@@ -89,6 +96,9 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
   const [range, setRange] = useState("24h");
   const [data, setData] = useState<ApiData | null>(null);
   const [loading, setLoading] = useState(true);
+  const chart = useChartTheme();
+  const AXIS = axisProps(chart);
+  const TOOLTIP_STYLE = tooltipStyle(chart);
 
   useEffect(() => {
     let active = true;
@@ -160,7 +170,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
         <div className="space-y-5">
           <Panel title="CPU 与内存使用率" hint="曲线断开表示该时段无数据" hasData={hasUsage}>
             <LineChart data={series} margin={{ top: 5, right: 8, bottom: 0, left: 0 }}>
-              <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke={chart.grid} strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="ts"
                 type="number"
@@ -181,7 +191,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
                 type="monotone"
                 dataKey="cpuPct"
                 name="CPU"
-                stroke="#34d399"
+                stroke={chart.series[0]}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls={false}
@@ -191,7 +201,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
                 type="monotone"
                 dataKey="cpuPctMax"
                 name="CPU 峰值"
-                stroke="#34d399"
+                stroke={chart.series[0]}
                 strokeWidth={1}
                 strokeDasharray="3 3"
                 dot={false}
@@ -202,7 +212,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
                 type="monotone"
                 dataKey="memUsedPct"
                 name="内存"
-                stroke="#60a5fa"
+                stroke={chart.series[1]}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls={false}
@@ -213,7 +223,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
 
           <Panel title="1 分钟平均负载" hasData={hasLoad}>
             <LineChart data={series} margin={{ top: 5, right: 8, bottom: 0, left: 0 }}>
-              <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke={chart.grid} strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="ts"
                 type="number"
@@ -233,7 +243,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
                 type="monotone"
                 dataKey="load1"
                 name="负载"
-                stroke="#fbbf24"
+                stroke={chart.series[2]}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls={false}
@@ -244,7 +254,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
 
           <Panel title="网络吞吐" hasData={hasNet}>
             <LineChart data={series} margin={{ top: 5, right: 8, bottom: 0, left: 0 }}>
-              <CartesianGrid stroke="#27272a" strokeDasharray="3 3" vertical={false} />
+              <CartesianGrid stroke={chart.grid} strokeDasharray="3 3" vertical={false} />
               <XAxis
                 dataKey="ts"
                 type="number"
@@ -264,7 +274,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
                 type="monotone"
                 dataKey="netRxBytesPerSec"
                 name="下行"
-                stroke="#34d399"
+                stroke={chart.series[0]}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls={false}
@@ -274,7 +284,7 @@ export function HostMetricsChart({ nodeId }: { nodeId: string }) {
                 type="monotone"
                 dataKey="netTxBytesPerSec"
                 name="上行"
-                stroke="#a78bfa"
+                stroke={chart.series[3]}
                 strokeWidth={1.5}
                 dot={false}
                 connectNulls={false}

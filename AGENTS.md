@@ -56,6 +56,11 @@
   不做批量）。读取走 `GET /api/nodes/:id/metrics`，展示在 `/nodes` 列表摘要和
   `/nodes/<id>` 详情页。采集器 `src/lib/host/metrics.ts` 只用 Node 内置模块，
   净化逻辑在 `src/lib/host/ingest.ts`。契约见 `docs/host-metrics.md`。
+- 深色 / 浅色主题切换已完成：两套配色以 CSS 变量形式并存于 `src/app/globals.css`，
+  `tailwind.config.ts` 把五套色阶指向这些变量，因此组件类名两套主题通用。当前选择写在
+  `<html data-theme>`，由根布局 `<head>` 里的同步内联脚本（`src/lib/theme.ts` 的
+  `THEME_INIT_SCRIPT`）在首次绘制前落位以消除闪烁，`ThemeToggle` 和 `useChartTheme()`
+  都把这个属性当外部 store 订阅，不另存一份 React state。
 
 ## 开发约束
 
@@ -106,6 +111,13 @@
   **不能返回 4xx**——agent 的 `safeRun` 会把抛出当成传输失败做 30s→300s 退避，
   连带拖住同一循环里的探测和 GFW 定时器。主机指标数据任何情况下都不得进入
   `/status` 或 `/api/status`。
+- **颜色只能用 Tailwind 色阶类名，不能写死十六进制。** 深浅两套主题靠
+  `tailwind.config.ts` 把 `zinc/emerald/red/amber/sky` 指向 `globals.css` 里的 CSS 变量实现，
+  所以组件照常写 `bg-zinc-900`、`text-zinc-500`，**不需要也不应该写 `dark:` 变体**。
+  新用一档色阶时必须在 `:root` 和 `:root[data-theme="light"]` 两个块同时补变量——
+  缺一个不会报错，只会让该类名静默失效，`tests/theme.test.ts` 守着这条。
+  图表等只吃颜色字符串的场景走 `--chart-*` 变量和 `useChartTheme()`，
+  SVG 用 `fill-*` / `stroke-*` 工具类，都不要写死颜色值。
 - 新功能需要同步更新 README、API/部署文档和相关测试。
 
 ## 必须执行的验证
