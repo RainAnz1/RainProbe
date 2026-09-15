@@ -15,6 +15,7 @@
 - **被墙检测（实验）**：TCP/HTTP/ICMP 全部超时启发式判定「疑似被墙」，连续 3 次才升级为事件
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
 - **多探测节点**：内置 worker 自动作为 `__local__` 节点，可另行注册国内/海外 Agent 节点交叉验证；宕机需全部活跃节点同时失败才开启事件，被墙判定升级为跨区域确认
+- **主机资源监控**：节点每分钟自报 CPU、内存、磁盘、负载、网络吞吐与进程 Top（仅进程名，不采集命令行参数），内置节点零配置即有数据；没有增量基线时记 `null` 而非 0，图上断线而不是画成「机器很闲」
 - **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默、一次性维护窗口和持续故障分级升级通知，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试；另提供结构化通知出口供外部机器人推送或拉取
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
 - **公开状态页**：`/status` 对外展示勾选公开的目标，含整体横幅、最近 30 天逐日可用率条和维护公告；只输出对外名称、状态和可用率，不暴露主机、端口或错误详情
@@ -73,11 +74,34 @@ npx tsx agent/index.ts
 ```
 
 Agent 环境变量：`AGENT_PROBE_INTERVAL`（默认 300 秒）、`AGENT_GFW_INTERVAL`（默认 1800 秒）、
-`AGENT_TASK_REFRESH_INTERVAL`（默认 900 秒）、`AGENT_CONCURRENCY`（默认 8）。
+`AGENT_TASK_REFRESH_INTERVAL`（默认 900 秒）、`AGENT_CONCURRENCY`（默认 8）、
+`AGENT_HOST_METRICS`（默认 `true`）、`AGENT_HOST_METRICS_INTERVAL`（默认 60 秒）。
 
 判定规则：宕机事件需所有活跃节点同时失败才开启、任一节点恢复即关闭；
 国内节点全部超时且海外节点可达时，被墙判定为「确认被墙」。
 节点静默超过 600 秒即退出事件裁决，不会阻塞事件关闭。
+
+### 主机资源监控（V2）
+
+内置 worker 每分钟采集一次本机的 CPU、内存、磁盘、负载、网络吞吐和进程 Top，**无需任何配置**；
+远程节点由 Agent 按相同口径上报。数据在 `/nodes` 列表显示一行摘要，完整明细和 24 小时 / 7 天
+曲线在 `/nodes/<节点 ID>` 详情页。
+
+三条硬约束：进程只记 `/proc/<pid>/comm` 的名字，**绝不采集命令行参数与环境变量**；
+CPU 与网速缺少增量基线时一律记 `null` 而不是 0；上报数据全部不可信，`ts` 恒用服务端时间、
+聚合值服务端重算、按 key 白名单重建对象。
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `HOST_METRICS_PROC_ROOT` | `/proc` | procfs 挂载点；容器里指向宿主机 procfs 才能看到真实进程 |
+| `HOST_METRICS_ROOT_FS` | `/` | 磁盘统计根前缀；容器里指向宿主机根文件系统才能看到真实磁盘 |
+| `HOST_METRICS_DISK_MOUNTS` | 自动发现 | 逗号分隔的挂载点白名单 |
+| `HOST_METRICS_NET_IFACES` | 自动发现 | 逗号分隔的网卡白名单 |
+| `HOST_METRICS_TOP_PROCESSES` | `5` | 记录的进程数，`0` 表示不采集进程，上限 10 |
+
+Docker 下 CPU/内存/负载/网络开箱即用就是宿主机数值，但**磁盘和进程列表默认看到的是容器自己的**，
+需要挂载 `/proc:/hostproc:ro` 和 `/:/hostfs:ro`（`docker-compose.yml` 里有注释掉的示例）。
+数据保留 14 天，约 16 MB/节点。详见 [主机资源监控文档](docs/host-metrics.md)。
 
 ## 访问控制与告警配置
 
@@ -133,7 +157,8 @@ npm run typecheck && npm run lint
 | SSL 检查 | 每日 04:00 | 读取证书链，记录签发者/有效期，分级告警 |
 | 被墙检测 | 每 30 分钟 | TCP 80/443 + HTTP + ICMP，全部超时计 1 次，连续 3 次判疑似被墙 |
 | 亚太节点延迟 | 每 6 小时 | check-host.net 亚太观察点 ping，失败静默跳过 |
-| 数据清理 | 每小时 | 按保留策略清理：探测原始数据 30 天、事件 90 天、GFW/节点 180 天、SSL 快照 1 年、告警与通知事件流 90 天；连续 30 天未上报的远程节点自动停用 |
+| 主机指标 | 每分钟 | 采集本机 CPU、内存、磁盘、负载、网络与进程 Top，写入 `__local__` 节点 |
+| 数据清理 | 每小时 | 按保留策略清理：探测原始数据 30 天、主机指标 14 天、事件 90 天、GFW/节点 180 天、SSL 快照 1 年、告警与通知事件流 90 天；连续 30 天未上报的远程节点自动停用 |
 | SQLite 备份 | 每日 03:00 | 在线生成一致性快照，立即校验，默认保留最近 14 份 |
 
 ## API 概览
@@ -172,14 +197,16 @@ GET    /api/targets/:id/ssl                     证书历史
 GET    /api/targets/:id/incidents               事件列表
 GET    /api/targets/:id/routes                  三网记录
 GET    /api/integrations/notifications          外部机器人拉取结构化通知（独立 Bearer 令牌）
-GET    /api/agent/nodes                         探测节点列表（含在线状态）
+GET    /api/agent/nodes                         探测节点列表（含在线状态与主机指标摘要）
 POST   /api/agent/register                      注册探测节点，返回一次性 Token（需管理授权）
 PATCH  /api/agent/nodes/:id                     编辑节点名称/区域/运营商/启用状态（需管理授权）
 DELETE /api/agent/nodes/:id                     删除节点，内置节点不可删除（需管理授权）
 POST   /api/agent/nodes/:id/rotate-token        轮换节点 Token（需管理授权）
+GET    /api/nodes/:id/metrics?range=24h|7d|30d  节点主机资源序列（分桶）与最新快照
 GET    /api/agent/tasks                         Agent 领取探测任务（Agent Bearer Token）
 POST   /api/agent/results                       Agent 批量上报探测结果（Agent Bearer Token）
 POST   /api/agent/gfw-results                   Agent 批量上报被墙检测结果（Agent Bearer Token）
+POST   /api/agent/host-metrics                  Agent 上报一条主机指标样本（Agent Bearer Token）
 ```
 
 ## 文档
@@ -191,4 +218,5 @@ POST   /api/agent/gfw-results                   Agent 批量上报被墙检测�
 - 🔔 [告警渠道与 Webhook 签名](docs/alerts.md) — 渠道配置、测试通知、失败重试与签名校验
 - 🤝 [外部通知机器人对接](docs/integrations.md) — 结构化通知载荷契约、推送签名、拉取游标与接收端实现建议
 - 📢 [公开状态页](docs/status-page.md) — 公开范围与泄露边界、目标公开方式、维护公告与配置项
+- 🖥️ [主机资源监控](docs/host-metrics.md) — 采集口径、可空契约、安全保证、Docker 注意事项与容量估算
 - 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

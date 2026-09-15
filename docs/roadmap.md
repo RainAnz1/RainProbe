@@ -123,10 +123,29 @@ Dashboard 能按节点对比延迟和可达性。
   按 `notification_outbox` 自增 id 作游标，独立 `ALERT_BOT_PULL_TOKEN` 鉴权）两种方式，
   载荷一致并带幂等键，便于独立的飞书/其他机器人项目接入。平台内置的告警渠道管理页面
   已删除，接口与四个发送器保留。详见 [integrations.md](integrations.md)。
-- 被监控服务器 Agent：CPU、内存、磁盘、负载、网络与进程状态。
+- [x] 被监控服务器 Agent：CPU、内存、磁盘、负载、网络与进程状态。本轮交付**采集 + 存储 + 展示**，
+  阈值告警未实现（见下条）。`host_metrics` 表（迁移 v12）保存 25 个标量列 + 磁盘/网卡/进程三个
+  JSON 列；内置 worker 每分钟采集 `__local__` 节点，**零配置即有数据**，远程节点由 Agent 经
+  `POST /api/agent/host-metrics` 上报（一次一条样本，服务端时间纪律不允许批量）。
+  展示在 `/nodes` 列表摘要和 `/nodes/<id>` 详情页（24 小时 / 7 天曲线、磁盘/网卡/进程明细）。
+  保留期 14 天，约 16 MB/节点。详见 [host-metrics.md](host-metrics.md)。
+- 主机指标阈值告警：磁盘/内存/负载持续超限时通知。需要一张独立的告警状态表记录
+  「已通知过、未恢复」——不能复用 `incidents`，后者是 target-scoped 而主机指标是 node-scoped。
 - Status Page 后续：订阅（邮件/Webhook 通知公开事件）与 SLA 报表。
 - 目标多标签、搜索、批量操作和导入导出。
 - PostgreSQL 可选后端与横向扩展方案。
+
+主机指标验收标准：内置节点不做任何配置即在 2~3 分钟内产生多行数据；第一行 `cpu_pct` 允许为
+NULL，**第二行起必须是数字**（验证增量基线与模块级单例都正确）；`top_procs_json` 只含
+`pid/name/cpuPct/rssBytes` 四个 key，不含任何命令行内容；`agentTs` 偏移 400 秒的上报返回
+200 + `reason:"clock_skew"` 且不落库；带 `cmdline` 字段的上报入库后该字段不存在；
+主机指标不出现在 `/status` 与 `/api/status` 的任何载荷里。
+
+> ⚠️ **升级说明：迁移 v12 是单向的。** `runMigrations()` 发现库版本高于程序支持版本时会抛
+> 「数据库结构版本 N 高于应用支持的 M，拒绝降级启动」，因此**回滚到 v11 及更早的镜像会让
+> web 和 worker 全部崩溃循环**。回退路径不是换镜像，而是按
+> [backup-restore.md](backup-restore.md) 从升级前的备份恢复数据库。
+> 部署前务必先 `npm run db:backup` 并 `npm run db:verify` 校验完整性。
 
 Status Page 验收标准：新目标默认不公开，历史数据库迁移后所有目标保持不公开；
 关闭 `STATUS_PAGE_ENABLED` 时 `/status` 返回 404、`/api/status` 返回 404；

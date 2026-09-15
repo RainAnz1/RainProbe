@@ -50,6 +50,12 @@
   推送走第 5 个渠道 `bot`（`ALERT_BOT_URL`），拉取走
   `GET /api/integrations/notifications`（`ALERT_BOT_PULL_TOKEN`）。契约见 `docs/integrations.md`。
 - `docs/roadmap.md` 是后续开发优先级和验收标准的唯一主路线图。
+- V2 主机资源监控已完成（采集 + 展示，阈值告警尚未实现）：`host_metrics` 表（迁移 v12）保存
+  CPU、内存、磁盘、负载、网络吞吐与进程 Top。内置 worker 每分钟采集 `__local__` 节点，
+  **零配置即有数据**；远程节点由 Agent 经 `POST /api/agent/host-metrics` 上报（一次一条样本，
+  不做批量）。读取走 `GET /api/nodes/:id/metrics`，展示在 `/nodes` 列表摘要和
+  `/nodes/<id>` 详情页。采集器 `src/lib/host/metrics.ts` 只用 Node 内置模块，
+  净化逻辑在 `src/lib/host/ingest.ts`。契约见 `docs/host-metrics.md`。
 
 ## 开发约束
 
@@ -83,6 +89,23 @@
   并同步更新 `docs/integrations.md`。`id` 字段必须始终等于告警去重键，外部消费方依赖它做幂等。
 - 新增 `sendTargetAlert` 调用点时必须同时提供 `event` 元数据，否则该通知不会进入对外事件流，
   外部机器人会静默漏掉这类告警。
+- **主机指标只记进程名，绝不采集命令行。** 进程名只能取 `/proc/<pid>/comm`，任何情况下都不得
+  读取 `/proc/<pid>/cmdline`、`/proc/<pid>/environ` 或启动参数——命令行里经常带
+  `--password=`、`--token=` 和数据库 DSN。服务端入库必须按 key 白名单**重建**对象
+  （`pid/name/cpuPct/rssBytes`），不能把 agent 发来的进程对象原样序列化。
+  `tests/host-metrics.test.ts` 有一条扫描 `metrics.ts` 源码的 `/cmdline/i` 断言守着这条，
+  不得为了「排查方便」放宽。
+- **主机指标里 `null` 永远不能变成 `0`。** CPU 使用率和网络速率是两次采样的增量；首次采样、
+  计数器回绕、采样间隔 ≤ 0 或 > 600 秒时必须是 `null`。写 `0` 会让「没有数据」在图上和
+  「机器很闲」长得一样。这条要在采集器、`sanitizeHostMetricsSample()`、
+  `bucketHostMetricSeries()` 和图表的 `connectNulls={false}` 四层同时守住，
+  任何一层用 `Number(x) || 0` 都会破坏它。
+- **主机指标上报一律不可信。** `ts` 恒为服务端时间（`agentTs` 只用于比较偏移，偏移 > 300 秒
+  拒收）；`mem_used_pct` / `disk_max_used_pct` 等聚合值必须由净化后的输入服务端重算，
+  丢弃 agent 给的值；所有数值经有限性与范围校验。业务性拒收返回 200 + `reason`，
+  **不能返回 4xx**——agent 的 `safeRun` 会把抛出当成传输失败做 30s→300s 退避，
+  连带拖住同一循环里的探测和 GFW 定时器。主机指标数据任何情况下都不得进入
+  `/status` 或 `/api/status`。
 - 新功能需要同步更新 README、API/部署文档和相关测试。
 
 ## 必须执行的验证
@@ -103,6 +126,6 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. 服务器资源监控 Agent（CPU/内存/磁盘/负载）、Status Page 订阅与 SLA 报表。
+1. 主机指标阈值告警（磁盘/内存/负载持续超限通知）、Status Page 订阅与 SLA 报表。
 
 更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。
