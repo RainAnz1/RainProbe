@@ -31,20 +31,17 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
             <Link href="/alerts" className="hover:text-zinc-100">
               告警
             </Link>
-            <Link href="/announcements" className="hover:text-zinc-100">
-              公告
-            </Link>
             <Link href="/tags" className="hover:text-zinc-100">
               标签管理
+            </Link>
+            <Link href="/nodes" className="hover:text-zinc-100">
+              探测节点
             </Link>
             <Link href="/backups" className="hover:text-zinc-100">
               备份
             </Link>
             <Link href="/system" className="hover:text-zinc-100">
               系统
-            </Link>
-            <Link href="/security" className="hover:text-zinc-100">
-              安全
             </Link>
             <a href="/status" target="_blank" rel="noopener" className="hover:text-zinc-100">
               状态页 ↗

@@ -7,7 +7,12 @@ import { LatencyChart } from "@/components/LatencyChart";
 import { Badge, Card, StatusBadge } from "@/components/ui";
 import { db, schema, sqlite } from "@/lib/db";
 import { formatDateTime, formatLatency } from "@/lib/format";
-import { DOWN_THRESHOLD, getTargetById, statusFromRecentProbes } from "@/lib/queries";
+import {
+  DOWN_THRESHOLD,
+  getNodeProbeComparison,
+  getTargetById,
+  statusFromRecentProbes,
+} from "@/lib/queries";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { GFW_VERDICT_LABEL, type GfwItem, type GfwVerdict } from "@/lib/probes/classify";
 import {
@@ -56,6 +61,8 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
   const target = getTargetById(id);
   if (!target) notFound();
   const { now } = sqlite.prepare("SELECT unixepoch() AS now").get() as { now: number };
+  const nodeComparison = getNodeProbeComparison(id);
+  const gfwNodeRows = nodeComparison.filter((c) => c.gfwVerdict !== null);
 
   const recent = db
     .select()
@@ -320,6 +327,65 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         </Card>
 
         <Card
+          title="探测节点对比"
+          extra={
+            <span className="text-xs text-zinc-500">
+              {nodeComparison.length} 个活跃节点 · 最近 10 次
+            </span>
+          }
+        >
+          {nodeComparison.length === 0 ? (
+            <p className="text-sm text-zinc-500">
+              暂无节点数据。内置节点会随 worker 自动上报；如需多地域对比，请前往{" "}
+              <Link className="text-sky-400" href="/nodes">
+                探测节点
+              </Link>{" "}
+              注册远程节点。
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {nodeComparison.map((c) => (
+                <li key={c.node.id} className="flex items-center justify-between gap-4 text-sm">
+                  <span className="min-w-0">
+                    <Badge tone={c.node.region === "cn" ? "amber" : c.node.region === "overseas" ? "sky" : "zinc"}>
+                      {c.node.region === "cn" ? "国内" : c.node.region === "overseas" ? "海外" : "未分类"}
+                    </Badge>
+                    <span className="ml-2 text-zinc-200">{c.node.name}</span>
+                    {c.node.isp ? (
+                      <span className="ml-2 text-xs text-zinc-600">{c.node.isp}</span>
+                    ) : null}
+                  </span>
+                  <span className="flex shrink-0 items-center gap-3">
+                    <span
+                      className={`font-mono ${
+                        c.successRate !== null && c.successRate >= 99
+                          ? "text-emerald-400"
+                          : c.successRate !== null && c.successRate >= 90
+                            ? "text-amber-400"
+                            : "text-red-400"
+                      }`}
+                    >
+                      {c.successRate}%
+                    </span>
+                    <span className={`font-mono ${c.lastOk ? "text-zinc-200" : "text-red-400"}`}>
+                      {c.avgLatencyMs !== null ? formatLatency(c.avgLatencyMs) : "—"}
+                    </span>
+                    <span className="text-xs text-zinc-600">
+                      {c.lastTs !== null ? formatDateTime(c.lastTs) : "—"}
+                    </span>
+                  </span>
+                </li>
+              ))}
+            </ul>
+          )}
+          {nodeComparison.length > 1 ? (
+            <p className="mt-3 text-xs leading-relaxed text-zinc-500">
+              宕机事件需所有活跃节点同时判定失败才会开启，任一节点恢复即可关闭，避免单点网络抖动误报。
+            </p>
+          ) : null}
+        </Card>
+
+        <Card
           title="被墙检测（实验）"
           extra={
             lastGfw ? (
@@ -338,7 +404,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                   tone={
                     gfwVerdict === "ok"
                       ? "emerald"
-                      : gfwVerdict === "suspected_blocked"
+                      : gfwVerdict === "suspected_blocked" || gfwVerdict === "confirmed_blocked"
                         ? "red"
                         : "amber"
                   }
@@ -346,8 +412,35 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                   {GFW_VERDICT_LABEL[gfwVerdict] ?? gfwVerdict}
                 </Badge>
               </div>
+              {gfwNodeRows.length > 1 ? (
+                <ul className="mb-3 space-y-1 text-xs">
+                  {gfwNodeRows.map((c) => (
+                    <li key={c.node.id} className="flex items-center justify-between gap-4">
+                      <span className="text-zinc-400">
+                        {c.node.region === "cn" ? "国内" : c.node.region === "overseas" ? "海外" : "未分类"}
+                        <span className="ml-2 text-zinc-300">{c.node.name}</span>
+                      </span>
+                      <span
+                        className={
+                          c.gfwVerdict === "ok"
+                            ? "text-emerald-400"
+                            : c.gfwVerdict === "suspected_blocked" ||
+                                c.gfwVerdict === "confirmed_blocked"
+                              ? "text-red-400"
+                              : "text-amber-400"
+                        }
+                      >
+                        {GFW_VERDICT_LABEL[c.gfwVerdict as GfwVerdict] ?? c.gfwVerdict}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
               <p className="text-xs leading-relaxed text-zinc-500">
-                单探测点启发式判定：「疑似被墙」也可能是服务器宕机，需国内探测点确认（V1.5）。
+                {gfwNodeRows.length > 1
+                  ? "跨区域判定：国内节点全部超时且海外节点可达时判为「确认被墙」；两端都不可达则判为「服务无响应」。"
+                  : "单探测点启发式判定：「疑似被墙」也可能是服务器宕机，注册国内探测节点后可自动确认。"}
+                {" "}
                 本检测固定探测 80/443 与 ICMP，不使用目标配置的端口；若对端以 RST 方式阻断，会被判为「服务无响应」。
               </p>
               {evidence.length > 0 ? (

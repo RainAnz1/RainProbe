@@ -1,4 +1,6 @@
 import cron from "node-cron";
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/lib/db";
 import { runGfwCycle } from "@/lib/jobs/gfw";
 import { ensureInitialBackup, runBackupCycle } from "@/lib/jobs/backup";
 import { runMaintenance } from "@/lib/jobs/maintenance";
@@ -40,6 +42,11 @@ async function runJob(name: JobName, fn: () => unknown): Promise<void> {
 function heartbeat(): void {
   try {
     recordServiceHeartbeat("worker", { pid: process.pid, state: "running" });
+    const now = Math.floor(Date.now() / 1000);
+    db.update(schema.probeNodes)
+      .set({ lastSeenAt: now })
+      .where(eq(schema.probeNodes.id, "__local__"))
+      .run();
   } catch (error) {
     console.error("[heartbeat] 写入失败:", error);
   }

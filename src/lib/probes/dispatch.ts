@@ -20,7 +20,7 @@ export function buildHttpProbeUrl(
   return `${scheme}://${hostPart}${isDefaultPort ? "" : `:${port}`}${path}`;
 }
 
-async function retryProbe(
+export async function retryProbe(
   probe: () => Promise<PingOutcome>,
   retries: number,
 ): Promise<PingOutcome> {

@@ -2,6 +2,7 @@ import type { Metadata } from "next";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, StatCard, type Tone } from "@/components/ui";
 import { formatDuration } from "@/lib/format";
+import { getProbeNodes } from "@/lib/queries";
 import { getRuntimeSnapshot } from "@/lib/runtime";
 
 export const metadata: Metadata = { title: "系统状态" };
@@ -30,6 +31,8 @@ const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
 
 export default function SystemPage() {
   const runtime = getRuntimeSnapshot();
+  const nodes = getProbeNodes();
+  const onlineNodes = nodes.filter((n) => n.isOnline).length;
   const storageTone: Tone =
     runtime.storage.status === "healthy"
       ? "emerald"
@@ -69,6 +72,35 @@ export default function SystemPage() {
           <div><div className="text-xs text-zinc-500">备份</div><div className="mt-1 font-mono">{runtime.storage.backupCount} 份 · {bytes(runtime.storage.backupBytes)}</div></div>
         </div>
         {runtime.storage.error ? <p className="mt-3 text-xs text-red-400">{runtime.storage.error}</p> : null}
+      </Card>
+
+      <Card
+        title="探测节点"
+        extra={
+          <Badge tone={onlineNodes > 0 ? "emerald" : "red"}>
+            {onlineNodes}/{nodes.length} 在线
+          </Badge>
+        }
+      >
+        <ul className="space-y-2 text-sm">
+          {nodes.map((n) => (
+            <li key={n.id} className="flex items-center justify-between gap-4">
+              <span className="flex min-w-0 items-center gap-2">
+                <span
+                  className={`inline-block h-2 w-2 shrink-0 rounded-full ${
+                    n.isOnline ? "bg-emerald-400" : "bg-zinc-600"
+                  }`}
+                />
+                <span className="truncate text-zinc-200">{n.name}</span>
+                {n.isBuiltin ? <Badge tone="zinc">内置</Badge> : null}
+              </span>
+              <span className="shrink-0 text-xs text-zinc-500">
+                {n.region === "cn" ? "国内" : n.region === "overseas" ? "海外" : "未分类"}
+                {n.isp ? ` · ${n.isp}` : ""}
+              </span>
+            </li>
+          ))}
+        </ul>
       </Card>
 
       <Card

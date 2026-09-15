@@ -164,6 +164,29 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
         .get(),
       "缺少公告表",
     );
+
+    // v10: 多探测节点
+    assert.ok(
+      sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'probe_nodes'")
+        .get(),
+      "缺少探测节点表",
+    );
+    const probeNodeColumns = new Set(
+      (sqlite.pragma("table_info(probe_nodes)") as Array<{ name: string }>).map((c) => c.name),
+    );
+    for (const name of ["id", "name", "region", "isp", "token_hash", "is_builtin", "enabled", "last_seen_at", "registered_at"]) {
+      assert.ok(probeNodeColumns.has(name), `探测节点表缺少列 ${name}`);
+    }
+    const builtinNode = sqlite.prepare("SELECT * FROM probe_nodes WHERE id = '__local__'").get() as Record<string, unknown>;
+    assert.ok(builtinNode, "缺少内置探测节点");
+    assert.equal(builtinNode.is_builtin, 1);
+    assert.equal(builtinNode.name, "本机节点");
+    assert.ok(probeColumns.some((c) => c.name === "node_id"), "probe_results 缺少 node_id 列");
+    const gfwColumns = sqlite.pragma("table_info(gfw_checks)") as Array<{ name: string }>;
+    assert.ok(gfwColumns.some((c) => c.name === "node_id"), "gfw_checks 缺少 node_id 列");
+    const legacyProbe = sqlite.prepare("SELECT node_id FROM probe_results LIMIT 0").columns();
+    assert.ok(legacyProbe.length > 0, "probe_results node_id 列查询失败");
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

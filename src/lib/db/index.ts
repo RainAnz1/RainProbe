@@ -21,3 +21,4 @@ export const db = drizzle(sqlite, { schema });
 export { schema };
 export type Target = typeof schema.targets.$inferSelect;
 export type NewTarget = typeof schema.targets.$inferInsert;
+export type ProbeNode = typeof schema.probeNodes.$inferSelect;

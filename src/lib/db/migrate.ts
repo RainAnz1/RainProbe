@@ -337,6 +337,44 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 10,
+    name: "multi_probe_nodes",
+    up: (sqlite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS probe_nodes (
+          id TEXT PRIMARY KEY,
+          name TEXT NOT NULL,
+          region TEXT NOT NULL DEFAULT '',
+          isp TEXT NOT NULL DEFAULT '',
+          token_hash TEXT NOT NULL,
+          is_builtin INTEGER NOT NULL DEFAULT 0,
+          enabled INTEGER NOT NULL DEFAULT 1,
+          last_seen_at INTEGER,
+          registered_at INTEGER NOT NULL,
+          ip_address TEXT NOT NULL DEFAULT '',
+          version TEXT NOT NULL DEFAULT ''
+        );
+      `);
+      addMissingColumns(sqlite, "probe_results", [
+        ["node_id", "TEXT NOT NULL DEFAULT '__local__'"],
+      ]);
+      addMissingColumns(sqlite, "gfw_checks", [
+        ["node_id", "TEXT NOT NULL DEFAULT '__local__'"],
+      ]);
+      sqlite.exec(`
+        CREATE INDEX IF NOT EXISTS idx_probe_target_node_ts
+          ON probe_results (target_id, node_id, ts);
+        CREATE INDEX IF NOT EXISTS idx_gfw_target_node_ts
+          ON gfw_checks (target_id, node_id, ts);
+      `);
+      const now = Math.floor(Date.now() / 1000);
+      sqlite.exec(`
+        INSERT OR IGNORE INTO probe_nodes (id, name, region, isp, token_hash, is_builtin, enabled, registered_at)
+        VALUES ('__local__', '本机节点', '', '', '', 1, 1, ${now});
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

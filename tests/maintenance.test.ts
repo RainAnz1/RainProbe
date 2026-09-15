@@ -97,3 +97,70 @@ test("runMaintenance: 清理过期数据，保留未恢复事件与近期数据"
   assert.equal(incidents[0].resolvedAt, null);
   assert.equal(db.select().from(schema.securityAuditLog).all().length, 1);
 });
+
+test("runMaintenance: 停用 30 天未上报的远程节点，保留内置节点和近期节点", () => {
+  const now = Math.floor(Date.now() / 1000);
+
+  db.insert(schema.probeNodes)
+    .values([
+      {
+        id: "stale",
+        name: "长期离线",
+        tokenHash: "h1",
+        isBuiltin: false,
+        enabled: true,
+        lastSeenAt: now - 31 * DAY,
+        registeredAt: now - 60 * DAY,
+      },
+      {
+        id: "never-seen",
+        name: "注册后从未上报",
+        tokenHash: "h2",
+        isBuiltin: false,
+        enabled: true,
+        lastSeenAt: null,
+        registeredAt: now - 60 * DAY,
+      },
+      {
+        id: "fresh-register",
+        name: "刚注册尚未上报",
+        tokenHash: "h3",
+        isBuiltin: false,
+        enabled: true,
+        lastSeenAt: null,
+        registeredAt: now - DAY,
+      },
+      {
+        id: "active",
+        name: "在线节点",
+        tokenHash: "h4",
+        isBuiltin: false,
+        enabled: true,
+        lastSeenAt: now - 60,
+        registeredAt: now - 60 * DAY,
+      },
+      {
+        id: "builtin-stale",
+        name: "内置节点",
+        tokenHash: "h5",
+        isBuiltin: true,
+        enabled: true,
+        lastSeenAt: now - 90 * DAY,
+        registeredAt: now - 90 * DAY,
+      },
+    ])
+    .run();
+
+  runMaintenance();
+
+  const byId = new Map(
+    db.select().from(schema.probeNodes).all().map((n) => [n.id, n.enabled]),
+  );
+  assert.equal(byId.get("stale"), false);
+  assert.equal(byId.get("never-seen"), false);
+  // 刚注册的节点还没来得及上报，不应被立刻停用
+  assert.equal(byId.get("fresh-register"), true);
+  assert.equal(byId.get("active"), true);
+  // 内置节点永不自动停用
+  assert.equal(byId.get("builtin-stale"), true);
+});

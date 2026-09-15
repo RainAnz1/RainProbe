@@ -10,6 +10,7 @@ import { sendTargetAlert } from "@/lib/alerts";
 import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 
 const PROBE_CONCURRENCY = 8;
+const NODE_ACTIVE_SECONDS = 600;
 
 /** 仅在真正发出升级通知时调用，避免每轮都多一次统计查询。 */
 function countFailedProbesSince(targetId: number, startedAt: number): number {
@@ -54,6 +55,7 @@ export async function runProbeCycle(): Promise<void> {
         latencyMs: outcome.latencyMs,
         error: outcome.error ?? null,
         errorKind: outcome.ok ? null : (outcome.errorKind ?? classifyProbeError(outcome.error)),
+        nodeId: "__local__",
       })
       .run();
   });
@@ -77,21 +79,73 @@ export async function reconcileDownIncidents(): Promise<void> {
   }
 }
 
-/** 只刷新一个目标，供“立即探测”接口使用，避免扫描和告警其他目标。 */
+/** 只刷新一个目标，供”立即探测”接口使用，避免扫描和告警其他目标。 */
 export async function reconcileDownIncident(target: Target): Promise<void> {
   const now = Math.floor(Date.now() / 1000);
   const recentLimit = Math.max(3, target.recoveryThreshold);
-  const recent = db
-    .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
-    .from(schema.probeResults)
-    .where(eq(schema.probeResults.targetId, target.id))
-    .orderBy(desc(schema.probeResults.ts))
-    .limit(recentLimit)
-    .all();
-  const isDown = recent.length >= 3 && recent.slice(0, 3).every((r) => !r.ok);
-  const hasRecovered =
-    recent.length >= target.recoveryThreshold &&
-    recent.slice(0, target.recoveryThreshold).every((r) => r.ok);
+
+  // 多节点：查询活跃节点，对每个节点分别取最近探测结果
+  const activeNodeIds = db
+    .select({ id: schema.probeNodes.id })
+    .from(schema.probeNodes)
+    .where(
+      and(
+        eq(schema.probeNodes.enabled, true),
+        gte(schema.probeNodes.lastSeenAt, now - NODE_ACTIVE_SECONDS),
+      ),
+    )
+    .all()
+    .map((n) => n.id);
+
+  type RecentProbe = { ok: boolean; error: string | null };
+  const nodeRecents: Array<{ nodeId: string; recent: RecentProbe[] }> = [];
+
+  for (const nodeId of activeNodeIds) {
+    const recent = db
+      .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
+      .from(schema.probeResults)
+      .where(
+        and(
+          eq(schema.probeResults.targetId, target.id),
+          eq(schema.probeResults.nodeId, nodeId),
+        ),
+      )
+      .orderBy(desc(schema.probeResults.ts))
+      .limit(recentLimit)
+      .all();
+    if (recent.length > 0) {
+      nodeRecents.push({ nodeId, recent });
+    }
+  }
+
+  // 无多节点数据时回退到不区分节点的查询（兼容迁移前数据）
+  if (nodeRecents.length === 0) {
+    const recent = db
+      .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
+      .from(schema.probeResults)
+      .where(eq(schema.probeResults.targetId, target.id))
+      .orderBy(desc(schema.probeResults.ts))
+      .limit(recentLimit)
+      .all();
+    if (recent.length > 0) {
+      nodeRecents.push({ nodeId: "__local__", recent });
+    }
+  }
+
+  if (nodeRecents.length === 0) return;
+
+  // isDown：所有有数据的节点最近 3 条都失败
+  const isDown = nodeRecents.every(
+    (nr) => nr.recent.length >= 3 && nr.recent.slice(0, 3).every((r) => !r.ok),
+  );
+  // hasRecovered：任一节点达到 recoveryThreshold 连续成功
+  const hasRecovered = nodeRecents.some(
+    (nr) =>
+      nr.recent.length >= target.recoveryThreshold &&
+      nr.recent.slice(0, target.recoveryThreshold).every((r) => r.ok),
+  );
+
+  const recent = nodeRecents.flatMap((nr) => nr.recent);
   const open = db
     .select()
     .from(schema.incidents)

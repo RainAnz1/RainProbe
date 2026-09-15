@@ -1,10 +1,10 @@
-import { and, desc, eq, isNull } from "drizzle-orm";
+import { and, desc, eq, gte, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { sendTargetAlert } from "@/lib/alerts";
 import { escalateSustainedIncident } from "@/lib/jobs/escalation";
-import { classifyGfw, type GfwItem } from "@/lib/probes/classify";
+import { classifyGfw, classifyGfwCrossRegion, type GfwItem } from "@/lib/probes/classify";
 import { buildHttpProbeUrl } from "@/lib/probes/dispatch";
 import { httpCheck } from "@/lib/probes/http";
 import { icmpPing } from "@/lib/probes/icmp";
@@ -43,27 +43,90 @@ export async function runGfwCycle(): Promise<void> {
 
     const verdict = classifyGfw(items);
     db.insert(schema.gfwChecks)
-      .values({ targetId: target.id, ts: now, verdict, evidence: JSON.stringify(items) })
+      .values({ targetId: target.id, ts: now, verdict, evidence: JSON.stringify(items), nodeId: "__local__" })
       .run();
 
-    await reconcileGfwIncident(target, verdict, now);
+    await reconcileGfwIncident(target, now);
   });
 }
 
 /**
- * 被墙事件开/合。告警去重键绑定事件 id：发送失败会在后续每轮自动重试，
- * 成功后 30 天内不重复通知。
+ * 被墙事件开/合（多节点版）。
+ * 有跨区域节点时用 classifyGfwCrossRegion 判定；
+ * confirmed_blocked 直接开事件，suspected_blocked 仍需连续确认。
  */
-async function reconcileGfwIncident(target: Target, verdict: string, now: number): Promise<void> {
-  const recent = db
-    .select({ verdict: schema.gfwChecks.verdict })
-    .from(schema.gfwChecks)
-    .where(eq(schema.gfwChecks.targetId, target.id))
-    .orderBy(desc(schema.gfwChecks.ts))
-    .limit(GFW_CONFIRM_COUNT)
+const NODE_ACTIVE_SECONDS = 600;
+
+async function reconcileGfwIncident(target: Target, now: number): Promise<void> {
+  // 查询活跃节点及其 region
+  const activeNodes = db
+    .select({ id: schema.probeNodes.id, region: schema.probeNodes.region })
+    .from(schema.probeNodes)
+    .where(
+      and(
+        eq(schema.probeNodes.enabled, true),
+        gte(schema.probeNodes.lastSeenAt, now - NODE_ACTIVE_SECONDS),
+      ),
+    )
     .all();
-  const suspected =
-    recent.length >= GFW_CONFIRM_COUNT && recent.every((r) => r.verdict === "suspected_blocked");
+
+  // 每个活跃节点取最新一条 GFW 检测结果
+  const nodeResults: Array<{ nodeId: string; region: string; verdict: string }> = [];
+  for (const node of activeNodes) {
+    const latest = db
+      .select({ verdict: schema.gfwChecks.verdict })
+      .from(schema.gfwChecks)
+      .where(
+        and(
+          eq(schema.gfwChecks.targetId, target.id),
+          eq(schema.gfwChecks.nodeId, node.id),
+        ),
+      )
+      .orderBy(desc(schema.gfwChecks.ts))
+      .limit(1)
+      .get();
+    if (latest) {
+      nodeResults.push({ nodeId: node.id, region: node.region, verdict: latest.verdict });
+    }
+  }
+
+  let isBlocked = false;
+  let isConfirmedCrossRegion = false;
+  let hasRecovered = false;
+
+  if (nodeResults.length === 0) {
+    // 无多节点数据 → 回退到不区分节点的旧逻辑
+    const recent = db
+      .select({ verdict: schema.gfwChecks.verdict })
+      .from(schema.gfwChecks)
+      .where(eq(schema.gfwChecks.targetId, target.id))
+      .orderBy(desc(schema.gfwChecks.ts))
+      .limit(GFW_CONFIRM_COUNT)
+      .all();
+    isBlocked =
+      recent.length >= GFW_CONFIRM_COUNT && recent.every((r) => r.verdict === "suspected_blocked");
+    hasRecovered = recent[0]?.verdict === "ok";
+  } else {
+    const crossVerdict = classifyGfwCrossRegion(nodeResults);
+    hasRecovered = crossVerdict === "ok";
+
+    if (crossVerdict === "confirmed_blocked") {
+      isBlocked = true;
+      isConfirmedCrossRegion = true;
+    } else if (crossVerdict === "suspected_blocked") {
+      // 单区域 suspected 仍需连续确认
+      const recent = db
+        .select({ verdict: schema.gfwChecks.verdict })
+        .from(schema.gfwChecks)
+        .where(eq(schema.gfwChecks.targetId, target.id))
+        .orderBy(desc(schema.gfwChecks.ts))
+        .limit(GFW_CONFIRM_COUNT)
+        .all();
+      isBlocked =
+        recent.length >= GFW_CONFIRM_COUNT &&
+        recent.every((r) => r.verdict === "suspected_blocked" || r.verdict === "confirmed_blocked");
+    }
+  }
 
   const open = db
     .select()
@@ -77,32 +140,37 @@ async function reconcileGfwIncident(target: Target, verdict: string, now: number
     )
     .get();
 
-  if (suspected) {
+  if (isBlocked) {
     let incidentId = open?.id;
     if (!incidentId) {
+      const summary = isConfirmedCrossRegion
+        ? "跨区域探测确认：国内节点全部超时，海外节点可达，确认被 GFW 封锁"
+        : "连续多次探测（TCP/HTTP/ICMP）全部超时，疑似被墙";
       const result = db
         .insert(schema.incidents)
-        .values({
-          targetId: target.id,
-          kind: "gfw",
-          summary: "连续多次探测（TCP/HTTP/ICMP）全部超时，疑似被墙",
-          startedAt: now,
-        })
+        .values({ targetId: target.id, kind: "gfw", summary, startedAt: now })
         .run();
       incidentId = Number(result.lastInsertRowid);
     }
+    const title = isConfirmedCrossRegion
+      ? `🚫 ${target.name} 确认被墙`
+      : `🚫 ${target.name} 疑似被墙`;
+    const body = isConfirmedCrossRegion
+      ? `${target.host} 国内节点全部无法访问，海外节点正常可达，确认被 GFW 封锁。`
+      : `${target.host} 连续 ${GFW_CONFIRM_COUNT} 次探测全部超时。单点判定仅供参考，请用国内网络手动验证。`;
     await sendTargetAlert(target, "gfw", {
-      title: `🚫 ${target.name} 疑似被墙`,
-      body: `${target.host} 连续 ${GFW_CONFIRM_COUNT} 次探测全部超时。单点判定仅供参考，请用国内网络手动验证。`,
+      title,
+      body,
       dedupKey: `gfw:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
     }, now);
-    // 新建事件的 startedAt 就是 now，时长为 0，不会触发升级。
     const startedAt = open?.startedAt ?? now;
     await escalateSustainedIncident(target, "gfw", { id: incidentId, startedAt }, now, () =>
-      "多轮 TCP/HTTP/ICMP 探测持续全部超时，单点判定仅供参考",
+      isConfirmedCrossRegion
+        ? "跨区域探测持续确认被 GFW 封锁"
+        : "多轮 TCP/HTTP/ICMP 探测持续全部超时，单点判定仅供参考",
     );
-  } else if (verdict === "ok" && open) {
+  } else if (hasRecovered && open) {
     db.update(schema.incidents)
       .set({ resolvedAt: now })
       .where(eq(schema.incidents.id, open.id))

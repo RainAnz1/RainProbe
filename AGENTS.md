@@ -36,6 +36,12 @@
   为真且已启用的目标，输出对外名称、状态、最近 30 天逐日可用率与当前故障开始时间；
   `announcements` 表提供维护公告，支持草稿、生效区间和 info/maintenance/incident 三档。
   管理界面在 `src/app/(dashboard)/` 路由组内，状态页不在该组，因此不渲染任何管理入口。
+- V1.5 多探测节点已完成：`probe_nodes` 表 + `probe_results.node_id` / `gfw_checks.node_id`
+  （迁移 v10，默认值 `__local__`，历史数据自动归属内置节点）。远程 Agent 用 Pull 模型，
+  `/api/agent/tasks` 领任务、`/api/agent/results` 与 `/api/agent/gfw-results` 批量上报。
+  宕机事件需所有活跃节点同时失败才开启、任一节点恢复即关闭；GFW 由
+  `classifyGfwCrossRegion()` 做跨区域判定，国内全阻断 + 海外可达才是 `confirmed_blocked`。
+  节点在 `/nodes` 管理，Agent 客户端在 `agent/`。
 - Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。- worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
 - `docs/roadmap.md` 是后续开发优先级和验收标准的唯一主路线图。
@@ -56,6 +62,14 @@
   绝不能进入公开载荷。新增公开字段时必须同步扩展 `tests/status-page.test.ts` 的泄露断言。
 - 目标默认不公开：`public_enabled` 默认 `0`，迁移不得自动公开任何已有目标。
 - GFW 和第三方节点结果只能标注为实验性参考，不能宣称为中国三网的确定结论。
+- 探测节点 Token 只在注册和轮换时明文返回一次，数据库只保存 SHA-256
+  （`probe_nodes.token_hash`）。任何情况下都不得把明文 Token 写入日志、事件、告警正文、
+  API 列表响应、测试快照或仓库文件；`/api/agent/nodes` 等列表接口不能返回 `token_hash`。
+- Agent 上报的数据一律视为不可信输入：`ts` 必须使用服务端时间（agent 时钟偏移超过 300 秒
+  直接拒收），`errorKind` 等枚举字段必须在服务端校验并回退到服务端分类，不能直接落库。
+- 事件裁决只统计活跃节点（`last_seen_at` 在 600 秒内）。新增裁决逻辑时必须保持
+  「离线节点不参与」这一性质，否则僵尸节点会永久阻塞事件关闭。内置 `__local__` 节点
+  不可删除，也不会被 `runMaintenance()` 的 30 天未见自动停用逻辑影响。
 - 新功能需要同步更新 README、API/部署文档和相关测试。
 
 ## 必须执行的验证
@@ -76,6 +90,6 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. 多探测节点 Agent、公开状态页、多用户与服务器资源监控。
+1. 服务器资源监控 Agent（CPU/内存/磁盘/负载）、Status Page 订阅与 SLA 报表。
 
 更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。

@@ -95,10 +95,19 @@ Webhook 地址和签名密钥不得通过页面、API、日志或数据库泄露
 
 ## V1.5：多探测节点
 
-- 定义轻量 Agent 注册、鉴权、任务领取和结果上报协议。
-- 支持国内、海外及不同运营商节点，从多个视角交叉验证可达性。
-- GFW 判定必须基于跨区域结果，不再仅依赖部署机单点启发式检测。
-- 节点离线、时钟偏移和重复上报需要有明确处理策略。
+- [x] 定义轻量 Agent 注册、鉴权、任务领取和结果上报协议：Pull 模型，
+  `/api/agent/register` 签发一次性 Token（SHA-256 存储），Agent 用 `Authorization: Bearer`
+  轮询 `/api/agent/tasks`，并向 `/api/agent/results`、`/api/agent/gfw-results` 批量上报。
+- [x] 支持国内、海外及不同运营商节点，从多个视角交叉验证可达性：节点带 `region`（cn/overseas）
+  与 `isp` 标签，宕机事件需所有活跃节点同时失败才开启、任一节点恢复即关闭。
+- [x] GFW 判定基于跨区域结果：`classifyGfwCrossRegion()` 在国内节点全部超时且海外节点可达时
+  判为 `confirmed_blocked`，两端均不可达判为 `server_down`；仅单区域节点时回退到单点启发式。
+- [x] 节点离线、时钟偏移和重复上报处理：离线节点（`last_seen_at` 超过 600s）不参与事件裁决；
+  上报时 `|agentTs - serverNow| > 300s` 拒收且落库一律使用服务端时间；
+  同 `(target, node)` 60 秒内重复上报被丢弃。
+
+内置 worker 自动注册为 `__local__` 节点，历史数据通过 `node_id DEFAULT '__local__'` 平滑迁移。
+节点在 `/nodes` 页面注册与管理，目标详情页提供「探测节点对比」卡片。
 
 验收标准：至少两个独立节点可以完成同一目标探测；节点离线不会影响主服务；
 Dashboard 能按节点对比延迟和可达性。

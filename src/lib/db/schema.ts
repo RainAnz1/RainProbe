@@ -74,8 +74,12 @@ export const probeResults = sqliteTable(
     errorKind: text("error_kind", {
       enum: ["dns", "timeout", "connection_refused", "tls", "http_status", "network", "unknown"],
     }),
+    nodeId: text("node_id").notNull().default("__local__"),
   },
-  (t) => [index("idx_probe_target_ts").on(t.targetId, t.ts)],
+  (t) => [
+    index("idx_probe_target_ts").on(t.targetId, t.ts),
+    index("idx_probe_target_node_ts").on(t.targetId, t.nodeId, t.ts),
+  ],
 );
 
 /** SSL 证书检查快照（每日） */
@@ -145,11 +149,15 @@ export const gfwChecks = sqliteTable(
       .notNull()
       .references(() => targets.id, { onDelete: "cascade" }),
     ts: integer("ts").notNull(),
-    /** ok | server_down | suspected_blocked | unknown */
+    /** ok | server_down | suspected_blocked | confirmed_blocked | unknown */
     verdict: text("verdict").notNull(),
     evidence: text("evidence"),
+    nodeId: text("node_id").notNull().default("__local__"),
   },
-  (t) => [index("idx_gfw_target_ts").on(t.targetId, t.ts)],
+  (t) => [
+    index("idx_gfw_target_ts").on(t.targetId, t.ts),
+    index("idx_gfw_target_node_ts").on(t.targetId, t.nodeId, t.ts),
+  ],
 );
 
 /** 三网/第三方节点延迟记录（实验性，数据来自第三方公共接口） */
@@ -237,6 +245,22 @@ export const announcements = sqliteTable(
   },
   (t) => [index("idx_announcements_starts").on(t.startsAt)],
 );
+
+/** 探测节点注册表。内置 worker 为 `__local__`，远程 Agent 通过 API 注册。 */
+export const probeNodes = sqliteTable("probe_nodes", {
+  id: text("id").primaryKey(),
+  name: text("name").notNull(),
+  /** cn | overseas | 空（管理员在注册时指定） */
+  region: text("region").notNull().default(""),
+  isp: text("isp").notNull().default(""),
+  tokenHash: text("token_hash").notNull(),
+  isBuiltin: integer("is_builtin", { mode: "boolean" }).notNull().default(false),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
+  lastSeenAt: integer("last_seen_at"),
+  registeredAt: integer("registered_at").notNull(),
+  ipAddress: text("ip_address").notNull().default(""),
+  version: text("version").notNull().default(""),
+});
 
 /** 管理登录和越权访问审计；不得记录令牌、Cookie 或请求体。 */
 export const securityAuditLog = sqliteTable(

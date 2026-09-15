@@ -43,6 +43,7 @@ export async function POST(req: Request, { params }: Ctx) {
       latencyMs: outcome.latencyMs,
       error: outcome.error ?? null,
       errorKind: outcome.ok ? null : (outcome.errorKind ?? classifyProbeError(outcome.error)),
+      nodeId: "__local__",
     })
     .run();
   // 立即探测应同步刷新宕机/恢复事件，不能让页面等到下一轮 5 分钟定时任务。

@@ -132,7 +132,8 @@ export default function OverviewPage() {
                           tone={
                             r.gfwVerdict === "ok"
                               ? "emerald"
-                              : r.gfwVerdict === "suspected_blocked"
+                              : r.gfwVerdict === "suspected_blocked" ||
+                                  r.gfwVerdict === "confirmed_blocked"
                                 ? "red"
                                 : "zinc"
                           }
