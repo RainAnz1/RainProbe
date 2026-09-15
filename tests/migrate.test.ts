@@ -147,6 +147,23 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     ]) {
       assert.ok(targetAlertColumns.has(name), `目标告警规则缺少迁移列 ${name}`);
     }
+
+    for (const name of ["public_enabled", "public_name"]) {
+      assert.ok(targetAlertColumns.has(name), `公开状态页缺少迁移列 ${name}`);
+    }
+    // 状态页对外公开，旧目标必须保持不公开，由管理员逐个显式打开。
+    const migratedPublic = sqlite
+      .prepare("SELECT public_enabled, public_name FROM targets WHERE name = 'legacy'")
+      .get() as { public_enabled: number; public_name: string };
+    assert.equal(migratedPublic.public_enabled, 0);
+    assert.equal(migratedPublic.public_name, "");
+
+    assert.ok(
+      sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'announcements'")
+        .get(),
+      "缺少公告表",
+    );
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

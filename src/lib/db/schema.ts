@@ -48,6 +48,10 @@ export const targets = sqliteTable("targets", {
     .default(true),
   /** 升级阶梯：逗号分隔的分钟数（如 `30,120,360`）；为空表示使用全局 ALERT_ESCALATION_STEPS。 */
   alertEscalationSteps: text("alert_escalation_steps"),
+  /** 是否在对外公开状态页展示；默认关闭，必须逐个显式公开。 */
+  publicEnabled: integer("public_enabled", { mode: "boolean" }).notNull().default(false),
+  /** 公开状态页上的对外名称；为空时回退到 `name`。用于隐藏内部命名。 */
+  publicName: text("public_name").notNull().default(""),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(true),
   sslMonitor: integer("ssl_monitor", { mode: "boolean" }).notNull().default(true),
   createdAt: integer("created_at").notNull(),
@@ -206,6 +210,33 @@ export const jobStatuses = sqliteTable("job_statuses", {
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   lastError: text("last_error"),
 });
+
+/**
+ * 对外公开状态页的维护公告与事件说明。
+ *
+ * 内容由管理员手写，会原样展示给公开访问者，不要写入主机名、内网地址或凭据。
+ */
+export const announcements = sqliteTable(
+  "announcements",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    title: text("title").notNull(),
+    body: text("body").notNull().default(""),
+    /** info | maintenance | incident */
+    severity: text("severity", { enum: ["info", "maintenance", "incident"] })
+      .notNull()
+      .default("info"),
+    /** 生效时间（Unix 秒）；早于该时间不展示。 */
+    startsAt: integer("starts_at").notNull(),
+    /** 结束时间（Unix 秒）；为空表示长期有效，直到手动下线。 */
+    endsAt: integer("ends_at"),
+    /** 草稿开关：为 false 时任何时间都不对外展示。 */
+    published: integer("published", { mode: "boolean" }).notNull().default(true),
+    createdAt: integer("created_at").notNull(),
+    updatedAt: integer("updated_at").notNull(),
+  },
+  (t) => [index("idx_announcements_starts").on(t.startsAt)],
+);
 
 /** 管理登录和越权访问审计；不得记录令牌、Cookie 或请求体。 */
 export const securityAuditLog = sqliteTable(

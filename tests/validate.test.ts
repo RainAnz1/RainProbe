@@ -50,8 +50,28 @@ test("validate: 缺省值", () => {
   assert.equal(r.value.maintenanceUntil, null);
   assert.equal(r.value.alertEscalationEnabled, true);
   assert.equal(r.value.alertEscalationSteps, null);
+  assert.equal(r.value.publicEnabled, false);
+  assert.equal(r.value.publicName, "");
   assert.equal(r.value.enabled, true);
   assert.equal(r.value.sslMonitor, true);
+});
+
+test("validate: 公开状态页字段", () => {
+  const on = validateTargetInput({
+    name: "内部命名",
+    host: "example.com",
+    publicEnabled: "true",
+    publicName: "  亚太节点  ",
+  });
+  assert.ok(on.ok);
+  assert.equal(on.value.publicEnabled, true);
+  assert.equal(on.value.publicName, "亚太节点");
+
+  // 换行会破坏状态页排版，超长名称同样拒绝。
+  assert.ok(!validateTargetInput({ name: "a", host: "example.com", publicName: "a\nb" }).ok);
+  assert.ok(
+    !validateTargetInput({ name: "a", host: "example.com", publicName: "x".repeat(65) }).ok,
+  );
 });
 
 test("validate: HTTP 精细配置", () => {

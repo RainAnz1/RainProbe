@@ -16,6 +16,7 @@
 - **亚太节点延迟（实验）**：通过 check-host.net 公共接口从香港/新加坡/东京等最接近中国大陆的观察点 ping 目标（参考值；该服务无大陆节点，不代表三网运营商真实链路）
 - **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默、一次性维护窗口和持续故障分级升级通知，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试
 - **Dashboard**：暗色主题总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线）
+- **公开状态页**：`/status` 对外展示勾选公开的目标，含整体横幅、最近 30 天逐日可用率条和维护公告；只输出对外名称、状态和可用率，不暴露主机、端口或错误详情
 - **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
 - **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
 - **访问安全**：默认不启用登录，面向组织内部使用；需要时可一键启用管理员签名会话、登录失败限流、令牌无中断轮换和安全审计
@@ -74,6 +75,9 @@ IPv6 地址可填写裸地址或 `[IPv6]`，系统会统一保存为不带方括
 | `ALERT_FEISHU_WEBHOOK_URL` | 飞书群自定义机器人 Webhook 地址（地址含凭据，请勿泄露） |
 | `ALERT_FEISHU_SECRET` | 可选飞书签名密钥；启用后按飞书规范生成 timestamp 与 sign |
 | `ALERT_ESCALATION_STEPS` | 持续故障升级阶梯（分钟，逗号分隔、严格递增，最多 5 级）；默认 `30,120,360`，留空表示全局关闭 |
+| `STATUS_PAGE_ENABLED` | 公开状态页开关，默认 `true`；设为 `false` 时 `/status` 与 `/api/status` 返回 404 |
+| `STATUS_PAGE_TITLE` | 公开状态页标题，默认「服务状态」 |
+| `STATUS_PAGE_DESCRIPTION` | 公开状态页副标题，留空不显示（会原样公开展示） |
 
 未配置的渠道自动跳过；同一事件按渠道独立去重，失败按 1 分钟、5 分钟、15 分钟、1 小时、6 小时上限退避，
 不会因另一个渠道成功而停止重试。管理员可在 `/alerts` 查看渠道状态、发送测试通知和最近 100 条记录。
@@ -109,6 +113,7 @@ npm run typecheck && npm run lint
 
 ```
 GET    /api/health                              综合健康（数据库、worker、任务、磁盘）
+GET    /api/status                              公开状态页数据（无需鉴权，不含主机与错误详情）
 GET    /api/health/live                         Web 存活检查（不依赖数据库）
 GET    /api/health/ready                        Web 就绪检查（数据库可用）
 GET    /api/auth/session                        当前访问角色与认证配置（不返回秘密）
@@ -117,6 +122,10 @@ DELETE /api/auth/login                          退出管理员会话
 GET    /api/admin/security-audit                最近安全审计（需管理授权）
 GET    /api/admin/alerts                        告警渠道状态与发送记录（需管理授权）
 POST   /api/admin/alerts                        向指定渠道发送测试通知（需管理授权）
+GET    /api/admin/announcements                 公告列表，含草稿（需管理授权）
+POST   /api/admin/announcements                 新建公告（需管理授权）
+PATCH  /api/admin/announcements/:id             修改公告（需管理授权）
+DELETE /api/admin/announcements/:id             删除公告（需管理授权）
 GET    /api/admin/backups                       备份列表（需管理授权）
 POST   /api/admin/backups                       立即创建备份（需管理授权）
 GET    /api/admin/backups/:name                 下载备份（需管理授权）
@@ -144,4 +153,5 @@ GET    /api/targets/:id/routes                  三网记录
 - 💾 [SQLite 备份与恢复](docs/backup-restore.md) — 自动备份配置、下载、校验与恢复演练
 - 🔐 [访问控制与令牌轮换](docs/security.md) — 默认权限、登录限流、审计和 Caddy Basic Auth
 - 🔔 [告警渠道与 Webhook 签名](docs/alerts.md) — 渠道配置、测试通知、失败重试与签名校验
+- 📢 [公开状态页](docs/status-page.md) — 公开范围与泄露边界、目标公开方式、维护公告与配置项
 - 🤖 [Agent 开发说明](AGENTS.md) — 后续开发者与 Agent 必须遵守的项目约束和验证流程

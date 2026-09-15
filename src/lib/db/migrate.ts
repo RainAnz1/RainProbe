@@ -33,6 +33,8 @@ const BASE_SCHEMA_SQL = `
     maintenance_until INTEGER,
     alert_escalation_enabled INTEGER NOT NULL DEFAULT 1,
     alert_escalation_steps TEXT,
+    public_enabled INTEGER NOT NULL DEFAULT 0,
+    public_name TEXT NOT NULL DEFAULT '',
     enabled INTEGER NOT NULL DEFAULT 1,
     ssl_monitor INTEGER NOT NULL DEFAULT 1,
     created_at INTEGER NOT NULL
@@ -307,6 +309,32 @@ const MIGRATIONS: Migration[] = [
         ["alert_escalation_enabled", "INTEGER NOT NULL DEFAULT 1"],
         ["alert_escalation_steps", "TEXT"],
       ]);
+    },
+  },
+  {
+    version: 9,
+    name: "public_status_page",
+    up: (sqlite) => {
+      // 公开状态页对外可见，旧目标必须保持不公开，由管理员逐个显式打开。
+      addMissingColumns(sqlite, "targets", [
+        ["public_enabled", "INTEGER NOT NULL DEFAULT 0"],
+        ["public_name", "TEXT NOT NULL DEFAULT ''"],
+      ]);
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS announcements (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          title TEXT NOT NULL,
+          body TEXT NOT NULL DEFAULT '',
+          severity TEXT NOT NULL DEFAULT 'info',
+          starts_at INTEGER NOT NULL,
+          ends_at INTEGER,
+          published INTEGER NOT NULL DEFAULT 1,
+          created_at INTEGER NOT NULL,
+          updated_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_announcements_starts
+          ON announcements (starts_at);
+      `);
     },
   },
 ];

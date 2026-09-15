@@ -30,6 +30,8 @@ export interface TargetFormValues {
   maintenanceUntil: number | null;
   alertEscalationEnabled: boolean;
   alertEscalationSteps: string | null;
+  publicEnabled: boolean;
+  publicName: string;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -103,6 +105,8 @@ export function TargetForm({
   );
   const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
   const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
+  const [publicEnabled, setPublicEnabled] = useState(initial?.publicEnabled ?? false);
+  const [publicName, setPublicName] = useState(initial?.publicName ?? "");
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
@@ -163,6 +167,8 @@ export function TargetForm({
             : null,
           alertEscalationEnabled,
           alertEscalationSteps: alertEscalationSteps.trim() || null,
+          publicEnabled,
+          publicName,
           enabled,
           sslMonitor,
         }),
@@ -486,6 +492,41 @@ export function TargetForm({
               逗号分隔、严格递增，最多 5 级，例如 <span className="font-mono">30,120,360</span>。故障持续跨过某一级时，向全部已配置渠道发送一次升级通知；维护窗口和静默时段同样会抑制升级通知。
             </p>
           </div>
+        </div>
+      </div>
+
+      <div className="space-y-3 rounded-lg border border-zinc-800 bg-zinc-950/40 p-4">
+        <div>
+          <h2 className="text-sm font-medium text-zinc-200">公开状态页</h2>
+          <p className="mt-1 text-xs text-zinc-500">
+            状态页对组织外访问者开放，只展示名称、状态和可用率，不会暴露主机、端口或探测错误原文。
+          </p>
+        </div>
+        <label className="flex items-center gap-2.5 text-sm text-zinc-300">
+          <input
+            type="checkbox"
+            checked={publicEnabled}
+            onChange={(e) => setPublicEnabled(e.target.checked)}
+            className="size-4 accent-emerald-500"
+          />
+          在公开状态页展示
+        </label>
+        <div>
+          <label className="label" htmlFor="tf-public-name">
+            对外名称（可选）
+          </label>
+          <input
+            id="tf-public-name"
+            className="input"
+            value={publicName}
+            disabled={!publicEnabled}
+            onChange={(e) => setPublicName(e.target.value)}
+            placeholder="留空则使用上方名称"
+            maxLength={64}
+          />
+          <p className="mt-1 text-xs text-zinc-600">
+            用于隐藏内部命名，例如把「香港 VPS-03」对外显示为「亚太节点」。
+          </p>
         </div>
       </div>
 

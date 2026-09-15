@@ -105,10 +105,18 @@ Dashboard 能按节点对比延迟和可达性。
 
 ## V2：平台化能力
 
+- [x] 对外公开的 Status Page 与维护公告：`/status` 与 `/api/status` 无需鉴权，
+  只展示显式勾选「在公开状态页展示」的目标，输出对外名称、状态和最近 30 天可用率，
+  不暴露主机、端口、证书指纹和探测错误原文；公告支持草稿、生效区间和三档严重程度。
+  详见 [status-page.md](status-page.md)。
 - 被监控服务器 Agent：CPU、内存、磁盘、负载、网络与进程状态。
-- 对外公开的 Status Page、维护公告、订阅和 SLA 报表。
+- Status Page 后续：订阅（邮件/Webhook 通知公开事件）与 SLA 报表。
 - 目标多标签、搜索、批量操作和导入导出。
 - PostgreSQL 可选后端与横向扩展方案。
+
+Status Page 验收标准：新目标默认不公开，历史数据库迁移后所有目标保持不公开；
+关闭 `STATUS_PAGE_ENABLED` 时 `/status` 返回 404、`/api/status` 返回 404；
+公开载荷中不得出现 host、port、证书指纹或事件 `summary` 文本。
 
 ## 持续质量要求
 

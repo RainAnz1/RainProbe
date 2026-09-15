@@ -32,8 +32,11 @@
 - 持续故障升级通知已完成：宕机与被墙事件按故障时长升级，阶梯由 `ALERT_ESCALATION_STEPS`
   提供全局默认，每目标可覆盖或单独关闭；每轮只通知当前最高等级，去重键为
   `<kind>:escalate:<事件 id>:L<等级>`，复用按渠道去重、失败退避与发送记录。
-- Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。
-- worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
+- V2 公开状态页已完成：`/status` 与 `/api/status` 不经鉴权，只展示 `targets.public_enabled`
+  为真且已启用的目标，输出对外名称、状态、最近 30 天逐日可用率与当前故障开始时间；
+  `announcements` 表提供维护公告，支持草稿、生效区间和 info/maintenance/incident 三档。
+  管理界面在 `src/app/(dashboard)/` 路由组内，状态页不在该组，因此不渲染任何管理入口。
+- Web 与 worker 共用 SQLite，使用 WAL 和 `busy_timeout` 支持双进程读写。- worker 每分钟写入心跳；`/api/health` 检查数据库并返回 worker 状态。
 - Docker Compose 在 Web 健康后才启动 worker 和 Caddy，Web/worker 均有健康检查。
 - `docs/roadmap.md` 是后续开发优先级和验收标准的唯一主路线图。
 
@@ -48,6 +51,10 @@
 - 新管理员类 API 必须继续经过 `isAuthorizedMutation`。即使当前 `AUTH_ENABLED=false` 时它一律
   放行，也不能省略这个调用，否则重新启用鉴权后会出现绕过缺口。
 - 不要删除登录、签名会话、限流和安全审计的实现。它们是被开关关闭，不是被废弃。
+- 公开状态页（`/status`、`/api/status`）面向组织外访问者，任何情况下都不得输出 host、port、
+  证书指纹、探测错误原文或事件 `summary`。事件 `summary` 由 `lastError` 拼装，含主机和错误详情，
+  绝不能进入公开载荷。新增公开字段时必须同步扩展 `tests/status-page.test.ts` 的泄露断言。
+- 目标默认不公开：`public_enabled` 默认 `0`，迁移不得自动公开任何已有目标。
 - GFW 和第三方节点结果只能标注为实验性参考，不能宣称为中国三网的确定结论。
 - 新功能需要同步更新 README、API/部署文档和相关测试。
 

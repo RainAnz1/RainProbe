@@ -28,6 +28,8 @@ export interface TargetInput {
   alertEscalationEnabled: boolean;
   /** 逗号分隔的分钟数；null 表示使用全局默认阶梯。 */
   alertEscalationSteps: string | null;
+  publicEnabled: boolean;
+  publicName: string;
   enabled: boolean;
   sslMonitor: boolean;
 }
@@ -173,11 +175,16 @@ export function validateTargetInput(
 
   const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";  if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
-  }
-  const tagIdRaw = b.tagId;
+  }  const tagIdRaw = b.tagId;
   const tagId = tagIdRaw === undefined || tagIdRaw === null || tagIdRaw === "" ? null : Number(tagIdRaw);
   if (tagId !== null && (!Number.isInteger(tagId) || tagId < 1)) {
     return { ok: false, error: "标签 ID 无效" };
+  }
+
+  // 公开名称会展示给组织外访问者，长度限制与名称一致，换行会破坏状态页排版。
+  const publicName = typeof b.publicName === "string" ? b.publicName.trim() : "";
+  if (publicName.length > 64 || /[\r\n]/.test(publicName)) {
+    return { ok: false, error: "公开名称不超过 64 个字符且不能包含换行" };
   }
 
   return {
@@ -211,6 +218,9 @@ export function validateTargetInput(
           ? true
           : b.alertEscalationEnabled === true || b.alertEscalationEnabled === "true",
       alertEscalationSteps,
+      // 默认不公开：状态页面向组织外访问者，必须逐个显式打开。
+      publicEnabled: b.publicEnabled === true || b.publicEnabled === "true",
+      publicName,
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
       // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
       sslMonitor:
