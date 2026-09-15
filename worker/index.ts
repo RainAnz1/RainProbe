@@ -2,6 +2,7 @@ import cron from "node-cron";
 import { eq } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { runGfwCycle } from "@/lib/jobs/gfw";
+import { primeHostMetrics, runHostMetricsCycle } from "@/lib/jobs/host";
 import { ensureInitialBackup, runBackupCycle } from "@/lib/jobs/backup";
 import { runMaintenance } from "@/lib/jobs/maintenance";
 import { runProbeCycle } from "@/lib/jobs/probe";
@@ -60,6 +61,11 @@ async function main(): Promise<void> {
   await runJob("gfw", runGfwCycle);
   await runJob("maintenance", runMaintenance);
   if (process.env.BACKUP_ENABLED !== "false") await runJob("backup", ensureInitialBackup);
+  // 采集器要两份样本才能算出 CPU 使用率和网速，先预热一份基线，
+  // 这样第一条入库的主机指标就带真实数值而不是一行 NULL。
+  await primeHostMetrics().catch((error) => {
+    console.error("[job:host] 预热采集失败:", error);
+  });
   heartbeat();
 
   // noOverlap：上一轮任务未结束时跳过本次触发，避免周期重叠导致重复开事件
@@ -71,6 +77,8 @@ async function main(): Promise<void> {
   cron.schedule("*/30 * * * *", () => runJob("gfw", runGfwCycle), { noOverlap: true });
   // 三网/亚太参考节点延迟：每 6 小时
   cron.schedule("0 */6 * * *", () => runJob("routes", runRoutesCycle), { noOverlap: true });
+  // 主机资源指标：每分钟
+  cron.schedule("* * * * *", () => runJob("host", runHostMetricsCycle), { noOverlap: true });
   // 数据清理：每小时第 5 分钟
   cron.schedule("5 * * * *", () => runJob("maintenance", runMaintenance), { noOverlap: true });
   // SQLite 在线备份：默认每日 03:00，可通过环境变量调整或关闭。
@@ -90,7 +98,7 @@ async function main(): Promise<void> {
   );
 
   console.log(
-    "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，维护每小时，备份每日 03:00",
+    "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，主机指标 */1min，维护每小时，备份每日 03:00",
   );
 }
 

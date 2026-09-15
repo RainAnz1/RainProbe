@@ -402,6 +402,46 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 12,
+    name: "host_resource_metrics",
+    up: (sqlite) => {
+      // 被监控主机的资源时间序列：由内置 worker 自采集 __local__ 节点，
+      // 远程节点通过 POST /api/agent/host-metrics 上报。ts 一律是服务端时间。
+      // 列表、图表和将来的阈值告警要读的是标量列；只在详情页渲染的可变基数明细走 JSON 列。
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS host_metrics (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          node_id TEXT NOT NULL DEFAULT '__local__',
+          ts INTEGER NOT NULL,
+          platform TEXT NOT NULL DEFAULT '',
+          interval_sec INTEGER,
+          cpu_pct REAL,
+          cpu_iowait_pct REAL,
+          cpu_count INTEGER,
+          load1 REAL,
+          load5 REAL,
+          load15 REAL,
+          mem_total_bytes INTEGER,
+          mem_available_bytes INTEGER,
+          mem_used_pct REAL,
+          swap_total_bytes INTEGER,
+          swap_used_bytes INTEGER,
+          disk_max_used_pct REAL,
+          disks_json TEXT,
+          net_rx_bytes_per_sec REAL,
+          net_tx_bytes_per_sec REAL,
+          net_json TEXT,
+          procs_total INTEGER,
+          procs_running INTEGER,
+          top_procs_json TEXT,
+          uptime_sec INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_host_metrics_node_ts
+          ON host_metrics (node_id, ts);
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

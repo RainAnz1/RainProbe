@@ -101,6 +101,9 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
   const nodeRecents: Array<{ nodeId: string; recent: RecentProbe[] }> = [];
 
   for (const nodeId of activeNodeIds) {
+    // 必须限定时间窗：节点的 last_seen_at 会被任何 Agent 请求刷新（含主机指标上报），
+    // 因此「节点活跃」不再等价于「该节点仍在探测」。没有这个过滤时，一个只上报主机指标、
+    // 探测已停止的节点会一直供出陈旧的成功记录，让 isDown 恒为 false，宕机事件再也开不出来。
     const recent = db
       .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
       .from(schema.probeResults)
@@ -108,6 +111,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
         and(
           eq(schema.probeResults.targetId, target.id),
           eq(schema.probeResults.nodeId, nodeId),
+          gte(schema.probeResults.ts, now - NODE_ACTIVE_SECONDS * 2),
         ),
       )
       .orderBy(desc(schema.probeResults.ts))

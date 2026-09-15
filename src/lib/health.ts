@@ -10,6 +10,7 @@ export const JOB_DEFINITIONS = [
   { name: "routes", label: "亚太节点延迟", schedule: "每 6 小时", staleAfterSeconds: 14 * 60 * 60 },
   { name: "maintenance", label: "数据维护", schedule: "每小时", staleAfterSeconds: 3 * 60 * 60 },
   { name: "backup", label: "SQLite 备份", schedule: "每日 03:00", staleAfterSeconds: 27 * 60 * 60 },
+  { name: "host", label: "主机指标", schedule: "每分钟", staleAfterSeconds: 5 * 60 },
 ] as const;
 
 export type JobName = (typeof JOB_DEFINITIONS)[number]["name"];

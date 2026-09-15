@@ -218,6 +218,54 @@ test("历史数据库升级会补齐 HTTP 配置列并保留目标", () => {
     ]) {
       assert.ok(outboxColumns.has(name), `通知事件流表缺少列 ${name}`);
     }
+
+    // v12: 主机资源指标
+    assert.ok(
+      sqlite
+        .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'host_metrics'")
+        .get(),
+      "缺少主机指标表",
+    );
+    const hostColumns = new Set(
+      (sqlite.pragma("table_info(host_metrics)") as Array<{ name: string }>).map((c) => c.name),
+    );
+    for (const name of [
+      "id",
+      "node_id",
+      "ts",
+      "platform",
+      "interval_sec",
+      "cpu_pct",
+      "cpu_iowait_pct",
+      "cpu_count",
+      "load1",
+      "load5",
+      "load15",
+      "mem_total_bytes",
+      "mem_available_bytes",
+      "mem_used_pct",
+      "swap_total_bytes",
+      "swap_used_bytes",
+      "disk_max_used_pct",
+      "disks_json",
+      "net_rx_bytes_per_sec",
+      "net_tx_bytes_per_sec",
+      "net_json",
+      "procs_total",
+      "procs_running",
+      "top_procs_json",
+      "uptime_sec",
+    ]) {
+      assert.ok(hostColumns.has(name), `主机指标表缺少列 ${name}`);
+    }
+    assert.ok(
+      sqlite
+        .prepare(
+          "SELECT name FROM sqlite_master WHERE type = 'index' AND name = 'idx_host_metrics_node_ts'",
+        )
+        .get(),
+      "主机指标表缺少 (node_id, ts) 索引",
+    );
   } finally {
     sqlite.close();
     rmSync(dir, { recursive: true, force: true });

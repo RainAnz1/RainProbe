@@ -164,3 +164,20 @@ test("runMaintenance: 停用 30 天未上报的远程节点，保留内置节点
   // 内置节点永不自动停用
   assert.equal(byId.get("builtin-stale"), true);
 });
+
+test("runMaintenance: 主机指标只保留 14 天", () => {
+  const now = Math.floor(Date.now() / 1000);
+
+  db.insert(schema.hostMetrics)
+    .values([
+      { nodeId: "__local__", ts: now, platform: "linux", cpuPct: 12.5 },
+      { nodeId: "__local__", ts: now - 15 * DAY, platform: "linux", cpuPct: 20 },
+    ])
+    .run();
+
+  runMaintenance();
+
+  const rows = db.select().from(schema.hostMetrics).all();
+  assert.equal(rows.length, 1, "超过 14 天的主机指标应被清理");
+  assert.equal(rows[0].ts, now);
+});

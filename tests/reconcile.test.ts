@@ -221,3 +221,52 @@ test("告警重试：发送失败后按事件重试，成功后静默", async ()
     delete process.env.ALERT_WEBHOOK_URL;
   }
 });
+
+test("只上报主机指标的节点不能用陈旧探测数据阻塞宕机事件", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = insertTarget(true, "stale-node-block");
+
+  // 两个节点的 last_seen_at 都是新鲜的：metrics-only 节点靠上报主机指标刷新心跳，
+  // 但它的探测数据已经是两小时前的成功记录。修复前这些陈旧成功会让 isDown 恒为 false。
+  db.insert(schema.probeNodes)
+    .values([
+      {
+        id: "prober-fresh",
+        name: "探测节点",
+        tokenHash: "hash-prober",
+        lastSeenAt: now,
+        registeredAt: now,
+      },
+      {
+        id: "metrics-only",
+        name: "只报主机指标的节点",
+        tokenHash: "hash-metrics",
+        lastSeenAt: now,
+        registeredAt: now,
+      },
+    ])
+    .run();
+
+  try {
+    for (const ts of [now - 30, now - 20, now - 10]) {
+      db.insert(schema.probeResults)
+        .values({ targetId: id, nodeId: "prober-fresh", ts, method: "tcp", ok: false, error: "timeout" })
+        .run();
+    }
+    for (const ts of [now - 7220, now - 7210, now - 7200]) {
+      db.insert(schema.probeResults)
+        .values({ targetId: id, nodeId: "metrics-only", ts, method: "tcp", ok: true, latencyMs: 10 })
+        .run();
+    }
+
+    await reconcileDownIncidents();
+
+    const open = openIncidents(id);
+    assert.equal(open.length, 1, "陈旧的成功记录不应阻止宕机事件开启");
+    assert.equal(open[0].resolvedAt, null);
+  } finally {
+    db.update(schema.targets).set({ enabled: false }).where(eq(schema.targets.id, id)).run();
+    db.delete(schema.probeNodes).where(eq(schema.probeNodes.id, "prober-fresh")).run();
+    db.delete(schema.probeNodes).where(eq(schema.probeNodes.id, "metrics-only")).run();
+  }
+});

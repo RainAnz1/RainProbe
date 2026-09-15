@@ -1,4 +1,4 @@
-import { index, integer, sqliteTable, text } from "drizzle-orm/sqlite-core";
+import { index, integer, real, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
 /** 可复用的目标标签（当前每个目标选择一个标签）。 */
 export const tags = sqliteTable("tags", {
@@ -295,6 +295,52 @@ export const probeNodes = sqliteTable("probe_nodes", {
   ipAddress: text("ip_address").notNull().default(""),
   version: text("version").notNull().default(""),
 });
+
+/**
+ * 主机资源指标时间序列。
+ *
+ * 所有数值列都可空：CPU 使用率和网速是两次采样的增量，首次采样、计数器回绕和
+ * 长时间挂起都必须留 `null`。写 `0` 会让「没有数据」在图上长得和「机器很闲」一样。
+ * `ts` 永远是服务端时间，不采用 Agent 上报的时钟。
+ * `topProcsJson` 只含进程名（`/proc/<pid>/comm`），绝不含命令行参数或环境变量。
+ */
+export const hostMetrics = sqliteTable(
+  "host_metrics",
+  {
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    nodeId: text("node_id").notNull().default("__local__"),
+    ts: integer("ts").notNull(),
+    /** linux | win32 | darwin | …，用于解释某些列为何为空 */
+    platform: text("platform").notNull().default(""),
+    /** 本次增量实际跨越的秒数；首份样本为空 */
+    intervalSec: integer("interval_sec"),
+    cpuPct: real("cpu_pct"),
+    cpuIowaitPct: real("cpu_iowait_pct"),
+    cpuCount: integer("cpu_count"),
+    load1: real("load1"),
+    load5: real("load5"),
+    load15: real("load15"),
+    memTotalBytes: integer("mem_total_bytes"),
+    memAvailableBytes: integer("mem_available_bytes"),
+    memUsedPct: real("mem_used_pct"),
+    swapTotalBytes: integer("swap_total_bytes"),
+    swapUsedBytes: integer("swap_used_bytes"),
+    /** 所有挂载点中的最高使用率，由服务端从净化后的 disksJson 重算 */
+    diskMaxUsedPct: real("disk_max_used_pct"),
+    /** [{ mount, fsType, totalBytes, freeBytes, usedPct }] */
+    disksJson: text("disks_json"),
+    netRxBytesPerSec: real("net_rx_bytes_per_sec"),
+    netTxBytesPerSec: real("net_tx_bytes_per_sec"),
+    /** [{ iface, rxBytesPerSec, txBytesPerSec }] */
+    netJson: text("net_json"),
+    procsTotal: integer("procs_total"),
+    procsRunning: integer("procs_running"),
+    /** [{ pid, name, cpuPct, rssBytes }]，仅进程名 */
+    topProcsJson: text("top_procs_json"),
+    uptimeSec: integer("uptime_sec"),
+  },
+  (t) => [index("idx_host_metrics_node_ts").on(t.nodeId, t.ts)],
+);
 
 /** 管理登录和越权访问审计；不得记录令牌、Cookie 或请求体。 */
 export const securityAuditLog = sqliteTable(
