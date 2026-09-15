@@ -1,0 +1,87 @@
+import { createHmac } from "node:crypto";
+import type { FeishuResponse, GatewayConfig, ServerSslAlert } from "./types.js";
+
+export class DeliveryError extends Error {}
+
+export function buildFeishuPayload(alert: ServerSslAlert, config: GatewayConfig, nowSeconds: number) {
+  const payload: Record<string, unknown> = {
+    msg_type: "interactive",
+    card: {
+      header: {
+        title: { tag: "plain_text", content: alert.title },
+        template: "red",
+      },
+      elements: [
+        { tag: "div", text: { tag: "plain_text", content: alert.body } },
+        { tag: "hr" },
+        {
+          tag: "note",
+          elements: [
+            {
+              tag: "plain_text",
+              content: `server-ssl · ${new Date(alert.ts * 1000).toLocaleString("zh-CN", {
+                hour12: false,
+                timeZone: config.timeZone,
+              })}`,
+            },
+          ],
+        },
+      ],
+    },
+  };
+
+  if (config.feishuSecret) {
+    const timestamp = String(nowSeconds);
+    payload.timestamp = timestamp;
+    payload.sign = createHmac("sha256", `${timestamp}\n${config.feishuSecret}`)
+      .update("")
+      .digest("base64");
+  }
+  return payload;
+}
+
+function redact(message: string): string {
+  return message.replace(/https?:\/\/\S+/gi, "[REDACTED]").slice(0, 500);
+}
+
+export async function sendToFeishu(
+  alert: ServerSslAlert,
+  config: GatewayConfig,
+  fetchImpl: typeof fetch = fetch,
+  nowSeconds = Math.floor(Date.now() / 1000),
+): Promise<void> {
+  let response: Response;
+  try {
+    response = await fetchImpl(config.feishuWebhookUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(buildFeishuPayload(alert, config, nowSeconds)),
+      signal: AbortSignal.timeout(config.feishuTimeoutMs),
+    });
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    if (error instanceof Error && error.name === "TimeoutError") {
+      throw new DeliveryError("飞书请求超时");
+    }
+    throw new DeliveryError(`飞书网络错误: ${redact(message)}`);
+  }
+
+  if (!response.ok) throw new DeliveryError(`飞书 HTTP ${response.status}`);
+  let result: FeishuResponse;
+  try {
+    result = (await response.json()) as FeishuResponse;
+  } catch {
+    throw new DeliveryError("飞书响应不是合法 JSON");
+  }
+
+  const code = typeof result.code === "number" ? result.code : result.StatusCode;
+  if (code !== 0) {
+    const message = typeof result.msg === "string"
+      ? result.msg
+      : typeof result.StatusMessage === "string"
+        ? result.StatusMessage
+        : "未知业务错误";
+    throw new DeliveryError(`飞书业务错误 ${code ?? "unknown"}: ${redact(message)}`);
+  }
+}
+
