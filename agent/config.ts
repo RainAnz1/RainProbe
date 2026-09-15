@@ -7,6 +7,8 @@ export const config = {
   gfwIntervalSec: int("AGENT_GFW_INTERVAL", 1800),
   taskRefreshSec: int("AGENT_TASK_REFRESH_INTERVAL", 900),
   concurrency: int("AGENT_CONCURRENCY", 8),
+  hostMetricsEnabled: bool("AGENT_HOST_METRICS", true),
+  hostMetricsIntervalSec: int("AGENT_HOST_METRICS_INTERVAL", 60),
 };
 
 function required(key: string): string {
@@ -16,6 +18,12 @@ function required(key: string): string {
     process.exit(1);
   }
   return v;
+}
+
+function bool(key: string, fallback: boolean): boolean {
+  const v = env[key]?.trim().toLowerCase();
+  if (!v) return fallback;
+  return v === "1" || v === "true" || v === "yes" || v === "on";
 }
 
 function int(key: string, fallback: number): number {

@@ -60,3 +60,101 @@ export function uptimePct(points: ProbePoint[]): number | null {
   const ok = points.reduce((s, p) => s + (p.ok ? 1 : 0), 0);
   return Math.round((ok / points.length) * 1000) / 10;
 }
+
+// ---------------------------------------------------------------------------
+// 主机指标
+// ---------------------------------------------------------------------------
+
+export interface HostMetricPoint {
+  ts: number;
+  cpuPct: number | null;
+  memUsedPct: number | null;
+  diskMaxUsedPct: number | null;
+  load1: number | null;
+  netRxBytesPerSec: number | null;
+  netTxBytesPerSec: number | null;
+}
+
+export interface HostMetricBucket extends HostMetricPoint {
+  /** 桶内峰值，避免半小时均值把 100% 的尖峰抹平 */
+  cpuPctMax: number | null;
+  memUsedPctMax: number | null;
+  sampleCount: number;
+}
+
+/** 平均非 null 值；一个都没有时返回 null——桶内全空必须和「机器很闲」区分开。 */
+function avgOrNull(values: number[], decimals = 2): number | null {
+  if (values.length === 0) return null;
+  const factor = 10 ** decimals;
+  return Math.round((values.reduce((s, v) => s + v, 0) / values.length) * factor) / factor;
+}
+
+function maxOrNull(values: number[]): number | null {
+  return values.length === 0 ? null : Math.max(...values);
+}
+
+/**
+ * 与 `bucketProbeSeries` 同口径：逐字段只平均**非 null** 值，桶内该字段全为 null 时
+ * 产出 `null` 而不是 `0`。30 分钟一个桶的时候，「Agent 离线」和「CPU 空闲」
+ * 在图上绝不能长得一样。
+ */
+export function bucketHostMetricSeries(
+  points: HostMetricPoint[],
+  bucketSec: number,
+): HostMetricBucket[] {
+  type Field = Exclude<keyof HostMetricPoint, "ts">;
+  const FIELDS: Field[] = [
+    "cpuPct",
+    "memUsedPct",
+    "diskMaxUsedPct",
+    "load1",
+    "netRxBytesPerSec",
+    "netTxBytesPerSec",
+  ];
+
+  interface Acc {
+    ts: number;
+    sampleCount: number;
+    values: Record<Field, number[]>;
+  }
+  const map = new Map<number, Acc>();
+  for (const p of points) {
+    const key = bucketSec <= 1 ? p.ts : Math.floor(p.ts / bucketSec) * bucketSec;
+    let acc = map.get(key);
+    if (!acc) {
+      acc = {
+        ts: key,
+        sampleCount: 0,
+        values: {
+          cpuPct: [],
+          memUsedPct: [],
+          diskMaxUsedPct: [],
+          load1: [],
+          netRxBytesPerSec: [],
+          netTxBytesPerSec: [],
+        },
+      };
+      map.set(key, acc);
+    }
+    acc.sampleCount += 1;
+    for (const field of FIELDS) {
+      const value = p[field];
+      if (value !== null && Number.isFinite(value)) acc.values[field].push(value);
+    }
+  }
+
+  return [...map.values()]
+    .sort((a, b) => a.ts - b.ts)
+    .map((acc) => ({
+      ts: acc.ts,
+      sampleCount: acc.sampleCount,
+      cpuPct: avgOrNull(acc.values.cpuPct, 1),
+      cpuPctMax: maxOrNull(acc.values.cpuPct),
+      memUsedPct: avgOrNull(acc.values.memUsedPct, 1),
+      memUsedPctMax: maxOrNull(acc.values.memUsedPct),
+      diskMaxUsedPct: avgOrNull(acc.values.diskMaxUsedPct, 1),
+      load1: avgOrNull(acc.values.load1, 2),
+      netRxBytesPerSec: avgOrNull(acc.values.netRxBytesPerSec, 0),
+      netTxBytesPerSec: avgOrNull(acc.values.netTxBytesPerSec, 0),
+    }));
+}

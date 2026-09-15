@@ -43,3 +43,30 @@ export function formatRelative(tsSec: number | null | undefined, nowSec: number)
   if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
   return `${Math.floor(diff / 86400)} 天前`;
 }
+
+const BYTE_UNITS = ["B", "KB", "MB", "GB", "TB", "PB"];
+
+/** 二进制换算（1024），与 `df -h` / `free -h` 的显示口径一致。 */
+export function formatBytes(bytes: number | null | undefined): string {
+  if (bytes === null || bytes === undefined || !Number.isFinite(bytes)) return "—";
+  if (bytes < 1024) return `${Math.round(bytes)} B`;
+  let value = bytes;
+  let unit = 0;
+  while (value >= 1024 && unit < BYTE_UNITS.length - 1) {
+    value /= 1024;
+    unit += 1;
+  }
+  return `${value.toFixed(value >= 100 ? 0 : 1)} ${BYTE_UNITS[unit]}`;
+}
+
+export function formatBytesPerSec(bytesPerSec: number | null | undefined): string {
+  if (bytesPerSec === null || bytesPerSec === undefined || !Number.isFinite(bytesPerSec)) {
+    return "—";
+  }
+  return `${formatBytes(bytesPerSec)}/s`;
+}
+
+export function formatPercent(pct: number | null | undefined, decimals = 1): string {
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return "—";
+  return `${pct.toFixed(decimals)}%`;
+}

@@ -6,6 +6,7 @@ import { httpCheck } from "@/lib/probes/http";
 import { icmpPing } from "@/lib/probes/icmp";
 import { classifyGfw, type GfwItem } from "@/lib/probes/classify";
 import { classifyProbeError } from "@/lib/probes/probe-error";
+import { createHostMetricsCollector } from "@/lib/host/metrics";
 import type { PingOutcome } from "@/lib/probes/tcp";
 
 interface ProbeTask {
@@ -162,6 +163,31 @@ function sleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
+/**
+ * 主机指标采集器是模块级单例：CPU 与网速靠两次采样的增量算出来，
+ * 每轮新建采集器会让这两项永远是 null。
+ */
+const hostCollector = createHostMetricsCollector();
+let hostPrimed = false;
+
+async function reportHostMetrics(): Promise<void> {
+  const sample = await hostCollector.sample();
+  if (!hostPrimed) {
+    // 第一份样本只用来播种增量基线，不上报：它的 CPU 和网速必然是 null，
+    // 报上去只会在图上留一个空洞。下一轮就是完整数据。
+    hostPrimed = true;
+    console.log("[agent] 主机指标采集器已预热，下一周期开始上报");
+    return;
+  }
+  const data = await apiFetch<{ accepted: number; rejected: number; reason?: string }>(
+    "/api/agent/host-metrics",
+    { method: "POST", body: JSON.stringify({ sample: { ...sample, agentTs: Math.floor(Date.now() / 1000) } }) },
+  );
+  if (data.rejected > 0) {
+    console.warn(`[agent] 主机指标被拒收：${data.reason ?? "unknown"}`);
+  }
+}
+
 async function safeRun(label: string, fn: () => Promise<void>): Promise<void> {
   try {
     await fn();
@@ -178,11 +204,17 @@ async function main(): Promise<void> {
   console.log(
     `[agent] 探测间隔 ${config.probeIntervalSec}s / GFW 间隔 ${config.gfwIntervalSec}s / 任务刷新 ${config.taskRefreshSec}s`,
   );
+  console.log(
+    config.hostMetricsEnabled
+      ? `[agent] 主机指标上报已开启，间隔 ${config.hostMetricsIntervalSec}s`
+      : "[agent] 主机指标上报已关闭（AGENT_HOST_METRICS=false）",
+  );
 
   await safeRun("fetch-tasks", fetchTasks);
 
   let lastProbe = 0;
   let lastGfw = 0;
+  let lastHost = 0;
   let lastRefresh = Date.now();
 
   while (true) {
@@ -201,6 +233,14 @@ async function main(): Promise<void> {
     if (now - lastGfw >= config.gfwIntervalSec * 1000) {
       await safeRun("gfw", runGfwChecks);
       lastGfw = Date.now();
+    }
+
+    if (
+      config.hostMetricsEnabled &&
+      now - lastHost >= config.hostMetricsIntervalSec * 1000
+    ) {
+      await safeRun("host-metrics", reportHostMetrics);
+      lastHost = Date.now();
     }
 
     await sleep(5000);

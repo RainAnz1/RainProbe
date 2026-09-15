@@ -1,6 +1,17 @@
 "use client";
 
+import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { formatPercent } from "@/lib/format";
+
+interface NodeMetrics {
+  ts: number;
+  isFresh: boolean;
+  cpuPct: number | null;
+  memUsedPct: number | null;
+  diskMaxUsedPct: number | null;
+  load1: number | null;
+}
 
 interface Node {
   id: string;
@@ -14,6 +25,7 @@ interface Node {
   ipAddress: string;
   version: string;
   isOnline: boolean;
+  metrics: NodeMetrics | null;
 }
 
 const REGION_LABEL: Record<string, string> = {
@@ -43,6 +55,47 @@ function formatSeen(ts: number | null): string {
   if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
   if (diff < 86_400) return `${Math.floor(diff / 3600)} 小时前`;
   return `${Math.floor(diff / 86_400)} 天前`;
+}
+
+/** 与节点对比卡片同一套色阶：<70% 正常、70–90% 注意、>90% 危险。 */
+function usageClass(pct: number | null): string {
+  if (pct === null) return "text-zinc-500";
+  if (pct > 90) return "text-red-300";
+  if (pct >= 70) return "text-amber-300";
+  return "text-emerald-300";
+}
+
+function MetricsLine({ metrics }: { metrics: NodeMetrics | null }) {
+  if (!metrics) {
+    return (
+      <div className="mt-1 text-xs text-zinc-600">
+        未上报主机指标
+      </div>
+    );
+  }
+  return (
+    <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs">
+      <span className="text-zinc-500">
+        CPU <span className={usageClass(metrics.cpuPct)}>{formatPercent(metrics.cpuPct, 0)}</span>
+      </span>
+      <span className="text-zinc-500">
+        内存{" "}
+        <span className={usageClass(metrics.memUsedPct)}>{formatPercent(metrics.memUsedPct, 0)}</span>
+      </span>
+      <span className="text-zinc-500">
+        磁盘{" "}
+        <span className={usageClass(metrics.diskMaxUsedPct)}>
+          {formatPercent(metrics.diskMaxUsedPct, 0)}
+        </span>
+      </span>
+      <span className="text-zinc-500">
+        负载 <span className="text-zinc-300">{metrics.load1?.toFixed(2) ?? "—"}</span>
+      </span>
+      {!metrics.isFresh ? (
+        <span className="rounded bg-zinc-800 px-1.5 py-0.5 text-zinc-500">陈旧</span>
+      ) : null}
+    </div>
+  );
 }
 
 export function NodeManager() {
@@ -227,7 +280,11 @@ export function NodeManager() {
                 {node.isp ? ` · ${node.isp}` : ""}
                 {node.ipAddress ? ` · ${node.ipAddress}` : ""} · 最后上报 {formatSeen(node.lastSeenAt)}
               </div>
+              <MetricsLine metrics={node.metrics} />
             </div>
+            <Link className="btn" href={`/nodes/${encodeURIComponent(node.id)}`}>
+              详情 →
+            </Link>
             <button
               className="btn"
               disabled={busy}
