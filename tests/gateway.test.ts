@@ -9,6 +9,7 @@ import { parseAlertmanagerWebhook } from "../src/alertmanager.js";
 import { buildFeishuPayload } from "../src/feishu.js";
 import { SqliteDeliveryHistoryStore, type DeliveryHistoryStore } from "../src/history.js";
 import { SqliteIdempotencyStore } from "../src/idempotency.js";
+import { TokenBucketRateLimiter } from "../src/rate-limit.js";
 import { createGatewayServer } from "../src/server.js";
 import type { GatewayConfig } from "../src/types.js";
 
@@ -16,6 +17,7 @@ const NOW = 1_700_000_000;
 const SHARED_SECRET = "server-ssl-shared-secret-at-least-32-bytes";
 const GENERIC_SECRET = "generic-alert-shared-secret-at-least-32-bytes";
 const ADMIN_TOKEN = "delivery-history-admin-token-at-least-32-bytes";
+const METRICS_TOKEN = "prometheus-metrics-token-at-least-32-bytes";
 
 function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
   return {
@@ -30,6 +32,8 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     alertmanagerDedupSeconds: 300,
     historyRetentionSeconds: 30 * 86_400,
     historyMaxEntries: 10_000,
+    rateLimitRequestsPerMinute: 0,
+    rateLimitMaxSources: 1_000,
     feishuWebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-token",
     feishuRoutes: new Map(),
     genericSources: new Map(),
@@ -491,6 +495,113 @@ test("投递历史接口默认关闭并要求独立 Bearer Token", async (t) => 
   assert.equal((await fetch(`${enabledBaseUrl}/api/v1/admin/deliveries`, {
     headers: { Authorization: "Bearer wrong-token" },
   })).status, 401);
+});
+
+test("指标接口默认关闭并使用独立 Bearer Token", async (t) => {
+  const feishuFetch: typeof fetch = async () => new Response(JSON.stringify({ code: 0 }));
+  const disabledBaseUrl = await startGateway(t, feishuFetch);
+  assert.equal((await fetch(`${disabledBaseUrl}/metrics`)).status, 404);
+
+  const enabledBaseUrl = await startGateway(t, feishuFetch, { metricsApiToken: METRICS_TOKEN });
+  assert.equal((await fetch(`${enabledBaseUrl}/metrics`, {
+    headers: { Authorization: "Bearer wrong-token" },
+  })).status, 401);
+  const response = await fetch(`${enabledBaseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${METRICS_TOKEN}` },
+  });
+  assert.equal(response.status, 200);
+  assert.match(response.headers.get("content-type") ?? "", /text\/plain/);
+  const body = await response.text();
+  assert.match(body, /server_reminder_feishu_uptime_seconds 0/);
+  assert.match(body, /adapter="server-ssl",outcome="delivered"} 0/);
+  assert.doesNotMatch(body, /token|webhook|source=/i);
+});
+
+test("按来源限流实际投递但不拦截幂等重复请求", async (t) => {
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    genericWebhookSecret: GENERIC_SECRET,
+    adminApiToken: ADMIN_TOKEN,
+    metricsApiToken: METRICS_TOKEN,
+    rateLimitRequestsPerMinute: 1,
+  });
+  const send = async (id: string, source = "node-agent") => {
+    const rawBody = JSON.stringify({
+      id,
+      source,
+      severity: "critical",
+      title: "限流测试",
+      body: "告警正文",
+      ts: NOW,
+    });
+    return fetch(`${baseUrl}/api/v1/alerts`, {
+      method: "POST",
+      headers: genericSignedHeaders(rawBody),
+      body: rawBody,
+    });
+  };
+
+  const rejectedBody = JSON.stringify({
+    id: "limit-rejected",
+    source: "node-agent",
+    severity: "critical",
+    title: "错误签名",
+    body: "不应消耗限流额度",
+    ts: NOW,
+  });
+  assert.equal((await fetch(`${baseUrl}/api/v1/alerts`, {
+    method: "POST",
+    headers: genericSignedHeaders(rejectedBody, NOW, "wrong-secret"),
+    body: rejectedBody,
+  })).status, 401);
+  assert.equal((await send("limit-001")).status, 200);
+  const duplicate = await send("limit-001");
+  assert.equal(duplicate.status, 200);
+  assert.equal((await duplicate.json() as { duplicate: boolean }).duplicate, true);
+  const limited = await send("limit-002");
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "60");
+  assert.equal((await send("limit-other", "other-agent")).status, 200);
+  assert.equal(calls, 2);
+
+  const history = await fetch(`${baseUrl}/api/v1/admin/deliveries?status=rate_limited`, {
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  const historyBody = await history.text();
+  assert.equal(history.status, 200);
+  assert.match(historyBody, /"status":"rate_limited"/);
+  assert.doesNotMatch(historyBody, /limit-002|告警正文/);
+
+  const metrics = await fetch(`${baseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${METRICS_TOKEN}` },
+  });
+  const metricsBody = await metrics.text();
+  assert.match(metricsBody, /adapter="generic",outcome="delivered"} 2/);
+  assert.match(metricsBody, /adapter="generic",outcome="duplicate"} 1/);
+  assert.match(metricsBody, /adapter="generic",outcome="rate_limited"} 1/);
+  assert.match(metricsBody, /server_reminder_feishu_rate_limit_active_sources 2/);
+});
+
+test("令牌桶按时间补充额度并清理闲置来源", () => {
+  const limiter = new TokenBucketRateLimiter(2, 10);
+  assert.equal(limiter.take("node-agent", 100).allowed, true);
+  assert.equal(limiter.take("node-agent", 100).allowed, true);
+  assert.deepEqual(limiter.take("node-agent", 100), { allowed: false, retryAfterSeconds: 30 });
+  assert.equal(limiter.take("node-agent", 130).allowed, true);
+  assert.equal(limiter.activeSources(189), 1);
+  assert.equal(limiter.activeSources(190), 0);
+
+  const bounded = new TokenBucketRateLimiter(1, 10);
+  for (let index = 0; index < 12; index += 1) {
+    assert.equal(bounded.take(`source-${index}`, 200).allowed, true);
+  }
+  assert.equal(bounded.activeSources(200), 10);
 });
 
 test("投递历史记录成功、重复与失败且不返回告警正文", async (t) => {

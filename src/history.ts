@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { RequestError } from "./signature.js";
 
-export const DELIVERY_STATUSES = ["delivered", "duplicate", "failed"] as const;
+export const DELIVERY_STATUSES = ["delivered", "duplicate", "failed", "rate_limited"] as const;
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
 export type DeliveryAdapter = "server-ssl" | "generic" | "alertmanager";
 
@@ -65,7 +65,7 @@ export function parseDeliveryHistoryQuery(url: URL): DeliveryHistoryQuery {
 
   const statusRaw = url.searchParams.get("status") ?? undefined;
   if (statusRaw !== undefined && !DELIVERY_STATUSES.includes(statusRaw as DeliveryStatus)) {
-    throw new RequestError(400, "status 必须是 delivered、duplicate 或 failed");
+    throw new RequestError(400, "status 必须是 delivered、duplicate、failed 或 rate_limited");
   }
 
   return {

@@ -11,6 +11,12 @@ import {
   type DeliveryStatus,
 } from "./history.js";
 import { MemoryIdempotencyStore, type IdempotencyStore } from "./idempotency.js";
+import { GatewayMetrics } from "./metrics.js";
+import {
+  RateLimitError,
+  TokenBucketRateLimiter,
+  type SourceRateLimiter,
+} from "./rate-limit.js";
 import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
 import { RequestError, verifyBearerToken } from "./signature.js";
 import type { GatewayConfig } from "./types.js";
@@ -22,15 +28,33 @@ interface Dependencies {
   nowSeconds?: () => number;
   idempotencyStore?: IdempotencyStore;
   deliveryHistoryStore?: DeliveryHistoryStore;
+  rateLimiter?: SourceRateLimiter;
+  metrics?: GatewayMetrics;
 }
 
-function json(response: ServerResponse, status: number, value: unknown, requestId?: string): void {
+function json(
+  response: ServerResponse,
+  status: number,
+  value: unknown,
+  requestId?: string,
+  extraHeaders: Record<string, string> = {},
+): void {
   const body = JSON.stringify(value);
   response.writeHead(status, {
     "Content-Type": "application/json; charset=utf-8",
     "Content-Length": Buffer.byteLength(body),
     "Cache-Control": "no-store",
+    ...extraHeaders,
     ...(requestId ? { "X-Request-Id": requestId } : {}),
+  });
+  response.end(body);
+}
+
+function text(response: ServerResponse, status: number, body: string, contentType: string): void {
+  response.writeHead(status, {
+    "Content-Type": contentType,
+    "Content-Length": Buffer.byteLength(body),
+    "Cache-Control": "no-store",
   });
   response.end(body);
 }
@@ -54,6 +78,9 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     ?? new MemoryIdempotencyStore(config.idempotencyTtlSeconds, config.idempotencyMaxEntries);
   const deliveryHistory = dependencies.deliveryHistoryStore
     ?? new MemoryDeliveryHistoryStore(config.historyRetentionSeconds, config.historyMaxEntries);
+  const rateLimiter = dependencies.rateLimiter
+    ?? new TokenBucketRateLimiter(config.rateLimitRequestsPerMinute, config.rateLimitMaxSources);
+  const metrics = dependencies.metrics ?? new GatewayMetrics(nowSeconds());
 
   const eventHash = (identity: string): string => createHash("sha256").update(identity).digest("hex");
   const recordHistory = (
@@ -89,11 +116,19 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     try {
       const outcome = await task();
       recordHistory(requestId, source, adapter, outcome, identity, occurredAt);
+      metrics.recordDelivery(adapter, outcome);
       return outcome;
     } catch (error) {
-      recordHistory(requestId, source, adapter, "failed", identity, occurredAt);
+      const status = error instanceof RateLimitError ? "rate_limited" : "failed";
+      recordHistory(requestId, source, adapter, status, identity, occurredAt);
+      metrics.recordDelivery(adapter, status);
       throw error;
     }
+  };
+
+  const enforceRateLimit = (source: string, now: number): void => {
+    const result = rateLimiter.take(source, now);
+    if (!result.allowed) throw new RateLimitError(result.retryAfterSeconds ?? 1);
   };
 
   return createServer(async (request, response) => {
@@ -110,9 +145,34 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
         alertmanagerAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
         deliveryHistoryApi: config.adminApiToken ? "enabled" : "disabled",
+        metricsApi: config.metricsApiToken ? "enabled" : "disabled",
+        rateLimit: config.rateLimitRequestsPerMinute > 0 ? "enabled" : "disabled",
         sourceRoutes: config.genericSources.size,
         feishuRoutes: config.feishuRoutes.size + 1,
       });
+      return;
+    }
+    if (request.method === "GET" && requestUrl.pathname === "/metrics") {
+      if (!config.metricsApiToken) {
+        json(response, 404, { error: "not_found" }, requestId);
+        return;
+      }
+      try {
+        verifyBearerToken(request.headers, config.metricsApiToken);
+        const now = nowSeconds();
+        text(
+          response,
+          200,
+          metrics.render(now, rateLimiter.activeSources(now)),
+          "text/plain; version=0.0.4; charset=utf-8",
+        );
+      } catch (error) {
+        if (error instanceof RequestError) {
+          json(response, error.status, { error: error.message, requestId }, requestId);
+          return;
+        }
+        json(response, 500, { error: "metrics_render_failed", requestId }, requestId);
+      }
       return;
     }
     if (request.method === "GET" && requestUrl.pathname === "/api/v1/admin/deliveries") {
@@ -168,6 +228,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         );
         const input = parseServerSslAlert(rawBody, signedTimestamp);
         await trackDelivery(requestId, "server-ssl", "server-ssl", rawBody, now, async () => {
+          enforceRateLimit("server-ssl", now);
           await sendToFeishu({ ...input, source: "server-ssl", severity: "critical" }, config, fetchImpl, now);
           return "delivered";
         });
@@ -188,7 +249,10 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
           () => idempotency.deliver(
             `${alert.source}:alertmanager:${alert.id}`,
             now,
-            () => sendToFeishu(alert, config, fetchImpl, now, target),
+            async () => {
+              enforceRateLimit(alert.source, now);
+              await sendToFeishu(alert, config, fetchImpl, now, target);
+            },
             config.alertmanagerDedupSeconds,
           ),
         );
@@ -218,11 +282,24 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         () => idempotency.deliver(
           `${alert.source}:${alert.id}`,
           now,
-          () => sendToFeishu(alert, config, fetchImpl, now, target),
+          async () => {
+            enforceRateLimit(alert.source, now);
+            await sendToFeishu(alert, config, fetchImpl, now, target);
+          },
         ),
       );
       json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
     } catch (error) {
+      if (error instanceof RateLimitError) {
+        json(
+          response,
+          error.status,
+          { error: error.message, requestId },
+          requestId,
+          { "Retry-After": String(error.retryAfterSeconds) },
+        );
+        return;
+      }
       if (error instanceof RequestError) {
         json(response, error.status, { error: error.message, requestId }, requestId);
         return;

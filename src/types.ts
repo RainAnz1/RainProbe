@@ -12,6 +12,9 @@ export interface GatewayConfig {
   historyRetentionSeconds: number;
   historyMaxEntries: number;
   adminApiToken?: string;
+  metricsApiToken?: string;
+  rateLimitRequestsPerMinute: number;
+  rateLimitMaxSources: number;
   feishuWebhookUrl: string;
   feishuSecret?: string;
   feishuRoutes: Map<string, FeishuTarget>;

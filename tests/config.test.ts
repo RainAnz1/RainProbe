@@ -12,6 +12,9 @@ const CONFIG_NAMES = [
   "ADMIN_API_TOKEN",
   "HISTORY_RETENTION_DAYS",
   "HISTORY_MAX_ENTRIES",
+  "METRICS_API_TOKEN",
+  "RATE_LIMIT_REQUESTS_PER_MINUTE",
+  "RATE_LIMIT_MAX_SOURCES",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -80,4 +83,19 @@ test("解析投递历史管理配置并拒绝过短令牌", (t) => {
 
   process.env.ADMIN_API_TOKEN = "too-short";
   assert.throws(() => loadConfig(), /ADMIN_API_TOKEN 至少需要 32 字节/);
+});
+
+test("解析指标令牌和来源限流配置", (t) => {
+  configure(t, {
+    METRICS_API_TOKEN: "prometheus-metrics-token-at-least-32-bytes",
+    RATE_LIMIT_REQUESTS_PER_MINUTE: "120",
+    RATE_LIMIT_MAX_SOURCES: "500",
+  });
+  const config = loadConfig();
+  assert.equal(config.metricsApiToken, "prometheus-metrics-token-at-least-32-bytes");
+  assert.equal(config.rateLimitRequestsPerMinute, 120);
+  assert.equal(config.rateLimitMaxSources, 500);
+
+  process.env.METRICS_API_TOKEN = "too-short";
+  assert.throws(() => loadConfig(), /METRICS_API_TOKEN 至少需要 32 字节/);
 });

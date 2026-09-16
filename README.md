@@ -22,6 +22,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 通用入口使用 `source + id` 做成功投递幂等，同一事件重复请求不会重复通知。
 - 可为不同告警来源配置独立入口密钥，并将其路由到不同飞书群。
 - 可选的管理接口提供脱敏投递历史，便于排查成功、重复和失败请求。
+- 可选的来源令牌桶限流阻止通知风暴，并提供受保护的 Prometheus 指标。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
 
 ## 本地运行
@@ -76,6 +77,7 @@ X-Server-SSL-Signature: sha256=<64 位十六进制 HMAC>
 - `200`：飞书确认接收成功。
 - `400/401/413/415`：载荷、签名或请求格式无效，不应重试。
 - `502`：飞书投递失败，`server-ssl` 会按照现有规则退避重试。
+- `429`：已启用来源限流且额度暂时耗尽，按照 `Retry-After` 响应头稍后重试。
 
 ### 健康检查
 
@@ -92,7 +94,7 @@ Authorization: Bearer <ADMIN_API_TOKEN>
 ```
 
 支持 `limit`（1-100，默认 50）、`before`（上一页返回的 `nextCursor`）、`source` 和
-`status=delivered|duplicate|failed`。响应只包含序号、请求 ID、来源、适配器、结果、时间和
+`status=delivered|duplicate|failed|rate_limited`。响应只包含序号、请求 ID、来源、适配器、结果、时间和
 SHA-256 事件摘要；不会返回告警标题、正文、原始事件 ID、Webhook 地址或密钥。示例：
 
 ```bash
@@ -103,6 +105,30 @@ curl -fsS \
 
 历史记录写入是辅助能力。即使历史数据库写入失败，已经由飞书确认成功的请求仍返回 200，避免
 上游因管理功能故障重复发送通知。
+
+### `GET /metrics`
+
+Prometheus 文本指标端点默认关闭。配置独立的 `METRICS_API_TOKEN` 后，通过 Bearer Token 抓取：
+
+```yaml
+scrape_configs:
+  - job_name: server-reminder-feishu
+    metrics_path: /metrics
+    authorization:
+      type: Bearer
+      credentials_file: /run/secrets/reminder_metrics_token
+    static_configs:
+      - targets: [reminder.example.com]
+```
+
+指标包含进程运行时间、限流器当前跟踪的来源数量，以及按固定 `adapter` 和 `outcome` 标签统计的
+投递计数。指标不会输出来源名、告警内容、飞书路由或凭据，避免用户输入导致标签基数失控。
+
+### 来源限流
+
+设置 `RATE_LIMIT_REQUESTS_PER_MINUTE` 可启用按来源令牌桶限流。额度只在完成鉴权、载荷校验且
+确实需要调用飞书时消耗；幂等重复请求仍返回 `200` 和 `duplicate: true`。不同来源独立计数，
+超限返回 `429` 和 `Retry-After`，失败或限流请求不会写入成功幂等缓存。默认值 `0` 保持限流关闭。
 
 ### `POST /api/v1/alerts`
 
@@ -223,6 +249,9 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `ADMIN_API_TOKEN` | 空 | 可选，只读投递历史 API 的 Bearer Token，至少 32 字节 |
 | `HISTORY_RETENTION_DAYS` | `30` | 脱敏投递历史保留天数，1-365 |
 | `HISTORY_MAX_ENTRIES` | `10000` | 脱敏投递历史最大记录数，100-100000 |
+| `METRICS_API_TOKEN` | 空 | 可选，Prometheus `/metrics` 的独立 Bearer Token，至少 32 字节 |
+| `RATE_LIMIT_REQUESTS_PER_MINUTE` | `0` | 每个来源每分钟允许的实际投递数，0 表示关闭 |
+| `RATE_LIMIT_MAX_SOURCES` | `1000` | 内存令牌桶最多跟踪的来源数，10-100000 |
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |
 | `FEISHU_SECRET` | 空 | 可选，飞书机器人签名密钥 |
 | `FEISHU_TIMEOUT_MS` | `10000` | 飞书请求超时，100-60000 毫秒 |

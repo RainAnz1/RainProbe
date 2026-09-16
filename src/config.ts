@@ -17,6 +17,10 @@ function integer(name: string, fallback: number, min: number, max: number): numb
   return value;
 }
 
+function nonNegativeInteger(name: string, fallback: number, max: number): number {
+  return integer(name, fallback, 0, max);
+}
+
 function httpUrl(name: string): string {
   const value = required(name);
   let url: URL;
@@ -114,6 +118,10 @@ export function loadConfig(): GatewayConfig {
   if (adminApiToken && Buffer.byteLength(adminApiToken, "utf8") < 32) {
     throw new Error("ADMIN_API_TOKEN 至少需要 32 字节");
   }
+  const metricsApiToken = process.env.METRICS_API_TOKEN?.trim();
+  if (metricsApiToken && Buffer.byteLength(metricsApiToken, "utf8") < 32) {
+    throw new Error("METRICS_API_TOKEN 至少需要 32 字节");
+  }
   const feishuRoutes = parseFeishuRoutes();
   const genericSources = parseGenericSources(feishuRoutes);
   return {
@@ -130,6 +138,9 @@ export function loadConfig(): GatewayConfig {
     historyRetentionSeconds: integer("HISTORY_RETENTION_DAYS", 30, 1, 365) * 86_400,
     historyMaxEntries: integer("HISTORY_MAX_ENTRIES", 10_000, 100, 100_000),
     ...(adminApiToken ? { adminApiToken } : {}),
+    ...(metricsApiToken ? { metricsApiToken } : {}),
+    rateLimitRequestsPerMinute: nonNegativeInteger("RATE_LIMIT_REQUESTS_PER_MINUTE", 0, 60_000),
+    rateLimitMaxSources: integer("RATE_LIMIT_MAX_SOURCES", 1_000, 10, 100_000),
     feishuWebhookUrl: httpUrl("FEISHU_WEBHOOK_URL"),
     ...(feishuSecret ? { feishuSecret } : {}),
     feishuRoutes,
