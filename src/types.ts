@@ -8,6 +8,7 @@ export interface GatewayConfig {
   webhookMaxClockSkewSeconds: number;
   idempotencyTtlSeconds: number;
   idempotencyMaxEntries: number;
+  alertmanagerDedupSeconds: number;
   feishuWebhookUrl: string;
   feishuSecret?: string;
   feishuRoutes: Map<string, FeishuTarget>;

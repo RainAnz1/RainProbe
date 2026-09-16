@@ -130,6 +130,36 @@ GENERIC_SOURCES_JSON={"node-agent":{"secret":"<至少32字节的来源密钥>","
 `route` 留空或写为 `default` 时使用 `FEISHU_WEBHOOK_URL`。命名路由引用
 `FEISHU_ROUTES_JSON` 中的机器人。健康接口只返回路由和来源数量，不返回名称、地址或密钥。
 
+### `POST /api/v1/adapters/alertmanager/:source`
+
+接收 Prometheus Alertmanager 官方 Webhook V4 载荷，将告警分组转换为飞书卡片。它复用
+`GENERIC_SOURCES_JSON` 的来源密钥和机器人路由，但鉴权方式是：
+
+```text
+Authorization: Bearer <来源密钥>
+```
+
+Alertmanager 的通用 HTTP 配置原生支持 Bearer 凭据。建议使用凭据文件，并始终通过 HTTPS 调用网关：
+
+```yaml
+receivers:
+  - name: feishu-gateway
+    webhook_configs:
+      - url: https://reminder.example.com/api/v1/adapters/alertmanager/prometheus
+        send_resolved: true
+        max_alerts: 20
+        timeout: 10s
+        http_config:
+          authorization:
+            type: Bearer
+            credentials_file: /run/secrets/reminder_gateway_token
+```
+
+网关会将 `firing` 映射为对应严重级别，将 `resolved` 映射为绿色恢复卡片。相同分组、状态和
+告警指纹在 `ALERTMANAGER_DEDUP_SECONDS` 内只发送一次；窗口结束后仍允许 Alertmanager 的
+`repeat_interval` 再次提醒。载荷格式和 `http_config` 以
+[Alertmanager 官方配置文档](https://prometheus.io/docs/alerting/latest/configuration/)为准。
+
 ## 与 server-ssl 联动
 
 在本项目 `.env` 中配置：
@@ -166,6 +196,7 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `WEBHOOK_MAX_CLOCK_SKEW_SECONDS` | `300` | 最大允许时间偏差 |
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的持久化幂等时间 |
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |
+| `ALERTMANAGER_DEDUP_SECONDS` | `300` | Alertmanager 相同分组的短期去重窗口 |
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |
 | `FEISHU_SECRET` | 空 | 可选，飞书机器人签名密钥 |
 | `FEISHU_TIMEOUT_MS` | `10000` | 飞书请求超时，100-60000 毫秒 |

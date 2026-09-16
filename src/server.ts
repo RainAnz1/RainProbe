@@ -1,10 +1,11 @@
 import { randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { parseAlertmanagerWebhook } from "./alertmanager.js";
 import { sendToFeishu } from "./feishu.js";
 import { parseGenericAlert, verifyGenericSignature } from "./generic.js";
 import { MemoryIdempotencyStore, type IdempotencyStore } from "./idempotency.js";
 import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
-import { RequestError } from "./signature.js";
+import { RequestError, verifyBearerToken } from "./signature.js";
 import type { GatewayConfig } from "./types.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -56,6 +57,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         status: "ready",
         feishu: "configured",
         genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
+        alertmanagerAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
         sourceRoutes: config.genericSources.size,
         feishuRoutes: config.feishuRoutes.size + 1,
       });
@@ -63,11 +65,13 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     }
     const isServerSsl = requestUrl.pathname === "/api/v1/alerts/server-ssl";
     const isGenericRoot = requestUrl.pathname === "/api/v1/alerts";
-    const sourceMatch = isServerSsl ? null : /^\/api\/v1\/alerts\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
-    const sourceId = sourceMatch?.[1];
+    const genericSourceMatch = isServerSsl ? null : /^\/api\/v1\/alerts\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
+    const alertmanagerMatch = /^\/api\/v1\/adapters\/alertmanager\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
+    const isAlertmanager = alertmanagerMatch !== null;
+    const sourceId = genericSourceMatch?.[1] ?? alertmanagerMatch?.[1];
     const sourceConfig = sourceId ? config.genericSources.get(sourceId) : undefined;
-    const isGeneric = isGenericRoot || sourceId !== undefined;
-    if (request.method !== "POST" || (!isServerSsl && !isGeneric)) {
+    const isGeneric = isGenericRoot || genericSourceMatch !== null;
+    if (request.method !== "POST" || (!isServerSsl && !isGeneric && !isAlertmanager)) {
       json(response, 404, { error: "not_found" });
       return;
     }
@@ -94,6 +98,20 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         const input = parseServerSslAlert(rawBody, signedTimestamp);
         await sendToFeishu({ ...input, source: "server-ssl", severity: "critical" }, config, fetchImpl, now);
         json(response, 200, { ok: true, requestId }, requestId);
+        return;
+      }
+
+      if (isAlertmanager && sourceId && sourceConfig) {
+        verifyBearerToken(request.headers, sourceConfig.secret);
+        const alert = parseAlertmanagerWebhook(rawBody, sourceId, now);
+        const target = sourceConfig.route === "default" ? undefined : config.feishuRoutes.get(sourceConfig.route);
+        const outcome = await idempotency.deliver(
+          `${alert.source}:alertmanager:${alert.id}`,
+          now,
+          () => sendToFeishu(alert, config, fetchImpl, now, target),
+          config.alertmanagerDedupSeconds,
+        );
+        json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
         return;
       }
 

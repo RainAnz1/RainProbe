@@ -5,7 +5,12 @@ import { DatabaseSync } from "node:sqlite";
 export type DeliveryOutcome = "delivered" | "duplicate";
 
 export interface IdempotencyStore {
-  deliver(key: string, nowSeconds: number, task: () => Promise<void>): Promise<DeliveryOutcome>;
+  deliver(
+    key: string,
+    nowSeconds: number,
+    task: () => Promise<void>,
+    ttlSeconds?: number,
+  ): Promise<DeliveryOutcome>;
   close?(): void;
 }
 
@@ -16,9 +21,14 @@ abstract class CoordinatedIdempotencyStore implements IdempotencyStore {
 
   protected abstract prune(nowSeconds: number): void;
   protected abstract wasDelivered(key: string, nowSeconds: number): boolean;
-  protected abstract recordSuccess(key: string, nowSeconds: number): void;
+  protected abstract recordSuccess(key: string, nowSeconds: number, ttlSeconds: number): void;
 
-  async deliver(key: string, nowSeconds: number, task: () => Promise<void>): Promise<DeliveryOutcome> {
+  async deliver(
+    key: string,
+    nowSeconds: number,
+    task: () => Promise<void>,
+    ttlSeconds = this.ttlSeconds,
+  ): Promise<DeliveryOutcome> {
     this.prune(nowSeconds);
     if (this.wasDelivered(key, nowSeconds)) return "duplicate";
 
@@ -32,7 +42,7 @@ abstract class CoordinatedIdempotencyStore implements IdempotencyStore {
     this.inFlight.set(key, pending);
     try {
       await pending;
-      this.recordSuccess(key, nowSeconds);
+      this.recordSuccess(key, nowSeconds, ttlSeconds);
       return "delivered";
     } finally {
       this.inFlight.delete(key);
@@ -51,8 +61,8 @@ export class MemoryIdempotencyStore extends CoordinatedIdempotencyStore {
   }
 
   protected prune(nowSeconds: number): void {
-    for (const [key, deliveredAt] of this.successful) {
-      if (nowSeconds - deliveredAt >= this.ttlSeconds) this.successful.delete(key);
+    for (const [key, expiresAt] of this.successful) {
+      if (expiresAt <= nowSeconds) this.successful.delete(key);
     }
   }
 
@@ -60,8 +70,8 @@ export class MemoryIdempotencyStore extends CoordinatedIdempotencyStore {
     return this.successful.has(key);
   }
 
-  protected recordSuccess(key: string, nowSeconds: number): void {
-    this.successful.set(key, nowSeconds);
+  protected recordSuccess(key: string, nowSeconds: number, ttlSeconds: number): void {
+    this.successful.set(key, nowSeconds + ttlSeconds);
     while (this.successful.size > this.maxEntries) {
       const oldest = this.successful.keys().next().value as string | undefined;
       if (!oldest) return;
@@ -106,14 +116,14 @@ export class SqliteIdempotencyStore extends CoordinatedIdempotencyStore {
       .get(key, nowSeconds) !== undefined;
   }
 
-  protected recordSuccess(key: string, nowSeconds: number): void {
+  protected recordSuccess(key: string, nowSeconds: number, ttlSeconds: number): void {
     this.database.prepare(`
       INSERT INTO alert_idempotency (key, delivered_at, expires_at)
       VALUES (?, ?, ?)
       ON CONFLICT(key) DO UPDATE SET
         delivered_at = excluded.delivered_at,
         expires_at = excluded.expires_at
-    `).run(key, nowSeconds, nowSeconds + this.ttlSeconds);
+    `).run(key, nowSeconds, nowSeconds + ttlSeconds);
 
     const row = this.database.prepare("SELECT COUNT(*) AS count FROM alert_idempotency").get() as { count: number };
     const overflow = row.count - this.maxEntries;

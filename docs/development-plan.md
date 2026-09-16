@@ -39,9 +39,18 @@
 - 来源可以使用默认机器人，也可以绑定独立飞书 Webhook 与飞书签名密钥。
 - 路由和来源配置通过环境变量中的 JSON 提供，不进入 SQLite；健康接口只展示数量。
 
+### V0.5：Prometheus Alertmanager 适配器
+
+- 新增 `/api/v1/adapters/alertmanager/:source`，兼容 Alertmanager 官方 Webhook V4 载荷。
+- 通过来源专用 Bearer Token 鉴权，并复用该来源绑定的飞书机器人路由。
+- 将 firing/resolved、severity、公共标签、摘要和最多 10 条告警转换为不同颜色的飞书卡片。
+- 根据分组键、状态和告警指纹生成稳定事件 ID；使用独立短期窗口吸收模糊重试，但允许
+  Alertmanager 在 `repeat_interval` 到达后再次提醒。
+- 限制请求体大小和卡片展开数量，不保存原始 Alertmanager 载荷。
+
 ## 后续候选
 
-1. Prometheus Alertmanager、Grafana、Sentry 等常见载荷适配器。
+1. Grafana、Sentry 等常见载荷适配器。
 2. 只读投递历史与失败重放管理页面。
 3. 指标端点和按来源的速率限制。
 

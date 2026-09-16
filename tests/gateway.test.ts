@@ -5,6 +5,7 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
+import { parseAlertmanagerWebhook } from "../src/alertmanager.js";
 import { buildFeishuPayload } from "../src/feishu.js";
 import { SqliteIdempotencyStore } from "../src/idempotency.js";
 import { createGatewayServer } from "../src/server.js";
@@ -24,6 +25,7 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     webhookMaxClockSkewSeconds: 300,
     idempotencyTtlSeconds: 86_400,
     idempotencyMaxEntries: 10_000,
+    alertmanagerDedupSeconds: 300,
     feishuWebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-token",
     feishuRoutes: new Map(),
     genericSources: new Map(),
@@ -354,6 +356,97 @@ test("来源专用入口拒绝路径与载荷来源不一致", async (t) => {
 
   assert.equal(response.status, 400);
   assert.equal(calls, 0);
+});
+
+test("Alertmanager 使用来源 Bearer Token 并路由到指定机器人", async (t) => {
+  const sourceSecret = "alertmanager-source-secret-at-least-32-bytes";
+  let calls = 0;
+  let destination = "";
+  let forwardedBody: Record<string, unknown> | undefined;
+  const feishuFetch: typeof fetch = async (input, init) => {
+    calls += 1;
+    destination = String(input);
+    forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    feishuRoutes: new Map([
+      ["ops", { webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/alertmanager-ops" }],
+    ]),
+    genericSources: new Map([
+      ["prometheus", { secret: sourceSecret, route: "ops" }],
+    ]),
+  });
+  const rawBody = JSON.stringify({
+    version: "4",
+    groupKey: "{}:{alertname=\"HighLoad\"}",
+    status: "firing",
+    receiver: "feishu",
+    truncatedAlerts: 0,
+    commonLabels: { alertname: "HighLoad", severity: "critical" },
+    commonAnnotations: { summary: "服务器负载持续过高" },
+    alerts: [
+      {
+        status: "firing",
+        labels: { alertname: "HighLoad", instance: "server-01:9100" },
+        annotations: { summary: "15 分钟负载超过阈值" },
+        startsAt: "2026-09-16T06:00:00Z",
+        endsAt: "0001-01-01T00:00:00Z",
+        fingerprint: "abc123",
+      },
+    ],
+  });
+  const request = () => fetch(`${baseUrl}/api/v1/adapters/alertmanager/prometheus`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${sourceSecret}` },
+    body: rawBody,
+  });
+
+  const first = await request();
+  const duplicate = await request();
+  assert.equal(first.status, 200);
+  assert.equal((await first.json() as { duplicate: boolean }).duplicate, false);
+  assert.equal((await duplicate.json() as { duplicate: boolean }).duplicate, true);
+  assert.equal(calls, 1);
+  assert.match(destination, /alertmanager-ops$/);
+  const card = forwardedBody?.card as { header: { template: string }; elements: Array<Record<string, unknown>> };
+  assert.equal(card.header.template, "red");
+  assert.match(JSON.stringify(card), /server-01:9100/);
+});
+
+test("Alertmanager 拒绝错误 Bearer Token", async (t) => {
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }));
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    genericSources: new Map([
+      ["prometheus", { secret: "alertmanager-source-secret-at-least-32-bytes", route: "default" }],
+    ]),
+  });
+  const response = await fetch(`${baseUrl}/api/v1/adapters/alertmanager/prometheus`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: "Bearer wrong-token" },
+    body: JSON.stringify({ status: "firing", groupKey: "test", alerts: [{}] }),
+  });
+  assert.equal(response.status, 401);
+  assert.equal(calls, 0);
+});
+
+test("Alertmanager 恢复通知映射为绿色卡片", () => {
+  const alert = parseAlertmanagerWebhook(JSON.stringify({
+    version: "4",
+    groupKey: "{}:{alertname=\"DiskFull\"}",
+    status: "resolved",
+    commonLabels: { alertname: "DiskFull", severity: "critical" },
+    alerts: [{ fingerprint: "resolved-001", labels: { instance: "server-02" } }],
+  }), "prometheus", NOW);
+  const payload = buildFeishuPayload(alert, config(), NOW);
+  assert.equal((payload.card as { header: { template: string } }).header.template, "green");
+  assert.match(alert.title, /已恢复/);
 });
 
 test("SQLite 幂等记录可跨重启保留并在到期后释放", async (t) => {

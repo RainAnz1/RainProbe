@@ -122,6 +122,7 @@ export function loadConfig(): GatewayConfig {
     webhookMaxClockSkewSeconds: integer("WEBHOOK_MAX_CLOCK_SKEW_SECONDS", 300, 1, 3_600),
     idempotencyTtlSeconds: integer("IDEMPOTENCY_TTL_SECONDS", 86_400, 60, 604_800),
     idempotencyMaxEntries: integer("IDEMPOTENCY_MAX_ENTRIES", 10_000, 100, 100_000),
+    alertmanagerDedupSeconds: integer("ALERTMANAGER_DEDUP_SECONDS", 300, 60, 3_600),
     feishuWebhookUrl: httpUrl("FEISHU_WEBHOOK_URL"),
     ...(feishuSecret ? { feishuSecret } : {}),
     feishuRoutes,

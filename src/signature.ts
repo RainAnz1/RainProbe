@@ -61,3 +61,14 @@ export function verifyHmacSignature(
   return timestamp;
 }
 
+export function verifyBearerToken(headers: IncomingHttpHeaders, secret: string): void {
+  const authorization = headers.authorization;
+  if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
+    throw new RequestError(401, "缺少或无效的 Bearer Token");
+  }
+  const supplied = Buffer.from(authorization.slice("Bearer ".length), "utf8");
+  const expected = Buffer.from(secret, "utf8");
+  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+    throw new RequestError(401, "Bearer Token 无效");
+  }
+}
