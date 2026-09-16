@@ -16,6 +16,7 @@ const CONFIG_NAMES = [
   "RATE_LIMIT_REQUESTS_PER_MINUTE",
   "RATE_LIMIT_MAX_SOURCES",
   "GRAFANA_DEDUP_SECONDS",
+  "SENTRY_DEDUP_SECONDS",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -104,4 +105,9 @@ test("解析指标令牌和来源限流配置", (t) => {
 test("解析 Grafana 短期去重窗口", (t) => {
   configure(t, { GRAFANA_DEDUP_SECONDS: "600" });
   assert.equal(loadConfig().grafanaDedupSeconds, 600);
+});
+
+test("解析 Sentry 短期去重窗口", (t) => {
+  configure(t, { SENTRY_DEDUP_SECONDS: "900" });
+  assert.equal(loadConfig().sentryDedupSeconds, 900);
 });

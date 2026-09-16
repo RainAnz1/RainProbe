@@ -19,6 +19,7 @@ import {
   type SourceRateLimiter,
 } from "./rate-limit.js";
 import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
+import { parseSentryWebhook, verifySentrySignature } from "./sentry.js";
 import { RequestError, verifyBearerToken } from "./signature.js";
 import type { GatewayConfig } from "./types.js";
 
@@ -146,6 +147,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
         alertmanagerAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
         grafanaAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
+        sentryAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
         deliveryHistoryApi: config.adminApiToken ? "enabled" : "disabled",
         metricsApi: config.metricsApiToken ? "enabled" : "disabled",
         rateLimit: config.rateLimitRequestsPerMinute > 0 ? "enabled" : "disabled",
@@ -201,12 +203,14 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     const genericSourceMatch = isServerSsl ? null : /^\/api\/v1\/alerts\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
     const alertmanagerMatch = /^\/api\/v1\/adapters\/alertmanager\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
     const grafanaMatch = /^\/api\/v1\/adapters\/grafana\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
+    const sentryMatch = /^\/api\/v1\/adapters\/sentry\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
     const isAlertmanager = alertmanagerMatch !== null;
     const isGrafana = grafanaMatch !== null;
-    const sourceId = genericSourceMatch?.[1] ?? alertmanagerMatch?.[1] ?? grafanaMatch?.[1];
+    const isSentry = sentryMatch !== null;
+    const sourceId = genericSourceMatch?.[1] ?? alertmanagerMatch?.[1] ?? grafanaMatch?.[1] ?? sentryMatch?.[1];
     const sourceConfig = sourceId ? config.genericSources.get(sourceId) : undefined;
     const isGeneric = isGenericRoot || genericSourceMatch !== null;
-    if (request.method !== "POST" || (!isServerSsl && !isGeneric && !isAlertmanager && !isGrafana)) {
+    if (request.method !== "POST" || (!isServerSsl && !isGeneric && !isAlertmanager && !isGrafana && !isSentry)) {
       json(response, 404, { error: "not_found" });
       return;
     }
@@ -288,6 +292,30 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
               await sendToFeishu(alert, config, fetchImpl, now, target);
             },
             config.grafanaDedupSeconds,
+          ),
+        );
+        json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
+        return;
+      }
+
+      if (isSentry && sourceId && sourceConfig) {
+        const resource = verifySentrySignature(rawBody, request.headers, sourceConfig.secret);
+        const alert = parseSentryWebhook(rawBody, sourceId, resource, now);
+        const target = sourceConfig.route === "default" ? undefined : config.feishuRoutes.get(sourceConfig.route);
+        const outcome = await trackDelivery(
+          requestId,
+          alert.source,
+          "sentry",
+          alert.id,
+          now,
+          () => idempotency.deliver(
+            `${alert.source}:sentry:${alert.id}`,
+            now,
+            async () => {
+              enforceRateLimit(alert.source, now);
+              await sendToFeishu(alert, config, fetchImpl, now, target);
+            },
+            config.sentryDedupSeconds,
           ),
         );
         json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);

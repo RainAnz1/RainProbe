@@ -18,6 +18,8 @@
 - Alertmanager 短期去重不能永久压制其 `repeat_interval`，应使用独立的有限窗口。
 - Grafana 适配器必须按官方规则校验原始请求体 HMAC：`timestamp + ":" + body`，并检查时间戳新鲜度。
 - Grafana 载荷中的链接只允许 HTTP(S)，不得把其他协议写入飞书卡片。
+- Sentry 适配器必须使用原始请求体校验 `Sentry-Hook-Signature` HMAC-SHA256，并只接受告警类资源。
+- Sentry 卡片不得复制 Actor 或用户个人信息；载荷链接只允许 HTTP(S)，重试使用独立的有限去重窗口。
 - 多机器人路由配置不得通过健康接口、日志或错误响应泄露地址和密钥，只能公开数量。
 - 通用入口的幂等键由 `source` 与 `id` 共同组成，失败投递不得写入成功缓存。
 - 生产环境幂等状态保存在 Node.js 内置 SQLite 中；结构调整必须兼容已有 `reminder.db`。

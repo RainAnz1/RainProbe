@@ -24,6 +24,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 可选的管理接口提供脱敏投递历史，便于排查成功、重复和失败请求。
 - 可选的来源令牌桶限流阻止通知风暴，并提供受保护的 Prometheus 指标。
 - 原生接收 Grafana Alerting Webhook，将仪表盘、面板和静默地址加入飞书告警卡片。
+- 原生接收 Sentry Issue、Error、Issue Alert 和 Metric Alert Webhook。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
 
 ## 本地运行
@@ -254,6 +255,29 @@ Silence URL；非 HTTP(S) 链接会被丢弃。相同分组、状态和指纹在
 投递一次。字段及签名规则参见
 [Grafana 官方 Webhook 文档](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/)。
 
+### `POST /api/v1/adapters/sentry/:source`
+
+接收 Sentry Integration Platform 的告警 Webhook，并复用 `GENERIC_SOURCES_JSON` 中对应来源的
+密钥和飞书路由。创建 Sentry Internal Integration 时，将 Webhook URL 配置为：
+
+```text
+https://reminder.example.com/api/v1/adapters/sentry/sentry-prod
+```
+
+将 Sentry 生成的 Client Secret 填入 `GENERIC_SOURCES_JSON` 中 `sentry-prod` 的 `secret`。网关按
+官方规则使用 Client Secret 对原始请求体计算 HMAC-SHA256，并和以下请求头进行常量时间比较：
+
+```text
+Sentry-Hook-Signature: <64 位十六进制 HMAC>
+Sentry-Hook-Resource: issue | error | event_alert | metric_alert
+```
+
+支持 Issue、Error、Issue Alert 和 Metric Alert 的创建、触发、警告、严重、解决、归档及分派通知。
+卡片包含项目、环境、事件标识、位置和 Sentry HTTP(S) 链接，但不会复制 Actor 或用户信息。Sentry
+签名协议不带时间戳，因此相同资源、动作和事件会在 `SENTRY_DEDUP_SECONDS` 内持久化去重；生产环境
+必须使用 HTTPS，并妥善保管和定期轮换 Client Secret。载荷与签名规则参见
+[Sentry 官方 Webhook 文档](https://docs.sentry.io/product/integrations/integration-platform/webhooks/)。
+
 飞书侧发送格式遵循
 [飞书开放平台自定义机器人使用指南](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)：
 使用 `interactive` 消息卡片，可选启用飞书机器人签名，并同时检查 HTTP 状态和飞书业务响应码。
@@ -296,6 +320,7 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |
 | `ALERTMANAGER_DEDUP_SECONDS` | `300` | Alertmanager 相同分组的短期去重窗口 |
 | `GRAFANA_DEDUP_SECONDS` | `300` | Grafana 相同分组的短期去重窗口 |
+| `SENTRY_DEDUP_SECONDS` | `300` | Sentry 相同资源、动作和事件的短期去重窗口 |
 | `ADMIN_API_TOKEN` | 空 | 可选，只读投递历史 API 的 Bearer Token，至少 32 字节 |
 | `HISTORY_RETENTION_DAYS` | `30` | 脱敏投递历史保留天数，1-365 |
 | `HISTORY_MAX_ENTRIES` | `10000` | 脱敏投递历史最大记录数，100-100000 |

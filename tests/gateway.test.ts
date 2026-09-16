@@ -12,6 +12,7 @@ import { SqliteDeliveryHistoryStore, type DeliveryHistoryStore } from "../src/hi
 import { SqliteIdempotencyStore } from "../src/idempotency.js";
 import { TokenBucketRateLimiter } from "../src/rate-limit.js";
 import { createGatewayServer } from "../src/server.js";
+import { parseSentryWebhook } from "../src/sentry.js";
 import type { GatewayConfig } from "../src/types.js";
 
 const NOW = 1_700_000_000;
@@ -32,6 +33,7 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     idempotencyMaxEntries: 10_000,
     alertmanagerDedupSeconds: 300,
     grafanaDedupSeconds: 300,
+    sentryDedupSeconds: 300,
     historyRetentionSeconds: 30 * 86_400,
     historyMaxEntries: 10_000,
     rateLimitRequestsPerMinute: 0,
@@ -74,6 +76,15 @@ function grafanaSignedHeaders(rawBody: string, timestamp = NOW, secret = GENERIC
     "Content-Type": "application/json",
     "X-Grafana-Alerting-Signature-Timestamp": String(timestamp),
     "X-Grafana-Alerting-Signature": signature,
+  };
+}
+
+function sentrySignedHeaders(rawBody: string, resource: string, secret = GENERIC_SECRET) {
+  const signature = createHmac("sha256", secret).update(rawBody).digest("hex");
+  return {
+    "Content-Type": "application/json",
+    "Sentry-Hook-Signature": signature,
+    "Sentry-Hook-Resource": resource,
   };
 }
 
@@ -591,6 +602,110 @@ test("Grafana 恢复通知映射为绿色卡片", () => {
   const payload = buildFeishuPayload(alert, config(), NOW);
   assert.equal((payload.card as { header: { template: string } }).header.template, "green");
   assert.match(alert.title, /已恢复/);
+});
+
+test("Sentry 使用官方原始请求体签名并转发 Issue 卡片", async (t) => {
+  const sourceSecret = "sentry-client-secret-at-least-32-bytes";
+  let calls = 0;
+  let destination = "";
+  let forwardedBody: Record<string, unknown> | undefined;
+  const feishuFetch: typeof fetch = async (input, init) => {
+    calls += 1;
+    destination = String(input);
+    forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    feishuRoutes: new Map([
+      ["dev", { webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/sentry-dev" }],
+    ]),
+    genericSources: new Map([
+      ["sentry-prod", { secret: sourceSecret, route: "dev" }],
+    ]),
+  });
+  const rawBody = JSON.stringify({
+    action: "created",
+    installation: { uuid: "installation-id" },
+    data: {
+      issue: {
+        id: "55112233",
+        shortId: "API-42",
+        title: "TypeError: cannot read properties of undefined",
+        culprit: "checkout.submit(order)",
+        level: "error",
+        project: { id: "100", slug: "checkout-api", name: "Checkout API" },
+        permalink: "https://sentry.example.com/issues/55112233/",
+      },
+    },
+    actor: { type: "user", name: "Operator", email: "operator@example.com" },
+  });
+  const request = () => fetch(`${baseUrl}/api/v1/adapters/sentry/sentry-prod`, {
+    method: "POST",
+    headers: sentrySignedHeaders(rawBody, "issue", sourceSecret),
+    body: rawBody,
+  });
+
+  const first = await request();
+  const duplicate = await request();
+  assert.equal(first.status, 200);
+  assert.equal((await first.json() as { duplicate: boolean }).duplicate, false);
+  assert.equal((await duplicate.json() as { duplicate: boolean }).duplicate, true);
+  assert.equal(calls, 1);
+  assert.match(destination, /sentry-dev$/);
+  const card = forwardedBody?.card as { header: { template: string }; elements: Array<Record<string, unknown>> };
+  assert.equal(card.header.template, "red");
+  const cardJson = JSON.stringify(card);
+  assert.match(cardJson, /checkout-api/);
+  assert.match(cardJson, /API-42/);
+  assert.match(cardJson, /issues\/55112233/);
+  assert.doesNotMatch(cardJson, /operator@example\.com/);
+});
+
+test("Sentry 拒绝错误签名和非告警资源", async (t) => {
+  const sourceSecret = "sentry-client-secret-at-least-32-bytes";
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }));
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    genericSources: new Map([["sentry-prod", { secret: sourceSecret, route: "default" }]]),
+  });
+  const rawBody = JSON.stringify({ action: "created", data: { issue: { id: "1", title: "Test" } } });
+  const wrong = await fetch(`${baseUrl}/api/v1/adapters/sentry/sentry-prod`, {
+    method: "POST",
+    headers: sentrySignedHeaders(rawBody, "issue", "wrong-secret"),
+    body: rawBody,
+  });
+  const unsupported = await fetch(`${baseUrl}/api/v1/adapters/sentry/sentry-prod`, {
+    method: "POST",
+    headers: sentrySignedHeaders(rawBody, "installation", sourceSecret),
+    body: rawBody,
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(unsupported.status, 400);
+  assert.equal(calls, 0);
+});
+
+test("Sentry Metric Alert 恢复通知映射为绿色卡片", () => {
+  const alert = parseSentryWebhook(JSON.stringify({
+    action: "resolved",
+    data: {
+      description_title: "Checkout latency",
+      description_text: "p95 latency returned below threshold",
+      metric_alert: {
+        id: "metric-alert-42",
+        title: "Checkout latency",
+        level: "critical",
+        web_url: "https://sentry.example.com/alerts/rules/42/",
+      },
+    },
+  }), "sentry-prod", "metric_alert", NOW);
+  const payload = buildFeishuPayload(alert, config(), NOW);
+  assert.equal((payload.card as { header: { template: string } }).header.template, "green");
+  assert.match(alert.title, /已解决/);
 });
 
 test("SQLite 幂等记录可跨重启保留并在到期后释放", async (t) => {

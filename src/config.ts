@@ -136,6 +136,7 @@ export function loadConfig(): GatewayConfig {
     idempotencyMaxEntries: integer("IDEMPOTENCY_MAX_ENTRIES", 10_000, 100, 100_000),
     alertmanagerDedupSeconds: integer("ALERTMANAGER_DEDUP_SECONDS", 300, 60, 3_600),
     grafanaDedupSeconds: integer("GRAFANA_DEDUP_SECONDS", 300, 60, 3_600),
+    sentryDedupSeconds: integer("SENTRY_DEDUP_SECONDS", 300, 60, 3_600),
     historyRetentionSeconds: integer("HISTORY_RETENTION_DAYS", 30, 1, 365) * 86_400,
     historyMaxEntries: integer("HISTORY_MAX_ENTRIES", 10_000, 100, 100_000),
     ...(adminApiToken ? { adminApiToken } : {}),
