@@ -3,7 +3,7 @@
 一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
 及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
 
-当前稳定版本为 `v1.0.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
+当前稳定版本为 `v1.1.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
 兼容政策见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
 
 ## 为什么单独部署
@@ -114,6 +114,23 @@ curl -fsS \
 
 历史记录写入是辅助能力。即使历史数据库写入失败，已经由飞书确认成功的请求仍返回 200，避免
 上游因管理功能故障重复发送通知。
+
+### `POST /api/v1/admin/test-delivery`
+
+用于部署后验证默认或命名飞书路由。接口默认关闭，只有设置独立的 `TEST_API_TOKEN` 后才启用：
+
+```bash
+curl -fsS -X POST \
+  -H "Authorization: Bearer $TEST_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"route":"ops"}' \
+  https://reminder.example.com/api/v1/admin/test-delivery
+```
+
+省略 `route` 或写为 `default` 时测试默认机器人。请求体只允许 `route`，消息标题和正文由网关固定
+生成，不能借此发送任意内容。每个路由受 `TEST_DELIVERY_COOLDOWN_SECONDS` 独立限制，过快请求返回
+429；投递失败也会进入冷却，避免故障期间重复轰炸飞书。结果写入脱敏历史和固定 `adapter=test`
+指标，但不会公开路由名或机器人地址，历史事件摘要也不由路由名派生。
 
 ### `GET /metrics`
 
@@ -334,6 +351,8 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `HISTORY_RETENTION_DAYS` | `30` | 脱敏投递历史保留天数，1-365 |
 | `HISTORY_MAX_ENTRIES` | `10000` | 脱敏投递历史最大记录数，100-100000 |
 | `METRICS_API_TOKEN` | 空 | 可选，Prometheus `/metrics` 的独立 Bearer Token，至少 32 字节 |
+| `TEST_API_TOKEN` | 空 | 可选，固定内容测试投递接口的独立 Bearer Token，至少 32 字节 |
+| `TEST_DELIVERY_COOLDOWN_SECONDS` | `30` | 同一飞书路由测试投递的冷却时间，5-3600 秒 |
 | `RATE_LIMIT_REQUESTS_PER_MINUTE` | `0` | 每个来源每分钟允许的实际投递数，0 表示关闭 |
 | `RATE_LIMIT_MAX_SOURCES` | `1000` | 内存令牌桶最多跟踪的来源数，10-100000 |
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |

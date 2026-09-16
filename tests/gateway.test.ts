@@ -20,6 +20,7 @@ const SHARED_SECRET = "server-ssl-shared-secret-at-least-32-bytes";
 const GENERIC_SECRET = "generic-alert-shared-secret-at-least-32-bytes";
 const ADMIN_TOKEN = "delivery-history-admin-token-at-least-32-bytes";
 const METRICS_TOKEN = "prometheus-metrics-token-at-least-32-bytes";
+const TEST_TOKEN = "test-delivery-admin-token-at-least-32-bytes";
 
 function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
   return {
@@ -38,6 +39,7 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     sentryDedupSeconds: 300,
     historyRetentionSeconds: 30 * 86_400,
     historyMaxEntries: 10_000,
+    testDeliveryCooldownSeconds: 30,
     rateLimitRequestsPerMinute: 0,
     rateLimitMaxSources: 1_000,
     feishuWebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-token",
@@ -747,6 +749,88 @@ test("投递历史接口默认关闭并要求独立 Bearer Token", async (t) => 
   })).status, 401);
 });
 
+test("测试投递接口默认关闭并要求独立 Bearer Token", async (t) => {
+  const feishuFetch: typeof fetch = async () => new Response(JSON.stringify({ code: 0 }));
+  const disabledBaseUrl = await startGateway(t, feishuFetch);
+  assert.equal((await fetch(`${disabledBaseUrl}/api/v1/admin/test-delivery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  })).status, 404);
+
+  const enabledBaseUrl = await startGateway(t, feishuFetch, { testApiToken: TEST_TOKEN });
+  assert.equal((await fetch(`${enabledBaseUrl}/api/v1/admin/test-delivery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: "{}",
+  })).status, 401);
+  assert.equal((await fetch(`${enabledBaseUrl}/api/v1/admin/test-delivery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${ADMIN_TOKEN}` },
+    body: "{}",
+  })).status, 401);
+});
+
+test("测试投递使用固定消息、命名路由和独立冷却时间", async (t) => {
+  let calls = 0;
+  let destination = "";
+  let forwardedBody: Record<string, unknown> | undefined;
+  const feishuFetch: typeof fetch = async (input, init) => {
+    calls += 1;
+    destination = String(input);
+    forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    testApiToken: TEST_TOKEN,
+    adminApiToken: ADMIN_TOKEN,
+    metricsApiToken: METRICS_TOKEN,
+    testDeliveryCooldownSeconds: 30,
+    feishuRoutes: new Map([
+      ["ops", { webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-ops" }],
+    ]),
+  });
+  const send = (body: string) => fetch(`${baseUrl}/api/v1/admin/test-delivery`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${TEST_TOKEN}` },
+    body,
+  });
+
+  const injected = await send(JSON.stringify({ route: "ops", title: "任意消息注入" }));
+  assert.equal(injected.status, 400);
+  assert.equal(calls, 0);
+
+  const first = await send(JSON.stringify({ route: "ops" }));
+  const limited = await send(JSON.stringify({ route: "ops" }));
+  assert.equal(first.status, 200);
+  assert.equal(limited.status, 429);
+  assert.equal(limited.headers.get("retry-after"), "30");
+  assert.equal(calls, 1);
+  assert.match(destination, /test-ops$/);
+  const cardJson = JSON.stringify(forwardedBody?.card);
+  assert.match(cardJson, /飞书机器人测试/);
+  assert.match(cardJson, /v1\.1\.0/);
+  assert.doesNotMatch(cardJson, /任意消息注入/);
+
+  const history = await fetch(`${baseUrl}/api/v1/admin/deliveries?source=admin-test`, {
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  const historyBody = await history.text();
+  assert.match(historyBody, /"adapter":"test"/);
+  assert.match(historyBody, /"status":"delivered"/);
+  assert.match(historyBody, /"status":"rate_limited"/);
+  assert.doesNotMatch(historyBody, /test-ops/);
+
+  const metrics = await fetch(`${baseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${METRICS_TOKEN}` },
+  });
+  const metricsBody = await metrics.text();
+  assert.match(metricsBody, /adapter="test",outcome="delivered"} 1/);
+  assert.match(metricsBody, /adapter="test",outcome="rate_limited"} 1/);
+});
+
 test("指标接口默认关闭并使用独立 Bearer Token", async (t) => {
   const feishuFetch: typeof fetch = async () => new Response(JSON.stringify({ code: 0 }));
   const disabledBaseUrl = await startGateway(t, feishuFetch);
@@ -963,8 +1047,8 @@ test("健康检查无需告警签名", async (t) => {
   ]);
   assert.equal(live.status, 200);
   assert.equal(ready.status, 200);
-  assert.equal((await live.json() as { version: string }).version, "1.0.0");
-  assert.equal((await ready.json() as { version: string }).version, "1.0.0");
+  assert.equal((await live.json() as { version: string }).version, "1.1.0");
+  assert.equal((await ready.json() as { version: string }).version, "1.1.0");
 });
 
 test("draining 阶段 readiness 和新告警返回可重试的 503", async (t) => {

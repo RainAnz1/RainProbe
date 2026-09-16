@@ -2,7 +2,7 @@
   "openapi": "3.1.0",
   "info": {
     "title": "server-reminder-feishu API",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "description": "Signed alert gateway that delivers Feishu bot cards. Webhook signatures must be calculated from the exact raw request body."
   },
   "servers": [
@@ -98,6 +98,34 @@
           "400": { "$ref": "#/components/responses/BadRequest" },
           "401": { "$ref": "#/components/responses/Unauthorized" },
           "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/v1/admin/test-delivery": {
+      "post": {
+        "summary": "Send a fixed-content Feishu route test",
+        "operationId": "sendTestDelivery",
+        "security": [
+          { "TestBearer": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TestDeliveryRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Delivered" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
         }
       }
     },
@@ -280,7 +308,8 @@
       "SentryResource": { "type": "apiKey", "in": "header", "name": "Sentry-Hook-Resource" },
       "SourceBearer": { "type": "http", "scheme": "bearer" },
       "AdminBearer": { "type": "http", "scheme": "bearer" },
-      "MetricsBearer": { "type": "http", "scheme": "bearer" }
+      "MetricsBearer": { "type": "http", "scheme": "bearer" },
+      "TestBearer": { "type": "http", "scheme": "bearer" }
     },
     "requestBodies": {
       "AdapterPayload": {
@@ -320,6 +349,16 @@
           "ts": { "type": "integer" }
         }
       },
+      "TestDeliveryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "route": {
+            "$ref": "#/components/schemas/SafeId",
+            "default": "default"
+          }
+        }
+      },
       "Success": {
         "type": "object",
         "required": ["ok", "requestId"],
@@ -343,7 +382,7 @@
         "required": ["status", "version"],
         "properties": {
           "status": { "const": "ok" },
-          "version": { "const": "1.0.0" }
+          "version": { "const": "1.1.0" }
         }
       },
       "Readiness": {
@@ -351,7 +390,7 @@
         "required": ["status", "version", "feishu", "sourceRoutes", "feishuRoutes"],
         "properties": {
           "status": { "const": "ready" },
-          "version": { "const": "1.0.0" },
+          "version": { "const": "1.1.0" },
           "feishu": { "const": "configured" },
           "genericEndpoint": { "type": "string", "enum": ["enabled", "disabled"] },
           "alertmanagerAdapter": { "type": "string", "enum": ["enabled", "disabled"] },
@@ -359,6 +398,7 @@
           "sentryAdapter": { "type": "string", "enum": ["enabled", "disabled"] },
           "deliveryHistoryApi": { "type": "string", "enum": ["enabled", "disabled"] },
           "metricsApi": { "type": "string", "enum": ["enabled", "disabled"] },
+          "testDeliveryApi": { "type": "string", "enum": ["enabled", "disabled"] },
           "rateLimit": { "type": "string", "enum": ["enabled", "disabled"] },
           "sourceRoutes": { "type": "integer", "minimum": 0 },
           "feishuRoutes": { "type": "integer", "minimum": 1 }
@@ -382,7 +422,7 @@
           "sequence": { "type": "integer", "minimum": 1 },
           "requestId": { "type": "string", "format": "uuid" },
           "source": { "$ref": "#/components/schemas/SafeId" },
-          "adapter": { "type": "string", "enum": ["server-ssl", "generic", "alertmanager", "grafana", "sentry"] },
+          "adapter": { "type": "string", "enum": ["server-ssl", "generic", "alertmanager", "grafana", "sentry", "test"] },
           "status": { "$ref": "#/components/schemas/DeliveryStatus" },
           "eventHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
           "occurredAt": { "type": "integer" }

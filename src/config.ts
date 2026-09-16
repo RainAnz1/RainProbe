@@ -122,6 +122,10 @@ export function loadConfig(): GatewayConfig {
   if (metricsApiToken && Buffer.byteLength(metricsApiToken, "utf8") < 32) {
     throw new Error("METRICS_API_TOKEN 至少需要 32 字节");
   }
+  const testApiToken = process.env.TEST_API_TOKEN?.trim();
+  if (testApiToken && Buffer.byteLength(testApiToken, "utf8") < 32) {
+    throw new Error("TEST_API_TOKEN 至少需要 32 字节");
+  }
   const feishuRoutes = parseFeishuRoutes();
   const genericSources = parseGenericSources(feishuRoutes);
   const shutdownDrainMs = nonNegativeInteger("SHUTDOWN_DRAIN_MS", 1_000, 60_000);
@@ -148,6 +152,8 @@ export function loadConfig(): GatewayConfig {
     historyMaxEntries: integer("HISTORY_MAX_ENTRIES", 10_000, 100, 100_000),
     ...(adminApiToken ? { adminApiToken } : {}),
     ...(metricsApiToken ? { metricsApiToken } : {}),
+    ...(testApiToken ? { testApiToken } : {}),
+    testDeliveryCooldownSeconds: integer("TEST_DELIVERY_COOLDOWN_SECONDS", 30, 5, 3_600),
     rateLimitRequestsPerMinute: nonNegativeInteger("RATE_LIMIT_REQUESTS_PER_MINUTE", 0, 60_000),
     rateLimitMaxSources: integer("RATE_LIMIT_MAX_SOURCES", 1_000, 10, 100_000),
     feishuWebhookUrl: httpUrl("FEISHU_WEBHOOK_URL"),

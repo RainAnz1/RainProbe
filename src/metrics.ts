@@ -26,7 +26,7 @@ export class GatewayMetrics {
       "# HELP server_reminder_feishu_deliveries_total Delivery attempts by adapter and outcome.",
       "# TYPE server_reminder_feishu_deliveries_total counter",
     ];
-    for (const adapter of ["server-ssl", "generic", "alertmanager", "grafana", "sentry"] as const) {
+    for (const adapter of ["server-ssl", "generic", "alertmanager", "grafana", "sentry", "test"] as const) {
       for (const status of ["delivered", "duplicate", "failed", "rate_limited"] as const) {
         const value = this.deliveryCounters.get(`${adapter}:${status}`) ?? 0;
         lines.push(`${METRIC_NAME}{adapter="${adapter}",outcome="${status}"} ${value}`);

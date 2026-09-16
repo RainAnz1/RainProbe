@@ -19,6 +19,8 @@ const CONFIG_NAMES = [
   "SENTRY_DEDUP_SECONDS",
   "SHUTDOWN_DRAIN_MS",
   "SHUTDOWN_GRACE_MS",
+  "TEST_API_TOKEN",
+  "TEST_DELIVERY_COOLDOWN_SECONDS",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -122,4 +124,17 @@ test("解析优雅停机时间并拒绝无效窗口", (t) => {
 
   process.env.SHUTDOWN_DRAIN_MS = "15000";
   assert.throws(() => loadConfig(), /必须小于/);
+});
+
+test("解析测试投递令牌和冷却时间并拒绝过短令牌", (t) => {
+  configure(t, {
+    TEST_API_TOKEN: "test-delivery-admin-token-at-least-32-bytes",
+    TEST_DELIVERY_COOLDOWN_SECONDS: "90",
+  });
+  const config = loadConfig();
+  assert.equal(config.testApiToken, "test-delivery-admin-token-at-least-32-bytes");
+  assert.equal(config.testDeliveryCooldownSeconds, 90);
+
+  process.env.TEST_API_TOKEN = "too-short";
+  assert.throws(() => loadConfig(), /TEST_API_TOKEN 至少需要 32 字节/);
 });

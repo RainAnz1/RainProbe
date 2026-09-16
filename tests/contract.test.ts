@@ -18,7 +18,7 @@ function object(value: unknown, label: string): JsonObject {
 
 test("运行时、包和 OpenAPI 使用同一个正式版本", () => {
   const info = object(contract.info, "info");
-  assert.equal(SERVICE_VERSION, "1.0.0");
+  assert.equal(SERVICE_VERSION, "1.1.0");
   assert.equal(packageJson.version, SERVICE_VERSION);
   assert.equal(info.version, SERVICE_VERSION);
   assert.equal(contract.openapi, "3.1.0");
@@ -31,6 +31,7 @@ test("OpenAPI 冻结全部 V1 路径和 HTTP 方法", () => {
     ["/health/ready", "get"],
     ["/metrics", "get"],
     ["/api/v1/admin/deliveries", "get"],
+    ["/api/v1/admin/test-delivery", "post"],
     ["/api/v1/alerts/server-ssl", "post"],
     ["/api/v1/alerts", "post"],
     ["/api/v1/alerts/{source}", "post"],
@@ -55,6 +56,7 @@ test("V1 核心载荷字段和认证要求保持稳定", () => {
 
   const paths = object(contract.paths, "paths");
   for (const path of [
+    "/api/v1/admin/test-delivery",
     "/api/v1/alerts/server-ssl",
     "/api/v1/alerts",
     "/api/v1/alerts/{source}",
@@ -82,4 +84,3 @@ test("公开健康响应包含版本但不包含配置凭据", () => {
     assert.deepEqual(object(properties.version, `${name}.version`).const, SERVICE_VERSION);
   }
 });
-
