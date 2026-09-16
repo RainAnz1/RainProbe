@@ -124,11 +124,18 @@ export function loadConfig(): GatewayConfig {
   }
   const feishuRoutes = parseFeishuRoutes();
   const genericSources = parseGenericSources(feishuRoutes);
+  const shutdownDrainMs = nonNegativeInteger("SHUTDOWN_DRAIN_MS", 1_000, 60_000);
+  const shutdownGraceMs = integer("SHUTDOWN_GRACE_MS", 10_000, 1_000, 120_000);
+  if (shutdownDrainMs >= shutdownGraceMs) {
+    throw new Error("SHUTDOWN_DRAIN_MS 必须小于 SHUTDOWN_GRACE_MS");
+  }
   return {
     host: process.env.HOST?.trim() || "0.0.0.0",
     port: integer("PORT", 3000, 1, 65_535),
     timeZone: process.env.TZ?.trim() || "Asia/Shanghai",
     dataDir: process.env.DATA_DIR?.trim() || "./data",
+    shutdownDrainMs,
+    shutdownGraceMs,
     serverSslWebhookSecret,
     ...(genericWebhookSecret ? { genericWebhookSecret } : {}),
     webhookMaxClockSkewSeconds: integer("WEBHOOK_MAX_CLOCK_SKEW_SECONDS", 300, 1, 3_600),

@@ -17,6 +17,8 @@ const CONFIG_NAMES = [
   "RATE_LIMIT_MAX_SOURCES",
   "GRAFANA_DEDUP_SECONDS",
   "SENTRY_DEDUP_SECONDS",
+  "SHUTDOWN_DRAIN_MS",
+  "SHUTDOWN_GRACE_MS",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -110,4 +112,14 @@ test("解析 Grafana 短期去重窗口", (t) => {
 test("解析 Sentry 短期去重窗口", (t) => {
   configure(t, { SENTRY_DEDUP_SECONDS: "900" });
   assert.equal(loadConfig().sentryDedupSeconds, 900);
+});
+
+test("解析优雅停机时间并拒绝无效窗口", (t) => {
+  configure(t, { SHUTDOWN_DRAIN_MS: "2000", SHUTDOWN_GRACE_MS: "15000" });
+  const config = loadConfig();
+  assert.equal(config.shutdownDrainMs, 2000);
+  assert.equal(config.shutdownGraceMs, 15000);
+
+  process.env.SHUTDOWN_DRAIN_MS = "15000";
+  assert.throws(() => loadConfig(), /必须小于/);
 });

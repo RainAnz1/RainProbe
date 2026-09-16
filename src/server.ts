@@ -32,6 +32,7 @@ interface Dependencies {
   deliveryHistoryStore?: DeliveryHistoryStore;
   rateLimiter?: SourceRateLimiter;
   metrics?: GatewayMetrics;
+  isReady?: () => boolean;
 }
 
 function json(
@@ -83,6 +84,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
   const rateLimiter = dependencies.rateLimiter
     ?? new TokenBucketRateLimiter(config.rateLimitRequestsPerMinute, config.rateLimitMaxSources);
   const metrics = dependencies.metrics ?? new GatewayMetrics(nowSeconds());
+  const isReady = dependencies.isReady ?? (() => true);
 
   const eventHash = (identity: string): string => createHash("sha256").update(identity).digest("hex");
   const recordHistory = (
@@ -141,6 +143,10 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       return;
     }
     if (request.method === "GET" && requestUrl.pathname === "/health/ready") {
+      if (!isReady()) {
+        json(response, 503, { status: "draining" }, undefined, { "Retry-After": "1" });
+        return;
+      }
       json(response, 200, {
         status: "ready",
         feishu: "configured",
@@ -154,6 +160,10 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         sourceRoutes: config.genericSources.size,
         feishuRoutes: config.feishuRoutes.size + 1,
       });
+      return;
+    }
+    if (!isReady()) {
+      json(response, 503, { error: "service_draining", requestId }, requestId, { "Retry-After": "1" });
       return;
     }
     if (request.method === "GET" && requestUrl.pathname === "/metrics") {

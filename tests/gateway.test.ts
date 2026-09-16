@@ -27,6 +27,8 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     port: 3000,
     timeZone: "Asia/Shanghai",
     dataDir: "./data",
+    shutdownDrainMs: 1_000,
+    shutdownGraceMs: 10_000,
     serverSslWebhookSecret: SHARED_SECRET,
     webhookMaxClockSkewSeconds: 300,
     idempotencyTtlSeconds: 86_400,
@@ -93,11 +95,13 @@ async function startGateway(
   fetchImpl: typeof fetch,
   overrides: Partial<GatewayConfig> = {},
   deliveryHistoryStore?: DeliveryHistoryStore,
+  isReady?: () => boolean,
 ): Promise<string> {
   const server = createGatewayServer(config(overrides), {
     fetchImpl,
     nowSeconds: () => NOW,
     ...(deliveryHistoryStore ? { deliveryHistoryStore } : {}),
+    ...(isReady ? { isReady } : {}),
   });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
@@ -959,4 +963,32 @@ test("健康检查无需告警签名", async (t) => {
   ]);
   assert.equal(live.status, 200);
   assert.equal(ready.status, 200);
+});
+
+test("draining 阶段 readiness 和新告警返回可重试的 503", async (t) => {
+  let ready = true;
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }));
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {}, undefined, () => ready);
+  assert.equal((await fetch(`${baseUrl}/health/ready`)).status, 200);
+
+  ready = false;
+  const readiness = await fetch(`${baseUrl}/health/ready`);
+  assert.equal(readiness.status, 503);
+  assert.equal(readiness.headers.get("retry-after"), "1");
+  assert.deepEqual(await readiness.json(), { status: "draining" });
+  assert.equal((await fetch(`${baseUrl}/health/live`)).status, 200);
+
+  const rawBody = JSON.stringify({ title: "关闭窗口测试", body: "不应调用飞书", ts: NOW });
+  const alert = await fetch(`${baseUrl}/api/v1/alerts/server-ssl`, {
+    method: "POST",
+    headers: signedHeaders(rawBody),
+    body: rawBody,
+  });
+  assert.equal(alert.status, 503);
+  assert.equal(alert.headers.get("retry-after"), "1");
+  assert.equal(calls, 0);
 });

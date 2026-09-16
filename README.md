@@ -86,6 +86,10 @@ X-Server-SSL-Signature: sha256=<64 位十六进制 HMAC>
 - `GET /health/live`：进程存活。
 - `GET /health/ready`：配置已在启动时验证，服务可以接收告警。
 
+进程收到 `SIGTERM` 或 `SIGINT` 后会先进入 draining 状态：liveness 继续返回 200，readiness 和新
+投递返回带 `Retry-After` 的 503。经过 `SHUTDOWN_DRAIN_MS` 后停止监听，并最多等待到
+`SHUTDOWN_GRACE_MS` 让在途飞书请求完成。Compose 的停止宽限期比应用关闭期限更长。
+
 ### `GET /api/v1/admin/deliveries`
 
 只读查询最近的投递结果。接口默认关闭，只有设置至少 32 字节的 `ADMIN_API_TOKEN` 后才启用，
@@ -311,6 +315,8 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `PORT` | `3000` | HTTP 监听端口 |
 | `TZ` | `Asia/Shanghai` | 飞书卡片时间显示时区 |
 | `DATA_DIR` | `./data` | SQLite 数据目录 |
+| `SHUTDOWN_DRAIN_MS` | `1000` | 终止信号后用于反向代理摘流的等待时间，0-60000 毫秒 |
+| `SHUTDOWN_GRACE_MS` | `10000` | 在途请求完成的总关闭期限，1000-120000 毫秒且必须大于摘流时间 |
 | `SERVER_SSL_WEBHOOK_SECRET` | 无 | 必填，共享 HMAC 密钥，至少 32 字节 |
 | `GENERIC_WEBHOOK_SECRET` | 空 | 可选，通用告警入口的独立 HMAC 密钥，至少 32 字节 |
 | `FEISHU_ROUTES_JSON` | 空 | 可选，命名飞书机器人路由的单行 JSON |
@@ -334,3 +340,6 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 Compose 使用名为 `reminder-data` 的 Docker 卷保存 SQLite 数据。删除或重建容器不会丢失幂等记录和
 脱敏投递历史；
 删除该卷会清除记录，因此执行 `docker compose down -v` 前应确认不再需要这些数据。
+
+生产升级、健康检查、SQLite 备份恢复和回滚步骤见
+[`docs/production-runbook.md`](docs/production-runbook.md)。

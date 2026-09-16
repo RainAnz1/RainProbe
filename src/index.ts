@@ -15,7 +15,13 @@ try {
     config.historyRetentionSeconds,
     config.historyMaxEntries,
   );
-  const server = createGatewayServer(config, { idempotencyStore, deliveryHistoryStore });
+  let ready = true;
+  let shutdownStarted = false;
+  const server = createGatewayServer(config, {
+    idempotencyStore,
+    deliveryHistoryStore,
+    isReady: () => ready,
+  });
   server.once("close", () => {
     idempotencyStore.close();
     deliveryHistoryStore.close();
@@ -25,12 +31,31 @@ try {
   });
 
   const shutdown = (signal: string) => {
-    console.log(`[server-reminder-feishu] received ${signal}, shutting down`);
-    server.close((error) => {
-      if (error) {
-        console.error("[server-reminder-feishu] shutdown failed", error);
-        process.exitCode = 1;
-      }
+    if (shutdownStarted) return;
+    shutdownStarted = true;
+    ready = false;
+    console.log(`[server-reminder-feishu] received ${signal}, draining connections`);
+
+    const forceTimer = setTimeout(() => {
+      console.error(`[server-reminder-feishu] shutdown exceeded ${config.shutdownGraceMs}ms, closing connections`);
+      process.exitCode = 1;
+      server.closeAllConnections();
+    }, config.shutdownGraceMs);
+
+    const drainTimer = setTimeout(() => {
+      server.close((error) => {
+        clearTimeout(forceTimer);
+        if (error) {
+          console.error("[server-reminder-feishu] shutdown failed", error);
+          process.exitCode = 1;
+        }
+      });
+      server.closeIdleConnections();
+    }, config.shutdownDrainMs);
+
+    server.once("close", () => {
+      clearTimeout(drainTimer);
+      clearTimeout(forceTimer);
     });
   };
   process.once("SIGTERM", () => shutdown("SIGTERM"));

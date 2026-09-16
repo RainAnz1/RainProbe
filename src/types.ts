@@ -3,6 +3,8 @@ export interface GatewayConfig {
   port: number;
   timeZone: string;
   dataDir: string;
+  shutdownDrainMs: number;
+  shutdownGraceMs: number;
   serverSslWebhookSecret: string;
   genericWebhookSecret?: string;
   webhookMaxClockSkewSeconds: number;

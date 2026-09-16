@@ -1,6 +1,6 @@
 {
   "name": "server-reminder-feishu",
-  "version": "0.9.0",
+  "version": "0.10.0",
   "private": true,
   "description": "将 server-ssl 签名告警安全转发到飞书机器人的轻量网关。",
   "type": "module",

@@ -1,0 +1,78 @@
+# 生产运行手册
+
+本文用于单副本 Docker Compose 部署。执行升级或恢复前，先确认当前目录中的 `.env` 已配置且未被
+提交到 Git。所有 Webhook、飞书地址和管理令牌都按凭据处理，不要写入命令历史、工单或日志。
+
+## 发布前检查
+
+1. 在隔离环境执行 `npm ci`、`npm run check`、镜像构建和 `docker compose config -q`。
+2. 确认 `SHUTDOWN_DRAIN_MS` 小于 `SHUTDOWN_GRACE_MS`，且 Compose 的 `stop_grace_period` 更长。
+3. 备份 `reminder-data` 数据卷并验证压缩包可以列出内容。
+4. 确认反向代理只通过 HTTPS 暴露服务，并使用 `/health/ready` 判断是否接收流量。
+5. 分别发送一次 server-ssl 测试告警和已启用适配器的测试告警，确认飞书只收到一次。
+6. 检查投递历史和指标时只使用各自的独立管理令牌。
+
+## 健康与关闭语义
+
+- `/health/live` 返回 200 表示进程仍存活。
+- `/health/ready` 返回 200 表示可以接收新告警；返回 503 和 `status=draining` 时应停止转发新流量。
+- draining 阶段的新投递返回 503 和 `Retry-After: 1`，调用方应稍后重试。
+- 超过 `SHUTDOWN_GRACE_MS` 的连接会被强制断开，进程会以失败状态结束，便于编排系统发现异常。
+
+## 数据卷备份
+
+备份会短暂停止服务，以确保 SQLite 已关闭并完成一致性落盘：
+
+```bash
+mkdir -p backups
+docker compose stop reminder
+docker compose run --rm --no-deps --user 0 \
+  --volume "$PWD/backups:/backup" \
+  --entrypoint sh reminder \
+  -c 'tar -czf /backup/reminder-data.tar.gz -C /app/data .'
+tar -tzf backups/reminder-data.tar.gz
+docker compose up -d
+curl -fsS http://127.0.0.1:3100/health/ready
+```
+
+每次备份完成后，把压缩包复制到访问受控的外部存储并使用日期或发布版本重命名。本数据库不保存
+Webhook 地址、共享密钥或完整告警正文，但仍包含来源名、请求 ID 和不可逆事件摘要，应按内部运维
+数据保护。
+
+## 恢复演练
+
+恢复会覆盖当前 SQLite 文件，必须先保留当前数据卷备份，并确认使用的是目标压缩包：
+
+```bash
+tar -tzf backups/reminder-data.tar.gz
+docker compose stop reminder
+docker compose run --rm --no-deps --user 0 \
+  --volume "$PWD/backups:/backup:ro" \
+  --entrypoint sh reminder \
+  -c 'rm -f /app/data/reminder.db /app/data/reminder.db-shm /app/data/reminder.db-wal && tar -xzf /backup/reminder-data.tar.gz -C /app/data && chown -R node:node /app/data'
+docker compose up -d
+curl -fsS http://127.0.0.1:3100/health/ready
+```
+
+恢复后查询一页脱敏投递历史，并重复发送一个已成功事件，确认历史可读且幂等状态生效。
+
+## 升级与回滚
+
+```bash
+git pull --ff-only
+docker compose build --pull
+docker compose up -d
+curl -fsS http://127.0.0.1:3100/health/ready
+docker compose ps
+```
+
+如果 readiness 未恢复或测试告警失败，先保存容器日志和当前数据卷备份，再切回经过验证的旧提交并
+重新构建。当前数据库迁移保持向后兼容；只有发布说明明确指出不兼容时才需要同时恢复旧数据卷。
+
+## V1.0 发布门槛
+
+- 主分支工作树干净，版本、README、环境变量示例和运行手册一致。
+- 自动化测试、镜像构建、Compose 校验和虚拟机端到端测试全部通过。
+- 在目标环境完成一次“备份 → 升级 → 测试告警 → 回滚或恢复”演练。
+- `server-ssl` 保持健康，其 Webhook 失败重试和网关幂等行为均已验证。
+- 确认日志、错误响应、历史接口和指标中没有出现 Webhook URL、签名密钥或完整告警正文。
