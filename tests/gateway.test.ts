@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseAlertmanagerWebhook } from "../src/alertmanager.js";
 import { buildFeishuPayload } from "../src/feishu.js";
+import { SqliteDeliveryHistoryStore, type DeliveryHistoryStore } from "../src/history.js";
 import { SqliteIdempotencyStore } from "../src/idempotency.js";
 import { createGatewayServer } from "../src/server.js";
 import type { GatewayConfig } from "../src/types.js";
@@ -14,6 +15,7 @@ import type { GatewayConfig } from "../src/types.js";
 const NOW = 1_700_000_000;
 const SHARED_SECRET = "server-ssl-shared-secret-at-least-32-bytes";
 const GENERIC_SECRET = "generic-alert-shared-secret-at-least-32-bytes";
+const ADMIN_TOKEN = "delivery-history-admin-token-at-least-32-bytes";
 
 function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
   return {
@@ -26,6 +28,8 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     idempotencyTtlSeconds: 86_400,
     idempotencyMaxEntries: 10_000,
     alertmanagerDedupSeconds: 300,
+    historyRetentionSeconds: 30 * 86_400,
+    historyMaxEntries: 10_000,
     feishuWebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-token",
     feishuRoutes: new Map(),
     genericSources: new Map(),
@@ -60,8 +64,13 @@ async function startGateway(
   t: TestContext,
   fetchImpl: typeof fetch,
   overrides: Partial<GatewayConfig> = {},
+  deliveryHistoryStore?: DeliveryHistoryStore,
 ): Promise<string> {
-  const server = createGatewayServer(config(overrides), { fetchImpl, nowSeconds: () => NOW });
+  const server = createGatewayServer(config(overrides), {
+    fetchImpl,
+    nowSeconds: () => NOW,
+    ...(deliveryHistoryStore ? { deliveryHistoryStore } : {}),
+  });
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -470,6 +479,118 @@ test("SQLite 幂等记录可跨重启保留并在到期后释放", async (t) => 
     reopenedStore.close();
   }
   assert.equal(deliveries, 2);
+});
+
+test("投递历史接口默认关闭并要求独立 Bearer Token", async (t) => {
+  const feishuFetch: typeof fetch = async () => new Response(JSON.stringify({ code: 0 }));
+  const disabledBaseUrl = await startGateway(t, feishuFetch);
+  assert.equal((await fetch(`${disabledBaseUrl}/api/v1/admin/deliveries`)).status, 404);
+
+  const enabledBaseUrl = await startGateway(t, feishuFetch, { adminApiToken: ADMIN_TOKEN });
+  assert.equal((await fetch(`${enabledBaseUrl}/api/v1/admin/deliveries`)).status, 401);
+  assert.equal((await fetch(`${enabledBaseUrl}/api/v1/admin/deliveries`, {
+    headers: { Authorization: "Bearer wrong-token" },
+  })).status, 401);
+});
+
+test("投递历史记录成功、重复与失败且不返回告警正文", async (t) => {
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify(calls === 2 ? { code: 19001 } : { code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    genericWebhookSecret: GENERIC_SECRET,
+    adminApiToken: ADMIN_TOKEN,
+  });
+  const send = async (id: string, body: string) => {
+    const rawBody = JSON.stringify({
+      id,
+      source: "node-agent",
+      severity: "warning",
+      title: "历史测试",
+      body,
+      ts: NOW,
+    });
+    return fetch(`${baseUrl}/api/v1/alerts`, {
+      method: "POST",
+      headers: genericSignedHeaders(rawBody),
+      body: rawBody,
+    });
+  };
+
+  assert.equal((await send("history-ok", "敏感正文-不得存储")).status, 200);
+  assert.equal((await send("history-ok", "敏感正文-不得存储")).status, 200);
+  assert.equal((await send("history-failed", "另一段敏感正文")).status, 502);
+
+  const response = await fetch(`${baseUrl}/api/v1/admin/deliveries?source=node-agent&limit=10`, {
+    headers: { Authorization: `Bearer ${ADMIN_TOKEN}` },
+  });
+  assert.equal(response.status, 200);
+  const rawResult = await response.text();
+  assert.doesNotMatch(rawResult, /敏感正文|history-ok|history-failed/);
+  const result = JSON.parse(rawResult) as {
+    items: Array<{ status: string; adapter: string; eventHash: string; requestId: string }>;
+  };
+  assert.deepEqual(result.items.map((item) => item.status), ["failed", "duplicate", "delivered"]);
+  assert.ok(result.items.every((item) => item.adapter === "generic"));
+  assert.ok(result.items.every((item) => /^[0-9a-f]{64}$/.test(item.eventHash)));
+  assert.ok(result.items.every((item) => /^[0-9a-f-]{36}$/.test(item.requestId)));
+});
+
+test("历史写入失败不会把已成功的飞书投递改为失败", async (t) => {
+  const feishuFetch: typeof fetch = async () => new Response(JSON.stringify({ code: 0 }), {
+    headers: { "Content-Type": "application/json" },
+  });
+  const brokenHistory: DeliveryHistoryStore = {
+    record: () => { throw new Error("database unavailable"); },
+    list: () => ({ items: [] }),
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {}, brokenHistory);
+  const rawBody = JSON.stringify({ title: "历史故障", body: "飞书仍已接收", ts: NOW });
+  const response = await fetch(`${baseUrl}/api/v1/alerts/server-ssl`, {
+    method: "POST",
+    headers: signedHeaders(rawBody),
+    body: rawBody,
+  });
+  assert.equal(response.status, 200);
+});
+
+test("SQLite 投递历史支持保留期、条数上限和游标查询", (t) => {
+  const dataDir = mkdtempSync(join(tmpdir(), "server-reminder-history-"));
+  t.after(() => rmSync(dataDir, { recursive: true, force: true }));
+  const store = new SqliteDeliveryHistoryStore(dataDir, 60, 2);
+  t.after(() => store.close());
+
+  for (let index = 1; index <= 3; index += 1) {
+    store.record({
+      requestId: `00000000-0000-4000-8000-00000000000${index}`,
+      source: "node-agent",
+      adapter: "generic",
+      status: index === 3 ? "failed" : "delivered",
+      eventHash: String(index).repeat(64),
+      occurredAt: NOW + index,
+    });
+  }
+  const firstPage = store.list({ limit: 1 });
+  assert.equal(firstPage.items[0]?.status, "failed");
+  const nextCursor = firstPage.nextCursor;
+  assert.ok(nextCursor !== undefined);
+  const secondPage = store.list({ limit: 1, before: nextCursor });
+  assert.equal(secondPage.items[0]?.sequence, 2);
+  assert.equal(store.list({ limit: 10 }).items.length, 2);
+
+  store.record({
+    requestId: "00000000-0000-4000-8000-000000000004",
+    source: "prometheus",
+    adapter: "alertmanager",
+    status: "delivered",
+    eventHash: "4".repeat(64),
+    occurredAt: NOW + 100,
+  });
+  assert.deepEqual(store.list({ limit: 10, source: "node-agent" }).items, []);
 });
 
 test("健康检查无需告警签名", async (t) => {

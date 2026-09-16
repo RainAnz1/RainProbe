@@ -21,6 +21,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 飞书失败时返回 502，由 `server-ssl` 现有退避机制继续重试。
 - 通用入口使用 `source + id` 做成功投递幂等，同一事件重复请求不会重复通知。
 - 可为不同告警来源配置独立入口密钥，并将其路由到不同飞书群。
+- 可选的管理接口提供脱敏投递历史，便于排查成功、重复和失败请求。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
 
 ## 本地运行
@@ -80,6 +81,28 @@ X-Server-SSL-Signature: sha256=<64 位十六进制 HMAC>
 
 - `GET /health/live`：进程存活。
 - `GET /health/ready`：配置已在启动时验证，服务可以接收告警。
+
+### `GET /api/v1/admin/deliveries`
+
+只读查询最近的投递结果。接口默认关闭，只有设置至少 32 字节的 `ADMIN_API_TOKEN` 后才启用，
+并要求独立的管理凭据：
+
+```text
+Authorization: Bearer <ADMIN_API_TOKEN>
+```
+
+支持 `limit`（1-100，默认 50）、`before`（上一页返回的 `nextCursor`）、`source` 和
+`status=delivered|duplicate|failed`。响应只包含序号、请求 ID、来源、适配器、结果、时间和
+SHA-256 事件摘要；不会返回告警标题、正文、原始事件 ID、Webhook 地址或密钥。示例：
+
+```bash
+curl -fsS \
+  -H "Authorization: Bearer $ADMIN_API_TOKEN" \
+  "https://reminder.example.com/api/v1/admin/deliveries?source=server-ssl&limit=20"
+```
+
+历史记录写入是辅助能力。即使历史数据库写入失败，已经由飞书确认成功的请求仍返回 200，避免
+上游因管理功能故障重复发送通知。
 
 ### `POST /api/v1/alerts`
 
@@ -197,9 +220,13 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的持久化幂等时间 |
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |
 | `ALERTMANAGER_DEDUP_SECONDS` | `300` | Alertmanager 相同分组的短期去重窗口 |
+| `ADMIN_API_TOKEN` | 空 | 可选，只读投递历史 API 的 Bearer Token，至少 32 字节 |
+| `HISTORY_RETENTION_DAYS` | `30` | 脱敏投递历史保留天数，1-365 |
+| `HISTORY_MAX_ENTRIES` | `10000` | 脱敏投递历史最大记录数，100-100000 |
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |
 | `FEISHU_SECRET` | 空 | 可选，飞书机器人签名密钥 |
 | `FEISHU_TIMEOUT_MS` | `10000` | 飞书请求超时，100-60000 毫秒 |
 
-Compose 使用名为 `reminder-data` 的 Docker 卷保存 SQLite 数据。删除或重建容器不会丢失幂等记录；
+Compose 使用名为 `reminder-data` 的 Docker 卷保存 SQLite 数据。删除或重建容器不会丢失幂等记录和
+脱敏投递历史；
 删除该卷会清除记录，因此执行 `docker compose down -v` 前应确认不再需要这些数据。

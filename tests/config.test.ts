@@ -9,6 +9,9 @@ const CONFIG_NAMES = [
   "FEISHU_SECRET",
   "FEISHU_ROUTES_JSON",
   "GENERIC_SOURCES_JSON",
+  "ADMIN_API_TOKEN",
+  "HISTORY_RETENTION_DAYS",
+  "HISTORY_MAX_ENTRIES",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -64,3 +67,17 @@ test("拒绝来源引用不存在的飞书路由", (t) => {
   assert.throws(() => loadConfig(), /不存在的飞书路由/);
 });
 
+test("解析投递历史管理配置并拒绝过短令牌", (t) => {
+  configure(t, {
+    ADMIN_API_TOKEN: "delivery-history-admin-token-at-least-32-bytes",
+    HISTORY_RETENTION_DAYS: "14",
+    HISTORY_MAX_ENTRIES: "5000",
+  });
+  const config = loadConfig();
+  assert.equal(config.adminApiToken, "delivery-history-admin-token-at-least-32-bytes");
+  assert.equal(config.historyRetentionSeconds, 14 * 86_400);
+  assert.equal(config.historyMaxEntries, 5000);
+
+  process.env.ADMIN_API_TOKEN = "too-short";
+  assert.throws(() => loadConfig(), /ADMIN_API_TOKEN 至少需要 32 字节/);
+});

@@ -1,8 +1,15 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { parseAlertmanagerWebhook } from "./alertmanager.js";
 import { sendToFeishu } from "./feishu.js";
 import { parseGenericAlert, verifyGenericSignature } from "./generic.js";
+import {
+  MemoryDeliveryHistoryStore,
+  parseDeliveryHistoryQuery,
+  type DeliveryAdapter,
+  type DeliveryHistoryStore,
+  type DeliveryStatus,
+} from "./history.js";
 import { MemoryIdempotencyStore, type IdempotencyStore } from "./idempotency.js";
 import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
 import { RequestError, verifyBearerToken } from "./signature.js";
@@ -14,6 +21,7 @@ interface Dependencies {
   fetchImpl?: typeof fetch;
   nowSeconds?: () => number;
   idempotencyStore?: IdempotencyStore;
+  deliveryHistoryStore?: DeliveryHistoryStore;
 }
 
 function json(response: ServerResponse, status: number, value: unknown, requestId?: string): void {
@@ -44,6 +52,49 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
   const nowSeconds = dependencies.nowSeconds ?? (() => Math.floor(Date.now() / 1000));
   const idempotency = dependencies.idempotencyStore
     ?? new MemoryIdempotencyStore(config.idempotencyTtlSeconds, config.idempotencyMaxEntries);
+  const deliveryHistory = dependencies.deliveryHistoryStore
+    ?? new MemoryDeliveryHistoryStore(config.historyRetentionSeconds, config.historyMaxEntries);
+
+  const eventHash = (identity: string): string => createHash("sha256").update(identity).digest("hex");
+  const recordHistory = (
+    requestId: string,
+    source: string,
+    adapter: DeliveryAdapter,
+    status: DeliveryStatus,
+    identity: string,
+    occurredAt: number,
+  ): void => {
+    try {
+      deliveryHistory.record({
+        requestId,
+        source,
+        adapter,
+        status,
+        eventHash: eventHash(identity),
+        occurredAt,
+      });
+    } catch {
+      console.error(JSON.stringify({ level: "error", event: "history_record_failed", requestId }));
+    }
+  };
+
+  const trackDelivery = async (
+    requestId: string,
+    source: string,
+    adapter: DeliveryAdapter,
+    identity: string,
+    occurredAt: number,
+    task: () => Promise<"delivered" | "duplicate">,
+  ): Promise<"delivered" | "duplicate"> => {
+    try {
+      const outcome = await task();
+      recordHistory(requestId, source, adapter, outcome, identity, occurredAt);
+      return outcome;
+    } catch (error) {
+      recordHistory(requestId, source, adapter, "failed", identity, occurredAt);
+      throw error;
+    }
+  };
 
   return createServer(async (request, response) => {
     const requestId = randomUUID();
@@ -58,9 +109,29 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         feishu: "configured",
         genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
         alertmanagerAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
+        deliveryHistoryApi: config.adminApiToken ? "enabled" : "disabled",
         sourceRoutes: config.genericSources.size,
         feishuRoutes: config.feishuRoutes.size + 1,
       });
+      return;
+    }
+    if (request.method === "GET" && requestUrl.pathname === "/api/v1/admin/deliveries") {
+      if (!config.adminApiToken) {
+        json(response, 404, { error: "not_found" }, requestId);
+        return;
+      }
+      try {
+        verifyBearerToken(request.headers, config.adminApiToken);
+        const page = deliveryHistory.list(parseDeliveryHistoryQuery(requestUrl));
+        json(response, 200, page, requestId);
+      } catch (error) {
+        if (error instanceof RequestError) {
+          json(response, error.status, { error: error.message, requestId }, requestId);
+          return;
+        }
+        console.error(JSON.stringify({ level: "error", event: "history_query_failed", requestId }));
+        json(response, 500, { error: "history_query_failed", requestId }, requestId);
+      }
       return;
     }
     const isServerSsl = requestUrl.pathname === "/api/v1/alerts/server-ssl";
@@ -96,7 +167,10 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
           now,
         );
         const input = parseServerSslAlert(rawBody, signedTimestamp);
-        await sendToFeishu({ ...input, source: "server-ssl", severity: "critical" }, config, fetchImpl, now);
+        await trackDelivery(requestId, "server-ssl", "server-ssl", rawBody, now, async () => {
+          await sendToFeishu({ ...input, source: "server-ssl", severity: "critical" }, config, fetchImpl, now);
+          return "delivered";
+        });
         json(response, 200, { ok: true, requestId }, requestId);
         return;
       }
@@ -105,11 +179,18 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         verifyBearerToken(request.headers, sourceConfig.secret);
         const alert = parseAlertmanagerWebhook(rawBody, sourceId, now);
         const target = sourceConfig.route === "default" ? undefined : config.feishuRoutes.get(sourceConfig.route);
-        const outcome = await idempotency.deliver(
-          `${alert.source}:alertmanager:${alert.id}`,
+        const outcome = await trackDelivery(
+          requestId,
+          alert.source,
+          "alertmanager",
+          alert.id,
           now,
-          () => sendToFeishu(alert, config, fetchImpl, now, target),
-          config.alertmanagerDedupSeconds,
+          () => idempotency.deliver(
+            `${alert.source}:alertmanager:${alert.id}`,
+            now,
+            () => sendToFeishu(alert, config, fetchImpl, now, target),
+            config.alertmanagerDedupSeconds,
+          ),
         );
         json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
         return;
@@ -128,10 +209,17 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       }
       const routeId = sourceConfig?.route ?? "default";
       const target = routeId === "default" ? undefined : config.feishuRoutes.get(routeId);
-      const outcome = await idempotency.deliver(
-        `${alert.source}:${alert.id}`,
+      const outcome = await trackDelivery(
+        requestId,
+        alert.source,
+        "generic",
+        alert.id,
         now,
-        () => sendToFeishu(alert, config, fetchImpl, now, target),
+        () => idempotency.deliver(
+          `${alert.source}:${alert.id}`,
+          now,
+          () => sendToFeishu(alert, config, fetchImpl, now, target),
+        ),
       );
       json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
     } catch (error) {

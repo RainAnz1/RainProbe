@@ -9,6 +9,9 @@ export interface GatewayConfig {
   idempotencyTtlSeconds: number;
   idempotencyMaxEntries: number;
   alertmanagerDedupSeconds: number;
+  historyRetentionSeconds: number;
+  historyMaxEntries: number;
+  adminApiToken?: string;
   feishuWebhookUrl: string;
   feishuSecret?: string;
   feishuRoutes: Map<string, FeishuTarget>;

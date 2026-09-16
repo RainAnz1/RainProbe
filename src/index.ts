@@ -1,4 +1,5 @@
 import { loadConfig } from "./config.js";
+import { SqliteDeliveryHistoryStore } from "./history.js";
 import { SqliteIdempotencyStore } from "./idempotency.js";
 import { createGatewayServer } from "./server.js";
 
@@ -9,8 +10,16 @@ try {
     config.idempotencyTtlSeconds,
     config.idempotencyMaxEntries,
   );
-  const server = createGatewayServer(config, { idempotencyStore });
-  server.once("close", () => idempotencyStore.close());
+  const deliveryHistoryStore = new SqliteDeliveryHistoryStore(
+    config.dataDir,
+    config.historyRetentionSeconds,
+    config.historyMaxEntries,
+  );
+  const server = createGatewayServer(config, { idempotencyStore, deliveryHistoryStore });
+  server.once("close", () => {
+    idempotencyStore.close();
+    deliveryHistoryStore.close();
+  });
   server.listen(config.port, config.host, () => {
     console.log(`[server-reminder-feishu] listening on http://${config.host}:${config.port}`);
   });

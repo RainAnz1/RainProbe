@@ -110,6 +110,10 @@ export function loadConfig(): GatewayConfig {
     throw new Error("GENERIC_WEBHOOK_SECRET 至少需要 32 字节");
   }
   const feishuSecret = process.env.FEISHU_SECRET?.trim();
+  const adminApiToken = process.env.ADMIN_API_TOKEN?.trim();
+  if (adminApiToken && Buffer.byteLength(adminApiToken, "utf8") < 32) {
+    throw new Error("ADMIN_API_TOKEN 至少需要 32 字节");
+  }
   const feishuRoutes = parseFeishuRoutes();
   const genericSources = parseGenericSources(feishuRoutes);
   return {
@@ -123,6 +127,9 @@ export function loadConfig(): GatewayConfig {
     idempotencyTtlSeconds: integer("IDEMPOTENCY_TTL_SECONDS", 86_400, 60, 604_800),
     idempotencyMaxEntries: integer("IDEMPOTENCY_MAX_ENTRIES", 10_000, 100, 100_000),
     alertmanagerDedupSeconds: integer("ALERTMANAGER_DEDUP_SECONDS", 300, 60, 3_600),
+    historyRetentionSeconds: integer("HISTORY_RETENTION_DAYS", 30, 1, 365) * 86_400,
+    historyMaxEntries: integer("HISTORY_MAX_ENTRIES", 10_000, 100, 100_000),
+    ...(adminApiToken ? { adminApiToken } : {}),
     feishuWebhookUrl: httpUrl("FEISHU_WEBHOOK_URL"),
     ...(feishuSecret ? { feishuSecret } : {}),
     feishuRoutes,
