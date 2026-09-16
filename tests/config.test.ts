@@ -15,6 +15,7 @@ const CONFIG_NAMES = [
   "METRICS_API_TOKEN",
   "RATE_LIMIT_REQUESTS_PER_MINUTE",
   "RATE_LIMIT_MAX_SOURCES",
+  "GRAFANA_DEDUP_SECONDS",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -98,4 +99,9 @@ test("解析指标令牌和来源限流配置", (t) => {
 
   process.env.METRICS_API_TOKEN = "too-short";
   assert.throws(() => loadConfig(), /METRICS_API_TOKEN 至少需要 32 字节/);
+});
+
+test("解析 Grafana 短期去重窗口", (t) => {
+  configure(t, { GRAFANA_DEDUP_SECONDS: "600" });
+  assert.equal(loadConfig().grafanaDedupSeconds, 600);
 });

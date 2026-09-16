@@ -2,6 +2,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { parseAlertmanagerWebhook } from "./alertmanager.js";
 import { sendToFeishu } from "./feishu.js";
+import { parseGrafanaWebhook, verifyGrafanaSignature } from "./grafana.js";
 import { parseGenericAlert, verifyGenericSignature } from "./generic.js";
 import {
   MemoryDeliveryHistoryStore,
@@ -144,6 +145,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         feishu: "configured",
         genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
         alertmanagerAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
+        grafanaAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",
         deliveryHistoryApi: config.adminApiToken ? "enabled" : "disabled",
         metricsApi: config.metricsApiToken ? "enabled" : "disabled",
         rateLimit: config.rateLimitRequestsPerMinute > 0 ? "enabled" : "disabled",
@@ -198,11 +200,13 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     const isGenericRoot = requestUrl.pathname === "/api/v1/alerts";
     const genericSourceMatch = isServerSsl ? null : /^\/api\/v1\/alerts\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
     const alertmanagerMatch = /^\/api\/v1\/adapters\/alertmanager\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
+    const grafanaMatch = /^\/api\/v1\/adapters\/grafana\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
     const isAlertmanager = alertmanagerMatch !== null;
-    const sourceId = genericSourceMatch?.[1] ?? alertmanagerMatch?.[1];
+    const isGrafana = grafanaMatch !== null;
+    const sourceId = genericSourceMatch?.[1] ?? alertmanagerMatch?.[1] ?? grafanaMatch?.[1];
     const sourceConfig = sourceId ? config.genericSources.get(sourceId) : undefined;
     const isGeneric = isGenericRoot || genericSourceMatch !== null;
-    if (request.method !== "POST" || (!isServerSsl && !isGeneric && !isAlertmanager)) {
+    if (request.method !== "POST" || (!isServerSsl && !isGeneric && !isAlertmanager && !isGrafana)) {
       json(response, 404, { error: "not_found" });
       return;
     }
@@ -254,6 +258,36 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
               await sendToFeishu(alert, config, fetchImpl, now, target);
             },
             config.alertmanagerDedupSeconds,
+          ),
+        );
+        json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
+        return;
+      }
+
+      if (isGrafana && sourceId && sourceConfig) {
+        verifyGrafanaSignature(
+          rawBody,
+          request.headers,
+          sourceConfig.secret,
+          config.webhookMaxClockSkewSeconds,
+          now,
+        );
+        const alert = parseGrafanaWebhook(rawBody, sourceId, now);
+        const target = sourceConfig.route === "default" ? undefined : config.feishuRoutes.get(sourceConfig.route);
+        const outcome = await trackDelivery(
+          requestId,
+          alert.source,
+          "grafana",
+          alert.id,
+          now,
+          () => idempotency.deliver(
+            `${alert.source}:grafana:${alert.id}`,
+            now,
+            async () => {
+              enforceRateLimit(alert.source, now);
+              await sendToFeishu(alert, config, fetchImpl, now, target);
+            },
+            config.grafanaDedupSeconds,
           ),
         );
         json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);

@@ -7,6 +7,7 @@ import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { parseAlertmanagerWebhook } from "../src/alertmanager.js";
 import { buildFeishuPayload } from "../src/feishu.js";
+import { parseGrafanaWebhook } from "../src/grafana.js";
 import { SqliteDeliveryHistoryStore, type DeliveryHistoryStore } from "../src/history.js";
 import { SqliteIdempotencyStore } from "../src/idempotency.js";
 import { TokenBucketRateLimiter } from "../src/rate-limit.js";
@@ -30,6 +31,7 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     idempotencyTtlSeconds: 86_400,
     idempotencyMaxEntries: 10_000,
     alertmanagerDedupSeconds: 300,
+    grafanaDedupSeconds: 300,
     historyRetentionSeconds: 30 * 86_400,
     historyMaxEntries: 10_000,
     rateLimitRequestsPerMinute: 0,
@@ -61,6 +63,17 @@ function genericSignedHeaders(rawBody: string, timestamp = NOW, secret = GENERIC
     "Content-Type": "application/json",
     "X-Alert-Timestamp": String(timestamp),
     "X-Alert-Signature": `sha256=${signature}`,
+  };
+}
+
+function grafanaSignedHeaders(rawBody: string, timestamp = NOW, secret = GENERIC_SECRET) {
+  const signature = createHmac("sha256", secret)
+    .update(`${timestamp}:${rawBody}`)
+    .digest("hex");
+  return {
+    "Content-Type": "application/json",
+    "X-Grafana-Alerting-Signature-Timestamp": String(timestamp),
+    "X-Grafana-Alerting-Signature": signature,
   };
 }
 
@@ -457,6 +470,124 @@ test("Alertmanager 恢复通知映射为绿色卡片", () => {
     commonLabels: { alertname: "DiskFull", severity: "critical" },
     alerts: [{ fingerprint: "resolved-001", labels: { instance: "server-02" } }],
   }), "prometheus", NOW);
+  const payload = buildFeishuPayload(alert, config(), NOW);
+  assert.equal((payload.card as { header: { template: string } }).header.template, "green");
+  assert.match(alert.title, /已恢复/);
+});
+
+test("Grafana 使用官方 HMAC 签名并映射仪表盘、面板和静默链接", async (t) => {
+  const sourceSecret = "grafana-source-secret-at-least-32-bytes";
+  let calls = 0;
+  let destination = "";
+  let forwardedBody: Record<string, unknown> | undefined;
+  const feishuFetch: typeof fetch = async (input, init) => {
+    calls += 1;
+    destination = String(input);
+    forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    feishuRoutes: new Map([
+      ["ops", { webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/grafana-ops" }],
+    ]),
+    genericSources: new Map([
+      ["grafana-prod", { secret: sourceSecret, route: "ops" }],
+    ]),
+  });
+  const rawBody = JSON.stringify({
+    receiver: "production-oncall",
+    status: "firing",
+    orgId: 1,
+    alerts: [
+      {
+        status: "firing",
+        labels: { alertname: "HighCPU", instance: "server-01", severity: "critical" },
+        annotations: { summary: "CPU 使用率持续超过 95%" },
+        startsAt: "2026-09-16T07:00:00Z",
+        endsAt: "0001-01-01T00:00:00Z",
+        fingerprint: "grafana-fingerprint-001",
+        values: { A: 97.5, B: 1 },
+        generatorURL: "https://grafana.example.com/alerting/rules/high-cpu",
+        dashboardURL: "https://grafana.example.com/d/server-overview",
+        panelURL: "https://grafana.example.com/d/server-overview?viewPanel=12",
+        silenceURL: "https://grafana.example.com/alerting/silence/new?matcher=HighCPU",
+        imageURL: "javascript:alert(1)",
+      },
+    ],
+    groupLabels: { alertname: "HighCPU" },
+    commonLabels: { alertname: "HighCPU", severity: "critical" },
+    commonAnnotations: { summary: "生产服务器 CPU 告警" },
+    externalURL: "https://grafana.example.com/",
+    version: "1",
+    groupKey: "{}:{alertname=\"HighCPU\"}",
+    truncatedAlerts: 0,
+    title: "[FIRING:1] HighCPU",
+    state: "alerting",
+  });
+  const request = () => fetch(`${baseUrl}/api/v1/adapters/grafana/grafana-prod`, {
+    method: "POST",
+    headers: grafanaSignedHeaders(rawBody, NOW, sourceSecret),
+    body: rawBody,
+  });
+
+  const first = await request();
+  const duplicate = await request();
+  assert.equal(first.status, 200);
+  assert.equal((await first.json() as { duplicate: boolean }).duplicate, false);
+  assert.equal((await duplicate.json() as { duplicate: boolean }).duplicate, true);
+  assert.equal(calls, 1);
+  assert.match(destination, /grafana-ops$/);
+  const card = forwardedBody?.card as { header: { template: string }; elements: Array<Record<string, unknown>> };
+  assert.equal(card.header.template, "red");
+  const cardJson = JSON.stringify(card);
+  assert.match(cardJson, /server-01/);
+  assert.match(cardJson, /97\.5/);
+  assert.match(cardJson, /server-overview/);
+  assert.match(cardJson, /silence\/new/);
+  assert.doesNotMatch(cardJson, /javascript:/);
+});
+
+test("Grafana 拒绝错误签名和过期时间戳", async (t) => {
+  const sourceSecret = "grafana-source-secret-at-least-32-bytes";
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }));
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    genericSources: new Map([["grafana-prod", { secret: sourceSecret, route: "default" }]]),
+  });
+  const rawBody = JSON.stringify({
+    status: "firing",
+    groupKey: "grafana-test",
+    alerts: [{ fingerprint: "grafana-test-001", labels: { alertname: "Test" } }],
+  });
+  const wrong = await fetch(`${baseUrl}/api/v1/adapters/grafana/grafana-prod`, {
+    method: "POST",
+    headers: grafanaSignedHeaders(rawBody, NOW, "wrong-secret"),
+    body: rawBody,
+  });
+  const oldTimestamp = NOW - 301;
+  const expired = await fetch(`${baseUrl}/api/v1/adapters/grafana/grafana-prod`, {
+    method: "POST",
+    headers: grafanaSignedHeaders(rawBody, oldTimestamp, sourceSecret),
+    body: rawBody,
+  });
+  assert.equal(wrong.status, 401);
+  assert.equal(expired.status, 401);
+  assert.equal(calls, 0);
+});
+
+test("Grafana 恢复通知映射为绿色卡片", () => {
+  const alert = parseGrafanaWebhook(JSON.stringify({
+    receiver: "ops",
+    status: "resolved",
+    groupKey: "{}:{alertname=\"DiskFull\"}",
+    commonLabels: { alertname: "DiskFull", severity: "critical" },
+    alerts: [{ fingerprint: "grafana-resolved-001", labels: { instance: "server-02" } }],
+  }), "grafana-prod", NOW);
   const payload = buildFeishuPayload(alert, config(), NOW);
   assert.equal((payload.card as { header: { template: string } }).header.template, "green");
   assert.match(alert.title, /已恢复/);

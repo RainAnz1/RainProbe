@@ -16,6 +16,8 @@
 - 来源专用入口必须先按 URL 中的来源选择密钥，验签后还要确认载荷 `source` 与路径一致。
 - Alertmanager 适配器使用来源专用 Bearer Token；生产部署必须通过 HTTPS，不能记录 Authorization。
 - Alertmanager 短期去重不能永久压制其 `repeat_interval`，应使用独立的有限窗口。
+- Grafana 适配器必须按官方规则校验原始请求体 HMAC：`timestamp + ":" + body`，并检查时间戳新鲜度。
+- Grafana 载荷中的链接只允许 HTTP(S)，不得把其他协议写入飞书卡片。
 - 多机器人路由配置不得通过健康接口、日志或错误响应泄露地址和密钥，只能公开数量。
 - 通用入口的幂等键由 `source` 与 `id` 共同组成，失败投递不得写入成功缓存。
 - 生产环境幂等状态保存在 Node.js 内置 SQLite 中；结构调整必须兼容已有 `reminder.db`。

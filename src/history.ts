@@ -5,7 +5,7 @@ import { RequestError } from "./signature.js";
 
 export const DELIVERY_STATUSES = ["delivered", "duplicate", "failed", "rate_limited"] as const;
 export type DeliveryStatus = (typeof DELIVERY_STATUSES)[number];
-export type DeliveryAdapter = "server-ssl" | "generic" | "alertmanager";
+export type DeliveryAdapter = "server-ssl" | "generic" | "alertmanager" | "grafana";
 
 export interface DeliveryHistoryRecord {
   requestId: string;

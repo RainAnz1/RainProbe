@@ -63,9 +63,17 @@
 - 超限返回 `429` 与 `Retry-After`，记录脱敏 `rate_limited` 历史，且不写入成功幂等缓存。
 - 令牌桶来源数量有上限并淘汰闲置来源，避免动态来源导致内存无界增长。
 
+### V0.8：Grafana Alerting 适配器
+
+- 新增 `/api/v1/adapters/grafana/:source`，兼容 Grafana Alerting 官方默认 JSON Webhook。
+- 使用 Grafana 原生 HMAC-SHA256 与时间戳头校验原始请求体，提供完整性与重放防护。
+- 将 firing、resolved、当前值、Dashboard、Panel 和 Silence URL 映射为飞书消息卡片。
+- 只接受 HTTP(S) 跳转链接，限制告警数量和卡片长度，不存储原始 Grafana 载荷。
+- 使用来源路由、短期持久化幂等、来源限流、脱敏历史及 Prometheus 指标等现有基础能力。
+
 ## 后续候选
 
-1. Grafana、Sentry 等常见载荷适配器。
+1. Sentry 等常见载荷适配器。
 2. 失败重放管理页面（需要明确的人工确认和防通知风暴设计）。
 3. 可选的分布式限流后端（仅在多副本网关部署时需要）。
 

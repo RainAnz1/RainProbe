@@ -23,6 +23,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 可为不同告警来源配置独立入口密钥，并将其路由到不同飞书群。
 - 可选的管理接口提供脱敏投递历史，便于排查成功、重复和失败请求。
 - 可选的来源令牌桶限流阻止通知风暴，并提供受保护的 Prometheus 指标。
+- 原生接收 Grafana Alerting Webhook，将仪表盘、面板和静默地址加入飞书告警卡片。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
 
 ## 本地运行
@@ -209,6 +210,54 @@ receivers:
 `repeat_interval` 再次提醒。载荷格式和 `http_config` 以
 [Alertmanager 官方配置文档](https://prometheus.io/docs/alerting/latest/configuration/)为准。
 
+### `POST /api/v1/adapters/grafana/:source`
+
+接收 Grafana Alerting 默认 JSON Webhook，并复用 `GENERIC_SOURCES_JSON` 中对应来源的密钥和
+飞书路由。网关按照 Grafana 官方 HMAC 规则校验原始请求体：
+
+```text
+X-Grafana-Alerting-Signature-Timestamp: <Unix 秒时间戳>
+X-Grafana-Alerting-Signature: hex(HMAC-SHA256(secret, timestamp + ":" + rawBody))
+```
+
+在 Grafana 的 Webhook Contact Point 中配置本服务地址：
+
+```text
+https://reminder.example.com/api/v1/adapters/grafana/grafana-prod
+```
+
+然后启用 HMAC Signature，Secret 填写 `GENERIC_SOURCES_JSON` 中 `grafana-prod` 的来源密钥，
+Header 使用默认值 `X-Grafana-Alerting-Signature`，Timestamp Header 设置为
+`X-Grafana-Alerting-Signature-Timestamp`。生产环境必须通过 HTTPS 调用。
+
+如果使用文件配置 Contact Point，关键配置如下：
+
+```yaml
+contactPoints:
+  - orgId: 1
+    name: feishu-gateway
+    receivers:
+      - uid: feishu_gateway
+        type: webhook
+        settings:
+          url: https://reminder.example.com/api/v1/adapters/grafana/grafana-prod
+          httpMethod: POST
+          maxAlerts: "20"
+          hmacConfig:
+            secret: ${GRAFANA_REMINDER_SECRET}
+            header: X-Grafana-Alerting-Signature
+            timestampHeader: X-Grafana-Alerting-Signature-Timestamp
+```
+
+网关支持 `firing` 和 `resolved`，并映射告警名称、实例、摘要、当前值、Dashboard、Panel 及
+Silence URL；非 HTTP(S) 链接会被丢弃。相同分组、状态和指纹在 `GRAFANA_DEDUP_SECONDS` 内只
+投递一次。字段及签名规则参见
+[Grafana 官方 Webhook 文档](https://grafana.com/docs/grafana/latest/alerting/configure-notifications/manage-contact-points/integrations/webhook-notifier/)。
+
+飞书侧发送格式遵循
+[飞书开放平台自定义机器人使用指南](https://open.feishu.cn/document/client-docs/bot-v3/add-custom-bot)：
+使用 `interactive` 消息卡片，可选启用飞书机器人签名，并同时检查 HTTP 状态和飞书业务响应码。
+
 ## 与 server-ssl 联动
 
 在本项目 `.env` 中配置：
@@ -246,6 +295,7 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的持久化幂等时间 |
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |
 | `ALERTMANAGER_DEDUP_SECONDS` | `300` | Alertmanager 相同分组的短期去重窗口 |
+| `GRAFANA_DEDUP_SECONDS` | `300` | Grafana 相同分组的短期去重窗口 |
 | `ADMIN_API_TOKEN` | 空 | 可选，只读投递历史 API 的 Bearer Token，至少 32 字节 |
 | `HISTORY_RETENTION_DAYS` | `30` | 脱敏投递历史保留天数，1-365 |
 | `HISTORY_MAX_ENTRIES` | `10000` | 脱敏投递历史最大记录数，100-100000 |

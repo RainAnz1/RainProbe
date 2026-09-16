@@ -9,6 +9,7 @@ export interface GatewayConfig {
   idempotencyTtlSeconds: number;
   idempotencyMaxEntries: number;
   alertmanagerDedupSeconds: number;
+  grafanaDedupSeconds: number;
   historyRetentionSeconds: number;
   historyMaxEntries: number;
   adminApiToken?: string;
