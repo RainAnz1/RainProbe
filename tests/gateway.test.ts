@@ -963,6 +963,8 @@ test("健康检查无需告警签名", async (t) => {
   ]);
   assert.equal(live.status, 200);
   assert.equal(ready.status, 200);
+  assert.equal((await live.json() as { version: string }).version, "1.0.0");
+  assert.equal((await ready.json() as { version: string }).version, "1.0.0");
 });
 
 test("draining 阶段 readiness 和新告警返回可重试的 503", async (t) => {

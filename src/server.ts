@@ -22,6 +22,7 @@ import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
 import { parseSentryWebhook, verifySentrySignature } from "./sentry.js";
 import { RequestError, verifyBearerToken } from "./signature.js";
 import type { GatewayConfig } from "./types.js";
+import { SERVICE_VERSION } from "./version.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
 
@@ -139,7 +140,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     const requestId = randomUUID();
     const requestUrl = new URL(request.url ?? "/", "http://localhost");
     if (request.method === "GET" && requestUrl.pathname === "/health/live") {
-      json(response, 200, { status: "ok" });
+      json(response, 200, { status: "ok", version: SERVICE_VERSION });
       return;
     }
     if (request.method === "GET" && requestUrl.pathname === "/health/ready") {
@@ -149,6 +150,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       }
       json(response, 200, {
         status: "ready",
+        version: SERVICE_VERSION,
         feishu: "configured",
         genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
         alertmanagerAdapter: config.genericSources.size > 0 ? "enabled" : "disabled",

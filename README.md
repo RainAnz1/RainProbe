@@ -3,6 +3,9 @@
 一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
 及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
 
+当前稳定版本为 `v1.0.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
+兼容政策见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
+
 ## 为什么单独部署
 
 `server-ssl` 负责探测、事件判定、渠道去重和失败退避；本项目只负责入口验签与飞书投递。
