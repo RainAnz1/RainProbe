@@ -1,0 +1,66 @@
+import assert from "node:assert/strict";
+import test, { type TestContext } from "node:test";
+import { loadConfig } from "../src/config.js";
+
+const CONFIG_NAMES = [
+  "SERVER_SSL_WEBHOOK_SECRET",
+  "GENERIC_WEBHOOK_SECRET",
+  "FEISHU_WEBHOOK_URL",
+  "FEISHU_SECRET",
+  "FEISHU_ROUTES_JSON",
+  "GENERIC_SOURCES_JSON",
+] as const;
+
+function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
+  const original = new Map(CONFIG_NAMES.map((name) => [name, process.env[name]]));
+  t.after(() => {
+    for (const [name, value] of original) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  });
+  for (const name of CONFIG_NAMES) delete process.env[name];
+  Object.assign(process.env, {
+    SERVER_SSL_WEBHOOK_SECRET: "server-ssl-secret-at-least-32-bytes",
+    FEISHU_WEBHOOK_URL: "https://open.feishu.cn/open-apis/bot/v2/hook/default-token",
+    ...values,
+  });
+}
+
+test("解析来源独立密钥和命名飞书路由", (t) => {
+  configure(t, {
+    FEISHU_ROUTES_JSON: JSON.stringify({
+      ops: {
+        webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/ops-token",
+        secret: "ops-signing-secret",
+      },
+    }),
+    GENERIC_SOURCES_JSON: JSON.stringify({
+      "node-agent": {
+        secret: "node-agent-source-secret-at-least-32-bytes",
+        route: "ops",
+      },
+    }),
+  });
+
+  const config = loadConfig();
+  assert.equal(config.feishuRoutes.get("ops")?.secret, "ops-signing-secret");
+  assert.deepEqual(config.genericSources.get("node-agent"), {
+    secret: "node-agent-source-secret-at-least-32-bytes",
+    route: "ops",
+  });
+});
+
+test("拒绝来源引用不存在的飞书路由", (t) => {
+  configure(t, {
+    GENERIC_SOURCES_JSON: JSON.stringify({
+      "node-agent": {
+        secret: "node-agent-source-secret-at-least-32-bytes",
+        route: "missing",
+      },
+    }),
+  });
+
+  assert.throws(() => loadConfig(), /不存在的飞书路由/);
+});
+

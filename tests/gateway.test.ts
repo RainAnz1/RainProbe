@@ -25,6 +25,8 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     idempotencyTtlSeconds: 86_400,
     idempotencyMaxEntries: 10_000,
     feishuWebhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/test-token",
+    feishuRoutes: new Map(),
+    genericSources: new Map(),
     feishuTimeoutMs: 10_000,
     ...overrides,
   };
@@ -278,6 +280,80 @@ test("未配置通用密钥时通用接口不可见", async (t) => {
     body: rawBody,
   });
   assert.equal(response.status, 404);
+});
+
+test("来源专用入口使用独立密钥并路由到指定飞书机器人", async (t) => {
+  const sourceSecret = "node-agent-source-secret-at-least-32-bytes";
+  const routeSecret = "ops-feishu-signing-secret";
+  let destination = "";
+  let forwardedBody: Record<string, unknown> | undefined;
+  const feishuFetch: typeof fetch = async (input, init) => {
+    destination = String(input);
+    forwardedBody = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    return new Response(JSON.stringify({ code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    feishuRoutes: new Map([
+      ["ops", { webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/ops-token", secret: routeSecret }],
+    ]),
+    genericSources: new Map([
+      ["node-agent", { secret: sourceSecret, route: "ops" }],
+    ]),
+  });
+  const rawBody = JSON.stringify({
+    id: "route-001",
+    source: "node-agent",
+    severity: "critical",
+    title: "节点异常",
+    body: "节点负载过高",
+    ts: NOW,
+  });
+
+  const response = await fetch(`${baseUrl}/api/v1/alerts/node-agent`, {
+    method: "POST",
+    headers: genericSignedHeaders(rawBody, NOW, sourceSecret),
+    body: rawBody,
+  });
+
+  assert.equal(response.status, 200);
+  assert.match(destination, /ops-token$/);
+  assert.equal(
+    forwardedBody?.sign,
+    createHmac("sha256", `${NOW}\n${routeSecret}`).update("").digest("base64"),
+  );
+});
+
+test("来源专用入口拒绝路径与载荷来源不一致", async (t) => {
+  const sourceSecret = "node-agent-source-secret-at-least-32-bytes";
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify({ code: 0 }));
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    genericSources: new Map([
+      ["node-agent", { secret: sourceSecret, route: "default" }],
+    ]),
+  });
+  const rawBody = JSON.stringify({
+    id: "route-002",
+    source: "other-agent",
+    severity: "warning",
+    title: "来源错误",
+    body: "不应投递",
+    ts: NOW,
+  });
+
+  const response = await fetch(`${baseUrl}/api/v1/alerts/node-agent`, {
+    method: "POST",
+    headers: genericSignedHeaders(rawBody, NOW, sourceSecret),
+    body: rawBody,
+  });
+
+  assert.equal(response.status, 400);
+  assert.equal(calls, 0);
 });
 
 test("SQLite 幂等记录可跨重启保留并在到期后释放", async (t) => {

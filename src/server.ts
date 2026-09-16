@@ -55,17 +55,23 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       json(response, 200, {
         status: "ready",
         feishu: "configured",
-        genericEndpoint: config.genericWebhookSecret ? "enabled" : "disabled",
+        genericEndpoint: config.genericWebhookSecret || config.genericSources.size > 0 ? "enabled" : "disabled",
+        sourceRoutes: config.genericSources.size,
+        feishuRoutes: config.feishuRoutes.size + 1,
       });
       return;
     }
     const isServerSsl = requestUrl.pathname === "/api/v1/alerts/server-ssl";
-    const isGeneric = requestUrl.pathname === "/api/v1/alerts";
+    const isGenericRoot = requestUrl.pathname === "/api/v1/alerts";
+    const sourceMatch = isServerSsl ? null : /^\/api\/v1\/alerts\/([A-Za-z0-9][A-Za-z0-9._:-]{0,127})$/.exec(requestUrl.pathname);
+    const sourceId = sourceMatch?.[1];
+    const sourceConfig = sourceId ? config.genericSources.get(sourceId) : undefined;
+    const isGeneric = isGenericRoot || sourceId !== undefined;
     if (request.method !== "POST" || (!isServerSsl && !isGeneric)) {
       json(response, 404, { error: "not_found" });
       return;
     }
-    if (isGeneric && !config.genericWebhookSecret) {
+    if ((isGenericRoot && !config.genericWebhookSecret) || (sourceId && !sourceConfig)) {
       json(response, 404, { error: "not_found" }, requestId);
       return;
     }
@@ -94,15 +100,20 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       const signedTimestamp = verifyGenericSignature(
         rawBody,
         request.headers,
-        config.genericWebhookSecret as string,
+        sourceConfig?.secret ?? config.genericWebhookSecret as string,
         config.webhookMaxClockSkewSeconds,
         now,
       );
       const alert = parseGenericAlert(rawBody, signedTimestamp);
+      if (sourceId && alert.source !== sourceId) {
+        throw new RequestError(400, "请求路径来源与载荷 source 不一致");
+      }
+      const routeId = sourceConfig?.route ?? "default";
+      const target = routeId === "default" ? undefined : config.feishuRoutes.get(routeId);
       const outcome = await idempotency.deliver(
         `${alert.source}:${alert.id}`,
         now,
-        () => sendToFeishu(alert, config, fetchImpl, now),
+        () => sendToFeishu(alert, config, fetchImpl, now, target),
       );
       json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
     } catch (error) {

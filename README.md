@@ -20,6 +20,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 只有飞书 HTTP 状态及业务响应码都成功时才返回 200。
 - 飞书失败时返回 502，由 `server-ssl` 现有退避机制继续重试。
 - 通用入口使用 `source + id` 做成功投递幂等，同一事件重复请求不会重复通知。
+- 可为不同告警来源配置独立入口密钥，并将其路由到不同飞书群。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
 
 ## 本地运行
@@ -108,6 +109,27 @@ X-Alert-Signature: sha256=<64 位十六进制 HMAC>
 `"duplicate": true`。失败请求不会进入成功缓存，可以使用相同 ID 重试。成功记录保存在
 SQLite `reminder.db` 中，容器或进程重启后仍然有效；数据库只保存幂等键和时间，不保存完整告警正文或密钥。
 
+### `POST /api/v1/alerts/:source`
+
+推荐多个系统接入时使用来源专用入口。例如 `node-agent` 调用：
+
+```http
+POST /api/v1/alerts/node-agent
+```
+
+该入口使用 `GENERIC_SOURCES_JSON` 中 `node-agent` 自己的密钥验签，并要求请求体中的
+`source` 同样是 `node-agent`。不同来源不共享密钥，也无法伪装成另一个已配置来源。
+
+使用下面两项单行 JSON 配置路由：
+
+```env
+FEISHU_ROUTES_JSON={"ops":{"webhookUrl":"https://open.feishu.cn/open-apis/bot/v2/hook/<ops-token>","secret":"<ops-feishu-secret>"},"dev":{"webhookUrl":"https://open.feishu.cn/open-apis/bot/v2/hook/<dev-token>"}}
+GENERIC_SOURCES_JSON={"node-agent":{"secret":"<至少32字节的来源密钥>","route":"ops"},"sentry":{"secret":"<另一个至少32字节的密钥>","route":"dev"}}
+```
+
+`route` 留空或写为 `default` 时使用 `FEISHU_WEBHOOK_URL`。命名路由引用
+`FEISHU_ROUTES_JSON` 中的机器人。健康接口只返回路由和来源数量，不返回名称、地址或密钥。
+
 ## 与 server-ssl 联动
 
 在本项目 `.env` 中配置：
@@ -139,6 +161,8 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `DATA_DIR` | `./data` | SQLite 数据目录 |
 | `SERVER_SSL_WEBHOOK_SECRET` | 无 | 必填，共享 HMAC 密钥，至少 32 字节 |
 | `GENERIC_WEBHOOK_SECRET` | 空 | 可选，通用告警入口的独立 HMAC 密钥，至少 32 字节 |
+| `FEISHU_ROUTES_JSON` | 空 | 可选，命名飞书机器人路由的单行 JSON |
+| `GENERIC_SOURCES_JSON` | 空 | 可选，来源独立密钥及目标路由的单行 JSON |
 | `WEBHOOK_MAX_CLOCK_SKEW_SECONDS` | `300` | 最大允许时间偏差 |
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的持久化幂等时间 |
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |

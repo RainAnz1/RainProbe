@@ -1,4 +1,6 @@
-import type { GatewayConfig } from "./types.js";
+import type { FeishuTarget, GatewayConfig, GenericSourceConfig } from "./types.js";
+
+const CONFIG_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
 function required(name: string): string {
   const value = process.env[name]?.trim();
@@ -29,6 +31,74 @@ function httpUrl(name: string): string {
   return value;
 }
 
+function parseJsonObject(name: string): Record<string, unknown> {
+  const raw = process.env[name]?.trim();
+  if (!raw) return {};
+  let value: unknown;
+  try {
+    value = JSON.parse(raw);
+  } catch {
+    throw new Error(`${name} 不是合法 JSON`);
+  }
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    throw new Error(`${name} 必须是 JSON 对象`);
+  }
+  return value as Record<string, unknown>;
+}
+
+function validateConfigId(name: string, id: string): void {
+  if (!CONFIG_ID.test(id) || id === "default") {
+    throw new Error(`${name} 包含无效或保留的标识符`);
+  }
+}
+
+function parseFeishuRoutes(): Map<string, FeishuTarget> {
+  const routes = new Map<string, FeishuTarget>();
+  for (const [id, rawValue] of Object.entries(parseJsonObject("FEISHU_ROUTES_JSON"))) {
+    validateConfigId("FEISHU_ROUTES_JSON", id);
+    if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
+      throw new Error(`飞书路由 ${id} 必须是 JSON 对象`);
+    }
+    const value = rawValue as Record<string, unknown>;
+    if (typeof value.webhookUrl !== "string") throw new Error(`飞书路由 ${id} 缺少 webhookUrl`);
+    let parsedUrl: URL;
+    try {
+      parsedUrl = new URL(value.webhookUrl);
+    } catch {
+      throw new Error(`飞书路由 ${id} 的 webhookUrl 无效`);
+    }
+    if (parsedUrl.protocol !== "http:" && parsedUrl.protocol !== "https:") {
+      throw new Error(`飞书路由 ${id} 的 webhookUrl 只允许 HTTP(S)`);
+    }
+    if (value.secret !== undefined && typeof value.secret !== "string") {
+      throw new Error(`飞书路由 ${id} 的 secret 必须是字符串`);
+    }
+    const secret = typeof value.secret === "string" ? value.secret.trim() : "";
+    routes.set(id, { webhookUrl: value.webhookUrl, ...(secret ? { secret } : {}) });
+  }
+  return routes;
+}
+
+function parseGenericSources(routes: Map<string, FeishuTarget>): Map<string, GenericSourceConfig> {
+  const sources = new Map<string, GenericSourceConfig>();
+  for (const [id, rawValue] of Object.entries(parseJsonObject("GENERIC_SOURCES_JSON"))) {
+    validateConfigId("GENERIC_SOURCES_JSON", id);
+    if (!rawValue || typeof rawValue !== "object" || Array.isArray(rawValue)) {
+      throw new Error(`通用来源 ${id} 必须是 JSON 对象`);
+    }
+    const value = rawValue as Record<string, unknown>;
+    if (typeof value.secret !== "string" || Buffer.byteLength(value.secret.trim(), "utf8") < 32) {
+      throw new Error(`通用来源 ${id} 的 secret 至少需要 32 字节`);
+    }
+    const route = value.route === undefined ? "default" : value.route;
+    if (typeof route !== "string" || (route !== "default" && !routes.has(route))) {
+      throw new Error(`通用来源 ${id} 引用了不存在的飞书路由`);
+    }
+    sources.set(id, { secret: value.secret.trim(), route });
+  }
+  return sources;
+}
+
 export function loadConfig(): GatewayConfig {
   const serverSslWebhookSecret = required("SERVER_SSL_WEBHOOK_SECRET");
   if (Buffer.byteLength(serverSslWebhookSecret, "utf8") < 32) {
@@ -40,6 +110,8 @@ export function loadConfig(): GatewayConfig {
     throw new Error("GENERIC_WEBHOOK_SECRET 至少需要 32 字节");
   }
   const feishuSecret = process.env.FEISHU_SECRET?.trim();
+  const feishuRoutes = parseFeishuRoutes();
+  const genericSources = parseGenericSources(feishuRoutes);
   return {
     host: process.env.HOST?.trim() || "0.0.0.0",
     port: integer("PORT", 3000, 1, 65_535),
@@ -52,6 +124,8 @@ export function loadConfig(): GatewayConfig {
     idempotencyMaxEntries: integer("IDEMPOTENCY_MAX_ENTRIES", 10_000, 100, 100_000),
     feishuWebhookUrl: httpUrl("FEISHU_WEBHOOK_URL"),
     ...(feishuSecret ? { feishuSecret } : {}),
+    feishuRoutes,
+    genericSources,
     feishuTimeoutMs: integer("FEISHU_TIMEOUT_MS", 10_000, 100, 60_000),
   };
 }

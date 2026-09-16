@@ -1,5 +1,5 @@
 import { createHmac } from "node:crypto";
-import type { AlertMessage, FeishuResponse, GatewayConfig } from "./types.js";
+import type { AlertMessage, FeishuResponse, FeishuTarget, GatewayConfig } from "./types.js";
 
 export class DeliveryError extends Error {}
 
@@ -10,7 +10,19 @@ const CARD_TEMPLATES = {
   critical: "red",
 } as const;
 
-export function buildFeishuPayload(alert: AlertMessage, config: GatewayConfig, nowSeconds: number) {
+function defaultTarget(config: GatewayConfig): FeishuTarget {
+  return {
+    webhookUrl: config.feishuWebhookUrl,
+    ...(config.feishuSecret ? { secret: config.feishuSecret } : {}),
+  };
+}
+
+export function buildFeishuPayload(
+  alert: AlertMessage,
+  config: GatewayConfig,
+  nowSeconds: number,
+  target: FeishuTarget = defaultTarget(config),
+) {
   const payload: Record<string, unknown> = {
     msg_type: "interactive",
     card: {
@@ -37,10 +49,10 @@ export function buildFeishuPayload(alert: AlertMessage, config: GatewayConfig, n
     },
   };
 
-  if (config.feishuSecret) {
+  if (target.secret) {
     const timestamp = String(nowSeconds);
     payload.timestamp = timestamp;
-    payload.sign = createHmac("sha256", `${timestamp}\n${config.feishuSecret}`)
+    payload.sign = createHmac("sha256", `${timestamp}\n${target.secret}`)
       .update("")
       .digest("base64");
   }
@@ -56,13 +68,14 @@ export async function sendToFeishu(
   config: GatewayConfig,
   fetchImpl: typeof fetch = fetch,
   nowSeconds = Math.floor(Date.now() / 1000),
+  target: FeishuTarget = defaultTarget(config),
 ): Promise<void> {
   let response: Response;
   try {
-    response = await fetchImpl(config.feishuWebhookUrl, {
+    response = await fetchImpl(target.webhookUrl, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(buildFeishuPayload(alert, config, nowSeconds)),
+      body: JSON.stringify(buildFeishuPayload(alert, config, nowSeconds, target)),
       signal: AbortSignal.timeout(config.feishuTimeoutMs),
     });
   } catch (error) {

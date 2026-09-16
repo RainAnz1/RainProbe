@@ -10,7 +10,19 @@ export interface GatewayConfig {
   idempotencyMaxEntries: number;
   feishuWebhookUrl: string;
   feishuSecret?: string;
+  feishuRoutes: Map<string, FeishuTarget>;
+  genericSources: Map<string, GenericSourceConfig>;
   feishuTimeoutMs: number;
+}
+
+export interface FeishuTarget {
+  webhookUrl: string;
+  secret?: string;
+}
+
+export interface GenericSourceConfig {
+  secret: string;
+  route: string;
 }
 
 export const ALERT_SEVERITIES = ["info", "success", "warning", "critical"] as const;
