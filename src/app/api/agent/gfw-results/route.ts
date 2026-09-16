@@ -15,7 +15,7 @@ interface AgentGfwResult {
 }
 
 export async function POST(req: Request) {
-  const node = authenticateAgent(req);
+  const node = await authenticateAgent(req);
   if (!node) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
@@ -34,7 +34,7 @@ export async function POST(req: Request) {
 
   const now = Math.floor(Date.now() / 1000);
   const targetIds = new Set(
-    db.select({ id: schema.targets.id }).from(schema.targets).all().map((t) => t.id),
+    (await db.select({ id: schema.targets.id }).from(schema.targets)).map((t: { id: number }) => t.id),
   );
 
   let accepted = 0;
@@ -55,7 +55,7 @@ export async function POST(req: Request) {
       rejected++;
       continue;
     }
-    const existing = db
+    const [existing] = await db
       .select({ id: schema.gfwChecks.id })
       .from(schema.gfwChecks)
       .where(
@@ -65,20 +65,19 @@ export async function POST(req: Request) {
           gte(schema.gfwChecks.ts, now - DEDUP_WINDOW),
         ),
       )
-      .get();
+      .limit(1);
     if (existing) {
       rejected++;
       continue;
     }
-    db.insert(schema.gfwChecks)
+    await db.insert(schema.gfwChecks)
       .values({
         targetId: r.targetId,
         ts: now,
         verdict: r.verdict,
         evidence: r.evidence ? JSON.stringify(r.evidence) : null,
         nodeId: node.id,
-      })
-      .run();
+      });
     accepted++;
   }
 

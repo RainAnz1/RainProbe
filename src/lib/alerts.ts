@@ -5,6 +5,7 @@ import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type NotificationEvent } from "@/lib/notify-bot";
+import { dispatchToSubscribers } from "@/lib/status-subscriptions";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
@@ -12,10 +13,8 @@ export type AlertChannel = (typeof ALERT_CHANNELS)[number];
 export interface AlertMessage {
   title: string;
   body: string;
-  /** 去重键：同一渠道、同一键在窗口期内成功后不再重复发送。 */
   dedupKey: string;
   dedupWindowSec: number;
-  /** 结构化事件元数据；有此字段的通知会进入对外事件流，供外部机器人推送或拉取。 */
   event?: NotificationEvent;
 }
 
@@ -56,7 +55,6 @@ function validHttpUrl(value: string | undefined): boolean {
   }
 }
 
-/** 仅返回配置状态，不暴露令牌、密码、收件人或 Webhook 地址。 */
 export function alertChannelStatuses(): AlertChannelStatus[] {
   const telegramConfigured = hasValue(process.env.ALERT_TELEGRAM_BOT_TOKEN) || hasValue(process.env.ALERT_TELEGRAM_CHAT_ID);
   const telegramReady = hasValue(process.env.ALERT_TELEGRAM_BOT_TOKEN) && hasValue(process.env.ALERT_TELEGRAM_CHAT_ID);
@@ -127,13 +125,12 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
   ];
 }
 
-/** 告警环境变量中已经可以发送的渠道。 */
 export function alertChannelsConfigured(): AlertChannel[] {
   return alertChannelStatuses().filter((channel) => channel.ready).map((channel) => channel.id);
 }
 
-function recentlySent(dedupKey: string, channel: AlertChannel, windowSec: number): boolean {
-  return db
+async function recentlySent(dedupKey: string, channel: AlertChannel, windowSec: number): Promise<boolean> {
+  const [row] = await db
     .select({ id: schema.alertsLog.id })
     .from(schema.alertsLog)
     .where(
@@ -144,18 +141,18 @@ function recentlySent(dedupKey: string, channel: AlertChannel, windowSec: number
         gt(schema.alertsLog.ts, nowSec() - windowSec),
       ),
     )
-    .limit(1)
-    .get() !== undefined;
+    .limit(1);
+  return row !== undefined;
 }
 
-function latestDelivery(dedupKey: string, channel: AlertChannel) {
-  return db
+async function latestDelivery(dedupKey: string, channel: AlertChannel) {
+  const [row] = await db
     .select()
     .from(schema.alertsLog)
     .where(and(eq(schema.alertsLog.dedupKey, dedupKey), eq(schema.alertsLog.channel, channel)))
     .orderBy(desc(schema.alertsLog.ts), desc(schema.alertsLog.id))
-    .limit(1)
-    .get();
+    .limit(1);
+  return row;
 }
 
 function retryDelay(attempt: number): number {
@@ -289,21 +286,30 @@ const SENDERS: Record<AlertChannel, (title: string, body: string, msg: AlertMess
   bot: sendBot,
 };
 
-/** 向已配置渠道发送告警。每个渠道独立去重、记录与退避，单渠道成功不会遮蔽其他渠道失败。 */
 export async function sendAlert(
   msg: AlertMessage,
   options: { channels?: AlertChannel[]; bypassDedup?: boolean } = {},
 ): Promise<AlertDeliveryResult[]> {
-  // 先写事件流：即使一个推送渠道都没配置，外部机器人依然能通过拉取接口拿到完整事件。
-  writeOutbox(msg, { bypassDedup: options.bypassDedup });
+  await writeOutbox(msg, { bypassDedup: options.bypassDedup });
+
+  if (msg.event?.kind === "down" && msg.event.target?.publicEnabled) {
+    const severity = msg.event.action === "resolved" ? "recovery" : "critical";
+    dispatchToSubscribers({
+      title: msg.title,
+      body: msg.body,
+      kind: "incident",
+      severity,
+      ts: Math.floor(Date.now() / 1000),
+    }).catch((err) => console.error("[subscribers] dispatch failed:", err));
+  }
 
   const configured = alertChannelsConfigured();
   const channels = options.channels?.filter((channel) => configured.includes(channel)) ?? configured;
   const results: AlertDeliveryResult[] = [];
 
   for (const channel of channels) {
-    const previous = latestDelivery(msg.dedupKey, channel);
-    if (!options.bypassDedup && recentlySent(msg.dedupKey, channel, msg.dedupWindowSec)) {
+    const previous = await latestDelivery(msg.dedupKey, channel);
+    if (!options.bypassDedup && await recentlySent(msg.dedupKey, channel, msg.dedupWindowSec)) {
       results.push({ channel, status: "skipped_success", error: null, attempt: null, nextRetryAt: null });
       continue;
     }
@@ -322,9 +328,8 @@ export async function sendAlert(
       console.error(`[alert] ${channel} 发送失败:`, error);
     }
     const nextRetryAt = error ? ts + retryDelay(attempt) : null;
-    db.insert(schema.alertsLog)
-      .values({ dedupKey: msg.dedupKey, channel, ok: error === null, error, attempt, nextRetryAt, ts })
-      .run();
+    await db.insert(schema.alertsLog)
+      .values({ dedupKey: msg.dedupKey, channel, ok: error === null, error, attempt, nextRetryAt, ts });
     results.push({
       channel,
       status: error === null ? "sent" : "failed",
@@ -336,7 +341,6 @@ export async function sendAlert(
   return results;
 }
 
-/** 应用目标规则后发送；被维护窗口或静默时段抑制时不会写伪造的渠道发送记录。 */
 export async function sendTargetAlert(
   target: Target,
   kind: TargetAlertKind,
@@ -344,7 +348,6 @@ export async function sendTargetAlert(
   now = Math.floor(Date.now() / 1000),
 ): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
   const decision = targetAlertDecision(target, kind, now);
-  // 把目标上下文注入事件元数据，调用点只需声明 kind/action，不必重复传目标。
   const enriched: AlertMessage = msg.event ? { ...msg, event: { ...msg.event, target } } : msg;
   return {
     decision,
@@ -372,11 +375,10 @@ export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliver
   };
 }
 
-export function listAlertDeliveries(limit = 100) {
+export async function listAlertDeliveries(limit = 100) {
   return db
     .select()
     .from(schema.alertsLog)
     .orderBy(desc(schema.alertsLog.ts), desc(schema.alertsLog.id))
-    .limit(Math.min(Math.max(limit, 1), 500))
-    .all();
+    .limit(Math.min(Math.max(limit, 1), 500));
 }

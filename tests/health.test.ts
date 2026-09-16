@@ -24,22 +24,22 @@ before(async () => {
     .resolveIncidentsForTargetSettings;
 });
 
-test("worker heartbeat: 未启动、正常与过期状态", () => {
-  health.assertDatabaseHealthy();
-  assert.equal(health.getWorkerHealth().status, "starting");
+test("worker heartbeat: 未启动、正常与过期状态", async () => {
+  await health.assertDatabaseHealthy();
+  assert.equal((await health.getWorkerHealth()).status, "starting");
 
-  health.recordServiceHeartbeat("worker", { state: "running" });
-  const current = health.getWorkerHealth();
+  await health.recordServiceHeartbeat("worker", { state: "running" });
+  const current = await health.getWorkerHealth();
   assert.equal(current.status, "healthy");
   assert.ok(current.lastSeenAt !== null);
 
   const staleAt = (current.lastSeenAt ?? 0) + health.WORKER_STALE_AFTER_SECONDS + 1;
-  assert.equal(health.getWorkerHealth(staleAt).status, "stale");
+  assert.equal((await health.getWorkerHealth(staleAt)).status, "stale");
 });
 
-test("任务运行状态记录连续失败，并在成功后清零", () => {
+test("任务运行状态记录连续失败，并在成功后清零", async () => {
   const startedAt = 1_000;
-  health.recordJobStarted("probe", startedAt);
+  await health.recordJobStarted("probe", startedAt);
   assert.equal(
     health.classifyJobStatus(
       { lastStartedAt: startedAt, lastSuccessAt: null, lastFailureAt: null, consecutiveFailures: 0 },
@@ -49,15 +49,15 @@ test("任务运行状态记录连续失败，并在成功后清零", () => {
     "running",
   );
 
-  health.recordJobFailed("probe", startedAt, new Error("first"), startedAt + 2);
-  health.recordJobFailed("probe", startedAt + 3, new Error("second"), startedAt + 4);
-  let probe = health.getJobHealth(startedAt + 5).find((job) => job.name === "probe");
+  await health.recordJobFailed("probe", startedAt, new Error("first"), startedAt + 2);
+  await health.recordJobFailed("probe", startedAt + 3, new Error("second"), startedAt + 4);
+  let probe = (await health.getJobHealth(startedAt + 5)).find((job) => job.name === "probe");
   assert.equal(probe?.status, "failing");
   assert.equal(probe?.consecutiveFailures, 2);
-  assert.equal(health.getWorkerHealth().consecutiveFailures, 2);
+  assert.equal((await health.getWorkerHealth()).consecutiveFailures, 2);
 
-  health.recordJobSucceeded("probe", startedAt + 6, startedAt + 8);
-  probe = health.getJobHealth(startedAt + 9).find((job) => job.name === "probe");
+  await health.recordJobSucceeded("probe", startedAt + 6, startedAt + 8);
+  probe = (await health.getJobHealth(startedAt + 9)).find((job) => job.name === "probe");
   assert.equal(probe?.status, "healthy");
   assert.equal(probe?.consecutiveFailures, 0);
   assert.equal(probe?.lastError, null);
@@ -74,23 +74,23 @@ test("任务超过允许周期未成功会标为逾期", () => {
   );
 });
 
-test("已停用的备份任务不会保留历史失败告警", () => {
-  health.recordJobFailed("backup", 100, new Error("disabled failure"), 101);
-  health.recordJobFailed("backup", 102, new Error("disabled failure"), 103);
-  health.recordJobFailed("backup", 104, new Error("disabled failure"), 105);
+test("已停用的备份任务不会保留历史失败告警", async () => {
+  await health.recordJobFailed("backup", 100, new Error("disabled failure"), 101);
+  await health.recordJobFailed("backup", 102, new Error("disabled failure"), 103);
+  await health.recordJobFailed("backup", 104, new Error("disabled failure"), 105);
   process.env.BACKUP_ENABLED = "false";
   try {
-    assert.equal(health.getJobHealth(106).find((job) => job.name === "backup")?.status, "disabled");
-    assert.equal(health.getWorkerHealth().failingJobs, 0);
+    assert.equal((await health.getJobHealth(106)).find((job) => job.name === "backup")?.status, "disabled");
+    assert.equal((await health.getWorkerHealth()).failingJobs, 0);
   } finally {
     delete process.env.BACKUP_ENABLED;
-    health.recordJobSucceeded("backup", 106, 107);
+    await health.recordJobSucceeded("backup", 106, 107);
   }
 });
 
-test("停用目标关闭全部进行中事件", () => {
+test("停用目标关闭全部进行中事件", async () => {
   const now = Math.floor(Date.now() / 1000);
-  const inserted = db
+  const [row] = await db
     .insert(schema.targets)
     .values({
       name: "disabled",
@@ -103,25 +103,24 @@ test("停用目标关闭全部进行中事件", () => {
       sslMonitor: true,
       createdAt: now,
     })
-    .run();
-  const targetId = Number(inserted.lastInsertRowid);
-  db.insert(schema.incidents)
+    .returning({ id: schema.targets.id });
+  const targetId = row.id;
+  await db.insert(schema.incidents)
     .values([
       { targetId, kind: "down", summary: "down", startedAt: now - 30 },
       { targetId, kind: "ssl", summary: "ssl", startedAt: now - 20 },
-    ])
-    .run();
+    ]);
 
   assert.equal(
-    resolveIncidentsForTargetSettings(targetId, { enabled: false, sslMonitor: true }, now),
+    await resolveIncidentsForTargetSettings(targetId, { enabled: false, sslMonitor: true }, now),
     2,
   );
-  assert.ok(db.select().from(schema.incidents).all().every((row) => row.resolvedAt === now));
+  assert.ok((await db.select().from(schema.incidents)).every((r) => r.resolvedAt === now));
 });
 
-test("关闭 SSL 监控只关闭 SSL 事件", () => {
+test("关闭 SSL 监控只关闭 SSL 事件", async () => {
   const now = Math.floor(Date.now() / 1000);
-  const inserted = db
+  const [row] = await db
     .insert(schema.targets)
     .values({
       name: "ssl-off",
@@ -134,20 +133,19 @@ test("关闭 SSL 监控只关闭 SSL 事件", () => {
       sslMonitor: true,
       createdAt: now,
     })
-    .run();
-  const targetId = Number(inserted.lastInsertRowid);
-  db.insert(schema.incidents)
+    .returning({ id: schema.targets.id });
+  const targetId = row.id;
+  await db.insert(schema.incidents)
     .values([
       { targetId, kind: "down", summary: "down", startedAt: now - 30 },
       { targetId, kind: "ssl", summary: "ssl", startedAt: now - 20 },
-    ])
-    .run();
+    ]);
 
   assert.equal(
-    resolveIncidentsForTargetSettings(targetId, { enabled: true, sslMonitor: false }, now),
+    await resolveIncidentsForTargetSettings(targetId, { enabled: true, sslMonitor: false }, now),
     1,
   );
-  const rows = db.select().from(schema.incidents).all().filter((row) => row.targetId === targetId);
-  assert.equal(rows.find((row) => row.kind === "down")?.resolvedAt, null);
-  assert.equal(rows.find((row) => row.kind === "ssl")?.resolvedAt, now);
+  const rows = (await db.select().from(schema.incidents)).filter((r) => r.targetId === targetId);
+  assert.equal(rows.find((r) => r.kind === "down")?.resolvedAt, null);
+  assert.equal(rows.find((r) => r.kind === "ssl")?.resolvedAt, now);
 });

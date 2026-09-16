@@ -37,9 +37,9 @@ export async function POST(req: Request) {
     );
   }
   const now = Math.floor(Date.now() / 1000);
-  const limit = getLoginRateLimit(req, now);
+  const limit = await getLoginRateLimit(req, now);
   if (!limit.allowed) {
-    recordSecurityAudit(req, "login_rate_limited", false, { attempts: limit.attempts }, now);
+    await recordSecurityAudit(req, "login_rate_limited", false, { attempts: limit.attempts }, now);
     return Response.json(
       { error: `登录尝试过多，请在 ${limit.retryAfterSeconds} 秒后重试`, retryAfterSeconds: limit.retryAfterSeconds },
       { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
@@ -49,13 +49,13 @@ export async function POST(req: Request) {
   const token = typeof body?.token === "string" ? body.token.trim() : "";
   const session = createAdminSession(token, now);
   if (!session) {
-    recordSecurityAudit(req, "login_failure", false, { remaining: Math.max(0, limit.remaining - 1) }, now);
+    await recordSecurityAudit(req, "login_failure", false, { remaining: Math.max(0, limit.remaining - 1) }, now);
     return Response.json(
       { error: "令牌错误", remainingAttempts: Math.max(0, limit.remaining - 1) },
       { status: 401 },
     );
   }
-  recordSecurityAudit(req, "login_success", true, { usedPreviousToken: session.usedPreviousToken }, now);
+  await recordSecurityAudit(req, "login_success", true, { usedPreviousToken: session.usedPreviousToken }, now);
   const secure = isHttps(req);
   const headers = new Headers({ "Content-Type": "application/json" });
   headers.append(
@@ -77,7 +77,7 @@ export async function POST(req: Request) {
 /** 清除新旧管理 Cookie，并写入退出审计。 */
 export async function DELETE(req: Request) {
   const state = getAuthState(req);
-  recordSecurityAudit(req, "logout", state.role === "admin");
+  await recordSecurityAudit(req, "logout", state.role === "admin");
   const secure = isHttps(req);
   const headers = new Headers({ "Content-Type": "application/json" });
   headers.append("Set-Cookie", cookie(ADMIN_SESSION_COOKIE, "", 0, secure));

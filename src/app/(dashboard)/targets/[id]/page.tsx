@@ -5,7 +5,7 @@ import { DeleteTargetButton } from "@/components/DeleteTargetButton";
 import { CheckNowButton } from "@/components/CheckNowButton";
 import { LatencyChart } from "@/components/LatencyChart";
 import { Badge, Card, StatusBadge } from "@/components/ui";
-import { db, schema, sqlite } from "@/lib/db";
+import { db, schema } from "@/lib/db";
 import { formatDateTime, formatLatency } from "@/lib/format";
 import {
   DOWN_THRESHOLD,
@@ -13,6 +13,7 @@ import {
   getTargetById,
   statusFromRecentProbes,
 } from "@/lib/queries";
+import { getTargetTags } from "@/lib/tags";
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { GFW_VERDICT_LABEL, type GfwItem, type GfwVerdict } from "@/lib/probes/classify";
 import {
@@ -58,61 +59,57 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
   const { id: idRaw } = await params;
   const id = Number(idRaw);
   if (!Number.isInteger(id)) notFound();
-  const target = getTargetById(id);
+  const target = await getTargetById(id);
   if (!target) notFound();
-  const { now } = sqlite.prepare("SELECT unixepoch() AS now").get() as { now: number };
-  const nodeComparison = getNodeProbeComparison(id);
+  const targetTags = await getTargetTags(id);
+  // eslint-disable-next-line react-hooks/purity -- Server Component, Date.now() is safe
+  const now = Math.floor(Date.now() / 1000);
+  const nodeComparison = await getNodeProbeComparison(id);
   const gfwNodeRows = nodeComparison.filter((c) => c.gfwVerdict !== null);
 
-  const recent = db
+  const recent = await db
     .select()
     .from(schema.probeResults)
     .where(eq(schema.probeResults.targetId, id))
     .orderBy(desc(schema.probeResults.ts))
-    .limit(Math.max(10, target.recoveryThreshold, DOWN_THRESHOLD))
-    .all();
+    .limit(Math.max(10, target.recoveryThreshold, DOWN_THRESHOLD));
 
-  const lastSsl = db
+  const [lastSsl] = await db
     .select()
     .from(schema.sslChecks)
     .where(eq(schema.sslChecks.targetId, id))
     .orderBy(desc(schema.sslChecks.ts))
-    .limit(1)
-    .get();
-  const lastGfw = db
+    .limit(1);
+  const [lastGfw] = await db
     .select()
     .from(schema.gfwChecks)
     .where(eq(schema.gfwChecks.targetId, id))
     .orderBy(desc(schema.gfwChecks.ts))
-    .limit(1)
-    .get();
-  const routeRows = db
+    .limit(1);
+  const routeRows = await db
     .select()
     .from(schema.routeChecks)
     .where(eq(schema.routeChecks.targetId, id))
     .orderBy(desc(schema.routeChecks.ts))
-    .limit(30)
-    .all();
-  const incidentRows = db
+    .limit(30);
+  const incidentRows = await db
     .select()
     .from(schema.incidents)
     .where(eq(schema.incidents.targetId, id))
     .orderBy(desc(schema.incidents.startedAt))
-    .limit(10)
-    .all();
-  const hasOpenDownIncident = Boolean(
-    db
-      .select({ id: schema.incidents.id })
-      .from(schema.incidents)
-      .where(
-        and(
-          eq(schema.incidents.targetId, id),
-          eq(schema.incidents.kind, "down"),
-          isNull(schema.incidents.resolvedAt),
-        ),
-      )
-      .get(),
-  );
+    .limit(10);
+  const [openDownIncidentRow] = await db
+    .select({ id: schema.incidents.id })
+    .from(schema.incidents)
+    .where(
+      and(
+        eq(schema.incidents.targetId, id),
+        eq(schema.incidents.kind, "down"),
+        isNull(schema.incidents.resolvedAt),
+      ),
+    )
+    .limit(1);
+  const hasOpenDownIncident = Boolean(openDownIncidentRow);
   const status = statusFromRecentProbes(
     recent,
     target.recoveryThreshold,
@@ -143,7 +140,9 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
       <div className="flex flex-wrap items-center gap-3">
         <h1 className="text-lg font-semibold">{target.name}</h1>
         <StatusBadge status={status} />
-        {target.groupName ? <Badge tone="zinc">{target.groupName}</Badge> : null}
+        {targetTags.map((t) => (
+          <Badge key={t.id} tone="zinc">{t.name}</Badge>
+        ))}
         {!target.enabled ? <Badge tone="zinc">已停用</Badge> : null}
         {!target.alertsEnabled ? <Badge tone="zinc">告警已停用</Badge> : null}
         {target.alertsEnabled && target.maintenanceUntil && target.maintenanceUntil > now ? (

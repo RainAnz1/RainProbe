@@ -131,10 +131,10 @@ test("validateAnnouncementInput: 标题、时间和类型校验", () => {
   assert.ok(!validateAnnouncementInput({ title: "a", startsAt: Date.now() }).ok);
 });
 
-test("getStatusPageData: 只返回公开目标，且不泄露主机与故障详情", () => {
+test("getStatusPageData: 只返回公开目标，且不泄露主机与故障详情", async () => {
   const now = Math.floor(Date.now() / 1000);
 
-  db.insert(schema.targets)
+  await db.insert(schema.targets)
     .values([
       {
         name: "内部命名-01",
@@ -152,10 +152,9 @@ test("getStatusPageData: 只返回公开目标，且不泄露主机与故障详�
         enabled: false,
         createdAt: now,
       },
-    ])
-    .run();
+    ]);
 
-  db.insert(schema.probeResults)
+  await db.insert(schema.probeResults)
     .values([
       { targetId: 1, ts: now - 60, method: "tcp", ok: true, latencyMs: 12 },
       {
@@ -165,19 +164,17 @@ test("getStatusPageData: 只返回公开目标，且不泄露主机与故障详�
         ok: false,
         error: "ETIMEDOUT secret.internal.example.com:8443",
       },
-    ])
-    .run();
+    ]);
 
-  db.insert(schema.incidents)
+  await db.insert(schema.incidents)
     .values({
       targetId: 1,
       kind: "down",
       startedAt: now - 300,
       summary: "连接 secret.internal.example.com:8443 失败",
-    })
-    .run();
+    });
 
-  db.insert(schema.announcements)
+  await db.insert(schema.announcements)
     .values([
       {
         title: "已发布公告",
@@ -197,10 +194,9 @@ test("getStatusPageData: 只返回公开目标，且不泄露主机与故障详�
         createdAt: now,
         updatedAt: now,
       },
-    ])
-    .run();
+    ]);
 
-  const data = statusPage.getStatusPageData(now);
+  const data = await statusPage.getStatusPageData(now);
 
   assert.equal(data.windowDays, statusPage.STATUS_PAGE_DAYS);
   assert.equal(data.entries.length, 1, "只展示显式公开且启用的目标");

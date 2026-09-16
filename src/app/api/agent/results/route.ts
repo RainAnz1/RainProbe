@@ -30,7 +30,7 @@ interface AgentProbeResult {
 }
 
 export async function POST(req: Request) {
-  const node = authenticateAgent(req);
+  const node = await authenticateAgent(req);
   if (!node) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
@@ -49,7 +49,7 @@ export async function POST(req: Request) {
 
   const now = Math.floor(Date.now() / 1000);
   const targetIds = new Set(
-    db.select({ id: schema.targets.id }).from(schema.targets).all().map((t) => t.id),
+    (await db.select({ id: schema.targets.id }).from(schema.targets)).map((t: { id: number }) => t.id),
   );
 
   let accepted = 0;
@@ -64,7 +64,7 @@ export async function POST(req: Request) {
       rejected++;
       continue;
     }
-    const existing = db
+    const [existing] = await db
       .select({ id: schema.probeResults.id })
       .from(schema.probeResults)
       .where(
@@ -74,12 +74,12 @@ export async function POST(req: Request) {
           gte(schema.probeResults.ts, now - DEDUP_WINDOW),
         ),
       )
-      .get();
+      .limit(1);
     if (existing) {
       rejected++;
       continue;
     }
-    db.insert(schema.probeResults)
+    await db.insert(schema.probeResults)
       .values({
         targetId: r.targetId,
         ts: now,
@@ -89,8 +89,7 @@ export async function POST(req: Request) {
         error: r.error ?? null,
         errorKind: r.ok ? null : normalizeErrorKind(r.errorKind, r.error),
         nodeId: node.id,
-      })
-      .run();
+      });
     accepted++;
   }
 

@@ -20,7 +20,7 @@ export async function GET(req: Request, { params }: Ctx) {
   if (!Number.isInteger(id)) {
     return Response.json({ error: "invalid id" }, { status: 400 });
   }
-  const target = getTargetById(id);
+  const target = await getTargetById(id);
   if (!target) {
     return Response.json({ error: "目标不存在" }, { status: 404 });
   }
@@ -29,12 +29,11 @@ export async function GET(req: Request, { params }: Ctx) {
   const range = parseRange(url.searchParams.get("range"));
   const since = Math.floor(Date.now() / 1000) - RANGE_SECONDS[range];
 
-  const rows = db
+  const rows = await db
     .select({ ts: schema.probeResults.ts, ok: schema.probeResults.ok, latencyMs: schema.probeResults.latencyMs })
     .from(schema.probeResults)
     .where(and(eq(schema.probeResults.targetId, id), gte(schema.probeResults.ts, since)))
-    .orderBy(asc(schema.probeResults.ts))
-    .all();
+    .orderBy(asc(schema.probeResults.ts));
 
   const points: ProbePoint[] = rows.map((r) => ({
     ts: r.ts,

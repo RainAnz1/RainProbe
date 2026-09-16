@@ -23,7 +23,7 @@ export const dynamic = "force-dynamic";
  * 任何情况下都不打印请求体。
  */
 export async function POST(req: Request) {
-  const node = authenticateAgent(req);
+  const node = await authenticateAgent(req);
   if (!node) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
@@ -54,7 +54,7 @@ export async function POST(req: Request) {
     );
   }
 
-  const existing = db
+  const [existing] = await db
     .select({ id: schema.hostMetrics.id })
     .from(schema.hostMetrics)
     .where(
@@ -63,7 +63,7 @@ export async function POST(req: Request) {
         gte(schema.hostMetrics.ts, now - HOST_METRICS_DEDUP_WINDOW),
       ),
     )
-    .get();
+    .limit(1);
   if (existing) {
     return Response.json(
       { accepted: 0, rejected: 1, reason: "duplicate", serverTime: now },
@@ -71,6 +71,6 @@ export async function POST(req: Request) {
     );
   }
 
-  db.insert(schema.hostMetrics).values(result.row).run();
+  await db.insert(schema.hostMetrics).values(result.row);
   return Response.json({ accepted: 1, rejected: 0, serverTime: now });
 }

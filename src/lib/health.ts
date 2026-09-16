@@ -11,6 +11,7 @@ export const JOB_DEFINITIONS = [
   { name: "maintenance", label: "数据维护", schedule: "每小时", staleAfterSeconds: 3 * 60 * 60 },
   { name: "backup", label: "SQLite 备份", schedule: "每日 03:00", staleAfterSeconds: 27 * 60 * 60 },
   { name: "host", label: "主机指标", schedule: "每分钟", staleAfterSeconds: 5 * 60 },
+  { name: "host-alert", label: "主机告警", schedule: "每分钟", staleAfterSeconds: 5 * 60 },
 ] as const;
 
 export type JobName = (typeof JOB_DEFINITIONS)[number]["name"];
@@ -48,39 +49,38 @@ function nowSec(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-/** 验证 SQLite 连接确实可读，而不是只检查 Web 进程是否还在。 */
-export function assertDatabaseHealthy(): void {
-  db.run(sql`SELECT 1`);
+/** 验证数据库连接确实可读。 */
+export async function assertDatabaseHealthy(): Promise<void> {
+  // 轻量级查询确认连接可读，兼容 SQLite 和 PG
+  await db.select().from(schema.serviceHeartbeats).limit(1);
 }
 
-export function recordServiceHeartbeat(service: string, details?: Record<string, unknown>): void {
+export async function recordServiceHeartbeat(service: string, details?: Record<string, unknown>): Promise<void> {
   const ts = nowSec();
-  db.insert(schema.serviceHeartbeats)
+  await db.insert(schema.serviceHeartbeats)
     .values({ service, ts, details: details ? JSON.stringify(details) : null })
     .onConflictDoUpdate({
       target: schema.serviceHeartbeats.service,
       set: { ts, details: details ? JSON.stringify(details) : null },
-    })
-    .run();
+    });
 }
 
-export function recordJobStarted(name: JobName, startedAt = nowSec()): void {
-  db.insert(schema.jobStatuses)
+export async function recordJobStarted(name: JobName, startedAt = nowSec()): Promise<void> {
+  await db.insert(schema.jobStatuses)
     .values({ name, lastStartedAt: startedAt })
     .onConflictDoUpdate({
       target: schema.jobStatuses.name,
       set: { lastStartedAt: startedAt },
-    })
-    .run();
+    });
 }
 
-export function recordJobSucceeded(
+export async function recordJobSucceeded(
   name: JobName,
   startedAt: number,
   finishedAt = nowSec(),
-): void {
+): Promise<void> {
   const durationMs = Math.max(0, finishedAt - startedAt) * 1000;
-  db.insert(schema.jobStatuses)
+  await db.insert(schema.jobStatuses)
     .values({
       name,
       lastStartedAt: startedAt,
@@ -98,19 +98,18 @@ export function recordJobSucceeded(
         consecutiveFailures: 0,
         lastError: null,
       },
-    })
-    .run();
+    });
 }
 
-export function recordJobFailed(
+export async function recordJobFailed(
   name: JobName,
   startedAt: number,
   error: unknown,
   finishedAt = nowSec(),
-): void {
+): Promise<void> {
   const message = (error instanceof Error ? error.message : String(error)).slice(0, 1000);
   const durationMs = Math.max(0, finishedAt - startedAt) * 1000;
-  db.insert(schema.jobStatuses)
+  await db.insert(schema.jobStatuses)
     .values({
       name,
       lastStartedAt: startedAt,
@@ -128,8 +127,7 @@ export function recordJobFailed(
         consecutiveFailures: sql`${schema.jobStatuses.consecutiveFailures} + 1`,
         lastError: message,
       },
-    })
-    .run();
+    });
 }
 
 export function classifyJobStatus(
@@ -149,14 +147,12 @@ export function classifyJobStatus(
   return now - row.lastSuccessAt > staleAfterSeconds ? "overdue" : "healthy";
 }
 
-export function getJobHealth(now = nowSec()): JobHealth[] {
-  const rows = new Map(
-    db
-      .select()
-      .from(schema.jobStatuses)
-      .all()
-      .map((row) => [row.name, row]),
-  );
+export async function getJobHealth(now = nowSec()): Promise<JobHealth[]> {
+  type JobStatusRow = typeof schema.jobStatuses.$inferSelect;
+  const allRows: JobStatusRow[] = await db
+    .select()
+    .from(schema.jobStatuses);
+  const rows = new Map(allRows.map((row: JobStatusRow) => [row.name, row] as const));
   return JOB_DEFINITIONS.map((definition) => {
     const row = rows.get(definition.name);
     const values = {
@@ -180,25 +176,26 @@ export function getJobHealth(now = nowSec()): JobHealth[] {
   });
 }
 
-export function getWorkerHealth(now = nowSec()): WorkerHealth {
-  const row = db
+export async function getWorkerHealth(now = nowSec()): Promise<WorkerHealth> {
+  const [row] = await db
     .select({ ts: schema.serviceHeartbeats.ts })
     .from(schema.serviceHeartbeats)
     .where(eq(schema.serviceHeartbeats.service, "worker"))
-    .get();
-  const failures = db
+    .limit(1);
+  type FailRow = { name: string; consecutiveFailures: number };
+  const failureRows: FailRow[] = await db
     .select({
       name: schema.jobStatuses.name,
       consecutiveFailures: schema.jobStatuses.consecutiveFailures,
     })
     .from(schema.jobStatuses)
-    .where(gt(schema.jobStatuses.consecutiveFailures, 0))
-    .all()
-    .filter((item) => item.name !== "backup" || process.env.BACKUP_ENABLED !== "false");
+    .where(gt(schema.jobStatuses.consecutiveFailures, 0));
+  const failures = failureRows
+    .filter((item: FailRow) => item.name !== "backup" || process.env.BACKUP_ENABLED !== "false");
   const failureSummary = {
     failingJobs: failures.length,
     consecutiveFailures: failures.reduce(
-      (maximum, item) => Math.max(maximum, item.consecutiveFailures),
+      (maximum: number, item: FailRow) => Math.max(maximum, item.consecutiveFailures),
       0,
     ),
   };

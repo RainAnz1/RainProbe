@@ -1,13 +1,15 @@
+import { dbReady } from "@/lib/db";
 import { assertDatabaseHealthy } from "@/lib/health";
 import { getRuntimeSnapshot } from "@/lib/runtime";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
+  await dbReady;
   const ts = Math.floor(Date.now() / 1000);
   try {
-    assertDatabaseHealthy();
-    const runtime = getRuntimeSnapshot(ts);
+    await assertDatabaseHealthy();
+    const runtime = await getRuntimeSnapshot(ts);
     const unhealthy =
       runtime.worker.status === "stale" ||
       runtime.storage.status === "critical" ||

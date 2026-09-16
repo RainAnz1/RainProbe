@@ -15,10 +15,18 @@ dist/
 !.env.example
 
 # local data (sqlite 等)
+# 注意：只匹配数据库文件本身，不要用 *.sqlite* 这类宽泛规则——
+# 它会把 src/lib/db/schema.sqlite.ts 这样的源码文件一并吞掉。
 data/
 *.db
 *.db-journal
-*.sqlite*
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.sqlite-journal
+*.sqlite-wal
+*.sqlite-shm
 
 # logs
 *.log

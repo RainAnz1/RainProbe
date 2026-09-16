@@ -1,8 +1,9 @@
 import { existsSync, statfsSync, statSync } from "node:fs";
 import packageInfo from "../../package.json";
-import { databasePath, sqlite } from "@/lib/db";
+import { databasePath, dbType, sqlite } from "@/lib/db";
 import { listBackups } from "@/lib/db/backup";
 import { getMigrationRecords } from "@/lib/db/migrate";
+import { PG_CURRENT_SCHEMA_VERSION } from "@/lib/db/migrate-pg";
 import { getBackupDir, getDataDir } from "@/lib/db/paths";
 import { getJobHealth, getWorkerHealth } from "@/lib/health";
 
@@ -32,6 +33,19 @@ export function classifyStorageHealth(totalBytes: number, freeBytes: number): St
 }
 
 export function getStorageHealth(): StorageHealth {
+  if (dbType === "postgres") {
+    return {
+      status: "healthy",
+      totalBytes: null,
+      freeBytes: null,
+      usedPercent: null,
+      databaseBytes: 0,
+      backupBytes: 0,
+      backupCount: 0,
+      latestBackupAt: null,
+      error: null,
+    };
+  }
   try {
     const filesystem = statfsSync(getDataDir());
     const totalBytes = filesystem.blocks * filesystem.bsize;
@@ -71,8 +85,12 @@ function runtimeCommit(): string {
   return value ? value.slice(0, 12) : "unknown";
 }
 
-export function getRuntimeSnapshot(now = Math.floor(Date.now() / 1000)) {
-  const migrations = getMigrationRecords(sqlite);
+export async function getRuntimeSnapshot(now = Math.floor(Date.now() / 1000)) {
+  // SQLite：从数据库查询实际已应用的迁移版本
+  // PG：迁移在启动时已执行，使用代码定义的版本号
+  const schemaVersion = sqlite
+    ? (getMigrationRecords(sqlite).at(-1)?.version ?? 0)
+    : PG_CURRENT_SCHEMA_VERSION;
   return {
     generatedAt: now,
     application: {
@@ -81,10 +99,10 @@ export function getRuntimeSnapshot(now = Math.floor(Date.now() / 1000)) {
       nodeVersion: process.version,
       environment: process.env.NODE_ENV ?? "development",
       processUptimeSeconds: Math.floor(process.uptime()),
-      schemaVersion: migrations.at(-1)?.version ?? 0,
+      schemaVersion,
     },
     storage: getStorageHealth(),
-    worker: getWorkerHealth(now),
-    jobs: getJobHealth(now),
+    worker: await getWorkerHealth(now),
+    jobs: await getJobHealth(now),
   };
 }

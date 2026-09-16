@@ -11,6 +11,7 @@ export interface TargetFormValues {
   port: number;
   groupName: string;
   tagId: number | null;
+  tagIds: number[];
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -64,7 +65,9 @@ export function TargetForm({
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(String(initial?.port ?? 443));
-  const [tagId, setTagId] = useState(initial?.tagId ? String(initial.tagId) : "");
+  const [selectedTagIds, setSelectedTagIds] = useState<Set<number>>(
+    new Set(initial?.tagIds ?? (initial?.tagId ? [initial.tagId] : [])),
+  );
   const [tags, setTags] = useState<Array<{ id: number; name: string }>>([]);
   const [checkMethod, setCheckMethod] = useState<TargetFormValues["checkMethod"]>(
     initial?.checkMethod ?? "tcp",
@@ -145,7 +148,7 @@ export function TargetForm({
           name,
           host,
           port: Number(port),
-          tagId: tagId ? Number(tagId) : null,
+          tagIds: [...selectedTagIds],
           checkMethod,
           httpScheme,
           httpPath,
@@ -252,21 +255,40 @@ export function TargetForm({
         </div>
         <div>
           <div className="flex items-center justify-between gap-2">
-            <label className="label" htmlFor="tf-tag">
-              标签（可选）
+            <label className="label">
+              标签（可多选）
             </label>
             <Link href="/tags" className="text-xs text-sky-400 hover:text-sky-300">
               管理标签
             </Link>
           </div>
-          <select id="tf-tag" className="input" value={tagId} onChange={(e) => setTagId(e.target.value)}>
-            <option value="">无标签</option>
-            {tags.map((tag) => (
-              <option key={tag.id} value={tag.id}>
-                {tag.name}
-              </option>
-            ))}
-          </select>
+          <div className="mt-1 flex flex-wrap gap-1.5">
+            {tags.length === 0 ? (
+              <span className="text-xs text-zinc-500">暂无标签</span>
+            ) : (
+              tags.map((tag) => (
+                <button
+                  key={tag.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedTagIds((prev) => {
+                      const next = new Set(prev);
+                      if (next.has(tag.id)) next.delete(tag.id);
+                      else next.add(tag.id);
+                      return next;
+                    });
+                  }}
+                  className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
+                    selectedTagIds.has(tag.id)
+                      ? "border-emerald-600 bg-emerald-900/40 text-emerald-300"
+                      : "border-zinc-700 bg-zinc-800/60 text-zinc-400 hover:text-zinc-200"
+                  }`}
+                >
+                  {tag.name}
+                </button>
+              ))
+            )}
+          </div>
         </div>
       </div>
 

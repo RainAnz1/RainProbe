@@ -7,8 +7,9 @@ const NODE_ONLINE_SECONDS = 300;
 
 export async function GET() {
   const now = Math.floor(Date.now() / 1000);
-  const nodes = db.select().from(schema.probeNodes).all();
-  const metricsByNode = getLatestHostMetricsByNode();
+  type ProbeNode = typeof schema.probeNodes.$inferSelect;
+  const nodes: ProbeNode[] = await db.select().from(schema.probeNodes);
+  const metricsByNode = await getLatestHostMetricsByNode();
   return Response.json({
     nodes: nodes.map((n) => {
       const m = metricsByNode.get(n.id);

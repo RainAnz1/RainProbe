@@ -7,18 +7,17 @@ import { thirdPartyPing } from "@/lib/probes/routes";
  * check-host.net 没有中国大陆节点，数据为香港/新加坡/东京等最接近的观察点，仅作参考。
  */
 export async function runRoutesCycle(): Promise<void> {
-  const list = db
+  const list = await db
     .select()
     .from(schema.targets)
-    .where(eq(schema.targets.enabled, true))
-    .all();
+    .where(eq(schema.targets.enabled, true));
 
   for (const target of list) {
     try {
       const samples = await thirdPartyPing(target.host);
       const ts = Math.floor(Date.now() / 1000);
       for (const s of samples) {
-        db.insert(schema.routeChecks)
+        await db.insert(schema.routeChecks)
           .values({
             targetId: target.id,
             ts,
@@ -28,8 +27,7 @@ export async function runRoutesCycle(): Promise<void> {
             ok: s.ok,
             avgLatencyMs: s.avgLatencyMs,
             resultJson: JSON.stringify({ samples: s.samples }),
-          })
-          .run();
+          });
       }
     } catch (err) {
       console.warn(

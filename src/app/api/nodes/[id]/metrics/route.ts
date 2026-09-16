@@ -20,11 +20,11 @@ type Ctx = { params: Promise<{ id: string }> };
  */
 export async function GET(req: Request, { params }: Ctx) {
   const { id: nodeId } = await params;
-  const node = db
+  const [node] = await db
     .select({ id: schema.probeNodes.id, name: schema.probeNodes.name })
     .from(schema.probeNodes)
     .where(eq(schema.probeNodes.id, nodeId))
-    .get();
+    .limit(1);
   if (!node) {
     return Response.json({ error: "节点不存在" }, { status: 404 });
   }
@@ -40,7 +40,7 @@ export async function GET(req: Request, { params }: Ctx) {
     range,
     bucketSeconds: bucketSec,
     freshSeconds: HOST_METRICS_FRESH_SECONDS,
-    latest: getLatestHostMetrics(node.id),
-    series: bucketHostMetricSeries(getHostMetricSeries(node.id, since), bucketSec),
+    latest: await getLatestHostMetrics(node.id),
+    series: bucketHostMetricSeries(await getHostMetricSeries(node.id, since), bucketSec),
   });
 }

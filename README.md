@@ -18,7 +18,7 @@
 - **主机资源监控**：节点每分钟自报 CPU、内存、磁盘、负载、网络吞吐与进程 Top（仅进程名，不采集命令行参数），内置节点零配置即有数据；没有增量基线时记 `null` 而非 0，图上断线而不是画成「机器很闲」
 - **事件与告警**：宕机/恢复、证书临期或无效、疑似被墙自动生成事件流；支持每目标事件类型开关、每日静默、一次性维护窗口和持续故障分级升级通知，渠道（Telegram、邮件、Webhook、飞书）可测试并追踪失败重试；另提供结构化通知出口供外部机器人推送或拉取
 - **Dashboard**：总览页 + 单目标详情页（延迟曲线、可用率、证书信息、事件时间线），深色/浅色主题一键切换，默认跟随系统偏好并记住选择
-- **公开状态页**：`/status` 对外展示勾选公开的目标，含整体横幅、最近 30 天逐日可用率条和维护公告；只输出对外名称、状态和可用率，不暴露主机、端口或错误详情
+- **公开状态页**：`/status` 对外展示勾选公开的目标，含整体横幅、最近 30 天逐日可用率条和维护公告；支持邮箱订阅（双重确认）和管理员添加 Webhook 订阅，公开目标故障/恢复和已发布公告自动通知订阅者；`/status/report` 提供 7d/30d/90d SLA 可用率报表；只输出对外名称、状态和可用率，不暴露主机、端口或错误详情
 - **运行健康**：系统页展示版本、Git 提交、数据库/备份/磁盘占用、worker 心跳及各任务最后成功、耗时与连续失败；提供存活/就绪/综合健康检查
 - **数据安全**：SQLite 一致性在线备份、自动保留、校验/下载、离线恢复与版本化迁移
 - **访问安全**：默认不启用登录，面向组织内部使用；需要时可一键启用管理员签名会话、登录失败限流、令牌无中断轮换和安全审计
@@ -123,9 +123,15 @@ Docker 下 CPU/内存/负载/网络开箱即用就是宿主机数值，但**磁�
 | `ALERT_BOT_SECRET` | 可选通知机器人 HMAC-SHA256 签名密钥 |
 | `ALERT_BOT_PULL_TOKEN` | 通知拉取接口的 Bearer 令牌；留空时 `/api/integrations/notifications` 返回 404 |
 | `ALERT_ESCALATION_STEPS` | 持续故障升级阶梯（分钟，逗号分隔、严格递增，最多 5 级）；默认 `30,120,360`，留空表示全局关闭 |
+| `HOST_ALERT_ENABLED` | 主机阈值告警开关，默认 `true`；设为 `false` 可只采集不告警 |
+| `HOST_ALERT_DISK_PCT` | 磁盘使用率阈值（%），默认 `90`，范围 50-99 |
+| `HOST_ALERT_MEM_PCT` | 内存使用率阈值（%），默认 `90`，范围 50-99 |
+| `HOST_ALERT_LOAD_RATIO` | 5 分钟负载与 CPU 核数的比值阈值，默认 `2`，范围 1-10 |
+| `HOST_ALERT_SUSTAINED_MIN` | 连续超限多少分钟后通知，默认 `5`，范围 1-30 |
 | `STATUS_PAGE_ENABLED` | 公开状态页开关，默认 `true`；设为 `false` 时 `/status` 与 `/api/status` 返回 404 |
 | `STATUS_PAGE_TITLE` | 公开状态页标题，默认「服务状态」 |
 | `STATUS_PAGE_DESCRIPTION` | 公开状态页副标题，留空不显示（会原样公开展示） |
+| `STATUS_SUBSCRIBE_ENABLED` | 状态页订阅开关，默认 `true`；设为 `false` 时隐藏订阅表单并禁用订阅 API |
 
 未配置的渠道自动跳过；同一事件按渠道独立去重，失败按 1 分钟、5 分钟、15 分钟、1 小时、6 小时上限退避，
 不会因另一个渠道成功而停止重试。渠道状态、测试通知和最近 100 条发送记录通过 `/api/admin/alerts` 查询（平台不提供渠道管理页面）。
@@ -180,6 +186,10 @@ npm run typecheck && npm run lint
 ```
 GET    /api/health                              综合健康（数据库、worker、任务、磁盘）
 GET    /api/status                              公开状态页数据（无需鉴权，不含主机与错误详情）
+GET    /api/status/report                       SLA 可用率报表（无需鉴权，?period=7d|30d|90d）
+POST   /api/status/subscribe                    邮箱订阅状态通知（无需鉴权，双重确认）
+GET    /api/status/subscribe/confirm             确认订阅（?token=xxx）
+GET    /api/status/subscribe/unsubscribe         退订（?token=xxx）
 GET    /api/health/live                         Web 存活检查（不依赖数据库）
 GET    /api/health/ready                        Web 就绪检查（数据库可用）
 GET    /api/auth/session                        当前访问角色与认证配置（不返回秘密）
@@ -192,6 +202,9 @@ GET    /api/admin/announcements                 公告列表，含草稿（需�
 POST   /api/admin/announcements                 新建公告（需管理授权）
 PATCH  /api/admin/announcements/:id             修改公告（需管理授权）
 DELETE /api/admin/announcements/:id             删除公告（需管理授权）
+GET    /api/admin/subscribers                   订阅者列表（需管理授权）
+POST   /api/admin/subscribers                   添加 Webhook 订阅者（需管理授权）
+DELETE /api/admin/subscribers/:id               删除订阅者（需管理授权）
 GET    /api/admin/backups                       备份列表（需管理授权）
 POST   /api/admin/backups                       立即创建备份（需管理授权）
 GET    /api/admin/backups/:name                 下载备份（需管理授权）

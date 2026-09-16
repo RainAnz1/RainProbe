@@ -44,13 +44,13 @@ export function getClientIp(req: Request): string {
   return short(candidate || "unknown", 128) ?? "unknown";
 }
 
-export function recordSecurityAudit(
+export async function recordSecurityAudit(
   req: Request,
   eventType: SecurityEventType,
   ok: boolean,
   details?: Record<string, unknown>,
   ts = Math.floor(Date.now() / 1000),
-): void {
+): Promise<void> {
   const pathname = (() => {
     try {
       return new URL(req.url).pathname;
@@ -60,9 +60,8 @@ export function recordSecurityAudit(
   })();
   const detailText = details ? JSON.stringify(details).slice(0, 1000) : null;
   const clientIp = getClientIp(req);
-  // 被限流后的重复请求和同一路径越权可能形成写入风暴；一分钟内保留一条即可用于追踪。
   if (eventType === "login_rate_limited" || eventType === "authorization_denied") {
-    const duplicate = db
+    const [duplicate] = await db
       .select({ id: schema.securityAuditLog.id })
       .from(schema.securityAuditLog)
       .where(
@@ -73,11 +72,10 @@ export function recordSecurityAudit(
           gte(schema.securityAuditLog.ts, ts - 60),
         ),
       )
-      .limit(1)
-      .get();
+      .limit(1);
     if (duplicate) return;
   }
-  db.insert(schema.securityAuditLog)
+  await db.insert(schema.securityAuditLog)
     .values({
       ts,
       eventType,
@@ -86,15 +84,14 @@ export function recordSecurityAudit(
       userAgent: short(req.headers.get("user-agent"), 255),
       path: short(pathname, 255),
       details: detailText,
-    })
-    .run();
+    });
 }
 
-export function getLoginRateLimit(req: Request, now = Math.floor(Date.now() / 1000)): LoginRateLimit {
+export async function getLoginRateLimit(req: Request, now = Math.floor(Date.now() / 1000)): Promise<LoginRateLimit> {
   const { limit, windowSeconds } = loginRateLimitConfig();
   const clientIp = getClientIp(req);
   const since = now - windowSeconds;
-  const summary = db
+  const [summary] = await db
     .select({
       attempts: sql<number>`count(*)`,
       firstAt: sql<number | null>`min(${schema.securityAuditLog.ts})`,
@@ -107,7 +104,7 @@ export function getLoginRateLimit(req: Request, now = Math.floor(Date.now() / 10
         gte(schema.securityAuditLog.ts, since),
       ),
     )
-    .get();
+    .limit(1);
   const attempts = Number(summary?.attempts ?? 0);
   const retryAfterSeconds =
     attempts >= limit && summary?.firstAt
@@ -123,12 +120,11 @@ export function getLoginRateLimit(req: Request, now = Math.floor(Date.now() / 10
   };
 }
 
-export function listSecurityAudit(limit = 100) {
+export async function listSecurityAudit(limit = 100) {
   const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
   return db
     .select()
     .from(schema.securityAuditLog)
     .orderBy(desc(schema.securityAuditLog.ts), desc(schema.securityAuditLog.id))
-    .limit(safeLimit)
-    .all();
+    .limit(safeLimit);
 }

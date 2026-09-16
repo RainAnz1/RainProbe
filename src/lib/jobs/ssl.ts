@@ -41,11 +41,10 @@ function failOutcome(error: string): SslOutcome {
 
 /** 每日 SSL 检查：拉取证书、落库、分级告警、维护证书事件 */
 export async function runSslCycle(): Promise<void> {
-  const list = db
+  const list = await db
     .select()
     .from(schema.targets)
-    .where(and(eq(schema.targets.enabled, true), eq(schema.targets.sslMonitor, true)))
-    .all();
+    .where(and(eq(schema.targets.enabled, true), eq(schema.targets.sslMonitor, true)));
   if (list.length === 0) return;
 
   const now = Math.floor(Date.now() / 1000);
@@ -59,7 +58,7 @@ export async function runSslCycle(): Promise<void> {
       result = failOutcome(errorText(err));
     }
 
-    db.insert(schema.sslChecks)
+    await db.insert(schema.sslChecks)
       .values({
         targetId: target.id,
         ts: now,
@@ -79,8 +78,7 @@ export async function runSslCycle(): Promise<void> {
         authorizationError: result.authorizationError,
         valid: result.ok,
         error: result.error ?? null,
-      })
-      .run();
+      });
 
     const daysLeft = result.daysLeft;
     const hasValidityIncident = result.status !== "valid" || (daysLeft ?? Infinity) <= SSL_INCIDENT_DAYS;
@@ -88,7 +86,7 @@ export async function runSslCycle(): Promise<void> {
       result.status === "valid"
         ? `SSL 证书剩余 ${daysLeft} 天`
         : SSL_STATUS_LABELS[result.status];
-    const open = db
+    const [open] = await db
       .select()
       .from(schema.incidents)
       .where(
@@ -98,29 +96,27 @@ export async function runSslCycle(): Promise<void> {
           isNull(schema.incidents.resolvedAt),
         ),
       )
-      .get();
+      .limit(1);
     // 通知载荷要带事件 id，新建分支必须回填，否则外部机器人拿不到关联事件。
     let incidentId: number | null = open?.id ?? null;
     if (hasValidityIncident && !open) {
-      const inserted = db.insert(schema.incidents)
+      const [inserted] = await db.insert(schema.incidents)
         .values({
           targetId: target.id,
           kind: "ssl",
           summary: incidentSummary,
           startedAt: now,
         })
-        .run();
-      incidentId = Number(inserted.lastInsertRowid);
+        .returning({ id: schema.incidents.id });
+      incidentId = inserted.id;
     } else if (hasValidityIncident && open && open.summary !== incidentSummary) {
-      db.update(schema.incidents)
+      await db.update(schema.incidents)
         .set({ summary: incidentSummary })
-        .where(eq(schema.incidents.id, open.id))
-        .run();
+        .where(eq(schema.incidents.id, open.id));
     } else if (!hasValidityIncident && open) {
-      db.update(schema.incidents)
+      await db.update(schema.incidents)
         .set({ resolvedAt: now })
-        .where(eq(schema.incidents.id, open.id))
-        .run();
+        .where(eq(schema.incidents.id, open.id));
     }
 
     if (result.status !== "valid") {

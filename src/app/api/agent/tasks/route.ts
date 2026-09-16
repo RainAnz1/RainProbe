@@ -5,11 +5,11 @@ import { authenticateAgent } from "@/lib/agent-auth";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  const node = authenticateAgent(req);
+  const node = await authenticateAgent(req);
   if (!node) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
-  const targets = db
+  const targets = await db
     .select({
       targetId: schema.targets.id,
       host: schema.targets.host,
@@ -25,8 +25,7 @@ export async function GET(req: Request) {
       retries: schema.targets.retries,
     })
     .from(schema.targets)
-    .where(eq(schema.targets.enabled, true))
-    .all();
+    .where(eq(schema.targets.enabled, true));
 
   return Response.json({
     tasks: targets,

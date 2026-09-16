@@ -10,6 +10,11 @@ services:
       - APP_VERSION=${APP_VERSION:-0.3.2}
       - GIT_COMMIT=${GIT_COMMIT:-unknown}
       - DATA_DIR=/app/data
+      # 数据库后端：sqlite（默认）或 postgres。切换到 postgres 需同时设置 DATABASE_URL。
+      - DATABASE_TYPE=${DATABASE_TYPE:-sqlite}
+      - DATABASE_URL=${DATABASE_URL:-}
+      - POSTGRES_MAX_CONNECTIONS=${POSTGRES_MAX_CONNECTIONS:-20}
+      - POSTGRES_IDLE_TIMEOUT_MS=${POSTGRES_IDLE_TIMEOUT_MS:-30000}
       - BACKUP_DIR=/app/data/backups
       - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
       - BACKUP_RETENTION=${BACKUP_RETENTION:-14}
@@ -73,6 +78,11 @@ services:
       - APP_VERSION=${APP_VERSION:-0.3.2}
       - GIT_COMMIT=${GIT_COMMIT:-unknown}
       - DATA_DIR=/app/data
+      # 数据库后端（必须与 web 一致）
+      - DATABASE_TYPE=${DATABASE_TYPE:-sqlite}
+      - DATABASE_URL=${DATABASE_URL:-}
+      - POSTGRES_MAX_CONNECTIONS=${POSTGRES_MAX_CONNECTIONS:-20}
+      - POSTGRES_IDLE_TIMEOUT_MS=${POSTGRES_IDLE_TIMEOUT_MS:-30000}
       - BACKUP_DIR=/app/data/backups
       - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
       - BACKUP_CRON=${BACKUP_CRON:-0 3 * * *}
@@ -100,6 +110,12 @@ services:
       - HOST_METRICS_DISK_MOUNTS=${HOST_METRICS_DISK_MOUNTS:-}
       - HOST_METRICS_NET_IFACES=${HOST_METRICS_NET_IFACES:-}
       - HOST_METRICS_TOP_PROCESSES=${HOST_METRICS_TOP_PROCESSES:-5}
+      # 主机指标阈值告警（详见 docs/host-metrics.md）。设 HOST_ALERT_ENABLED=false 可只采集不告警。
+      - HOST_ALERT_ENABLED=${HOST_ALERT_ENABLED:-true}
+      - HOST_ALERT_DISK_PCT=${HOST_ALERT_DISK_PCT:-90}
+      - HOST_ALERT_MEM_PCT=${HOST_ALERT_MEM_PCT:-90}
+      - HOST_ALERT_LOAD_RATIO=${HOST_ALERT_LOAD_RATIO:-2}
+      - HOST_ALERT_SUSTAINED_MIN=${HOST_ALERT_SUSTAINED_MIN:-5}
     volumes:
       - ./data:/app/data
       # host 网络 + Docker 不虚拟化 procfs，所以 CPU、内存、负载、网络开箱即用就是宿主机数值。

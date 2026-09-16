@@ -29,7 +29,7 @@ export async function escalateSustainedIncident(
   kind: TargetAlertKind,
   incident: SustainedIncident,
   now: number,
-  detail?: () => string,
+  detail?: () => string | Promise<string>,
 ): Promise<EscalationOutcome> {
   const stepsMin = resolveEscalationSteps(target);
   if (stepsMin.length === 0) return { level: 0, stepsMin };
@@ -38,7 +38,7 @@ export async function escalateSustainedIncident(
   const level = escalationLevelFor(ageSec, stepsMin);
   if (level === 0) return { level: 0, stepsMin };
 
-  const detailText = detail?.() ?? "";
+  const detailText = detail ? await detail() : "";
   await sendTargetAlert(
     target,
     kind,

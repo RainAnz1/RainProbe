@@ -1,8 +1,9 @@
 import cron from "node-cron";
 import { eq } from "drizzle-orm";
-import { db, schema } from "@/lib/db";
+import { db, dbReady, dbType, schema } from "@/lib/db";
 import { runGfwCycle } from "@/lib/jobs/gfw";
 import { primeHostMetrics, runHostMetricsCycle } from "@/lib/jobs/host";
+import { runHostAlertCheck } from "@/lib/jobs/host-alert";
 import { ensureInitialBackup, runBackupCycle } from "@/lib/jobs/backup";
 import { runMaintenance } from "@/lib/jobs/maintenance";
 import { runProbeCycle } from "@/lib/jobs/probe";
@@ -19,20 +20,20 @@ import {
 async function runJob(name: JobName, fn: () => unknown): Promise<void> {
   const startedAt = Math.floor(Date.now() / 1000);
   try {
-    recordJobStarted(name, startedAt);
+    await recordJobStarted(name, startedAt);
   } catch (error) {
     console.error(`[job:${name}] 无法记录开始状态:`, error);
   }
   try {
     await fn();
     try {
-      recordJobSucceeded(name, startedAt);
+      await recordJobSucceeded(name, startedAt);
     } catch (error) {
       console.error(`[job:${name}] 无法记录成功状态:`, error);
     }
   } catch (error) {
     try {
-      recordJobFailed(name, startedAt, error);
+      await recordJobFailed(name, startedAt, error);
     } catch (recordError) {
       console.error(`[job:${name}] 无法记录失败状态:`, recordError);
     }
@@ -40,27 +41,31 @@ async function runJob(name: JobName, fn: () => unknown): Promise<void> {
   }
 }
 
-function heartbeat(): void {
+async function heartbeat(): Promise<void> {
   try {
-    recordServiceHeartbeat("worker", { pid: process.pid, state: "running" });
+    await recordServiceHeartbeat("worker", { pid: process.pid, state: "running" });
     const now = Math.floor(Date.now() / 1000);
-    db.update(schema.probeNodes)
+    await db.update(schema.probeNodes)
       .set({ lastSeenAt: now })
-      .where(eq(schema.probeNodes.id, "__local__"))
-      .run();
+      .where(eq(schema.probeNodes.id, "__local__"));
   } catch (error) {
     console.error("[heartbeat] 写入失败:", error);
   }
 }
 
 async function main(): Promise<void> {
-  recordServiceHeartbeat("worker", { pid: process.pid, state: "starting" });
+  // PG 模式下等待异步迁移完成，SQLite 同步初始化后该 promise 已 resolved
+  await dbReady;
+
+  await recordServiceHeartbeat("worker", { pid: process.pid, state: "starting" });
   console.log("[worker] 启动，先执行一轮完整探测…");
   await runJob("probe", runProbeCycle);
   await runJob("ssl", runSslCycle);
   await runJob("gfw", runGfwCycle);
   await runJob("maintenance", runMaintenance);
-  if (process.env.BACKUP_ENABLED !== "false") await runJob("backup", ensureInitialBackup);
+  // SQLite 在线备份（PG 使用 pg_dump / pg_basebackup，由 DBA 或外部脚本管理）
+  const backupEnabled = process.env.BACKUP_ENABLED !== "false" && dbType === "sqlite";
+  if (backupEnabled) await runJob("backup", ensureInitialBackup);
   // 采集器要两份样本才能算出 CPU 使用率和网速，先预热一份基线，
   // 这样第一条入库的主机指标就带真实数值而不是一行 NULL。
   await primeHostMetrics().catch((error) => {
@@ -79,10 +84,13 @@ async function main(): Promise<void> {
   cron.schedule("0 */6 * * *", () => runJob("routes", runRoutesCycle), { noOverlap: true });
   // 主机资源指标：每分钟
   cron.schedule("* * * * *", () => runJob("host", runHostMetricsCycle), { noOverlap: true });
+  // 主机指标阈值告警：每分钟（在采集之后调度，先采集再告警）
+  cron.schedule("* * * * *", () => runJob("host-alert", runHostAlertCheck), { noOverlap: true });
   // 数据清理：每小时第 5 分钟
   cron.schedule("5 * * * *", () => runJob("maintenance", runMaintenance), { noOverlap: true });
   // SQLite 在线备份：默认每日 03:00，可通过环境变量调整或关闭。
-  if (process.env.BACKUP_ENABLED !== "false") {
+  // PG 使用 pg_dump / pg_basebackup，由 DBA 或外部脚本管理。
+  if (backupEnabled) {
     const backupCron = process.env.BACKUP_CRON?.trim() || "0 3 * * *";
     if (cron.validate(backupCron)) {
       cron.schedule(backupCron, () => runJob("backup", runBackupCycle), { noOverlap: true });
@@ -98,7 +106,7 @@ async function main(): Promise<void> {
   );
 
   console.log(
-    "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，主机指标 */1min，维护每小时，备份每日 03:00",
+    "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，主机指标 */1min，主机告警 */1min，维护每小时，备份每日 03:00",
   );
 }
 

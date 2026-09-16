@@ -2,17 +2,17 @@ import { db, schema } from "@/lib/db";
 import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetsWithStatus, summarize } from "@/lib/queries";
 import { validateTargetInput } from "@/lib/validate";
-import { resolveTargetTag } from "@/lib/tags";
+import { syncTargetTags } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
 export async function GET() {
-  const rows = getTargetsWithStatus();
+  const rows = await getTargetsWithStatus();
   return Response.json({ summary: summarize(rows), targets: rows });
 }
 
 export async function POST(req: Request) {
-  if (!isAuthorizedMutation(req)) {
+  if (!(await isAuthorizedMutation(req))) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
   const body = await req.json().catch(() => null);
@@ -20,11 +20,11 @@ export async function POST(req: Request) {
   if (!parsed.ok) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
-  const tag = resolveTargetTag(parsed.value.tagId, parsed.value.groupName);
-  if (!tag) return Response.json({ error: "标签不存在" }, { status: 400 });
-  const result = db
+  const { tagIds, tagId: _tagId, ...rest } = parsed.value;
+  const [row] = await db
     .insert(schema.targets)
-    .values({ ...parsed.value, ...tag, createdAt: Math.floor(Date.now() / 1000) })
-    .run();
-  return Response.json({ id: Number(result.lastInsertRowid) }, { status: 201 });
+    .values({ ...rest, createdAt: Math.floor(Date.now() / 1000) })
+    .returning({ id: schema.targets.id });
+  await syncTargetTags(row.id, tagIds);
+  return Response.json({ id: row.id }, { status: 201 });
 }

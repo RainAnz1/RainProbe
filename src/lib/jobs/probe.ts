@@ -13,8 +13,8 @@ const PROBE_CONCURRENCY = 8;
 const NODE_ACTIVE_SECONDS = 600;
 
 /** 仅在真正发出升级通知时调用，避免每轮都多一次统计查询。 */
-function countFailedProbesSince(targetId: number, startedAt: number): number {
-  const row = db
+async function countFailedProbesSince(targetId: number, startedAt: number): Promise<number> {
+  const [row] = await db
     .select({ total: sql<number>`count(*)` })
     .from(schema.probeResults)
     .where(
@@ -24,17 +24,16 @@ function countFailedProbesSince(targetId: number, startedAt: number): number {
         eq(schema.probeResults.ok, false),
       ),
     )
-    .get();
+    .limit(1);
   return Number(row?.total ?? 0);
 }
 
 /** 每轮探测：对所有启用目标并发探测一次并落库 */
 export async function runProbeCycle(): Promise<void> {
-  const list = db
+  const list: Target[] = await db
     .select()
     .from(schema.targets)
-    .where(eq(schema.targets.enabled, true))
-    .all();
+    .where(eq(schema.targets.enabled, true));
   if (list.length === 0) return;
 
   await mapWithConcurrency(list, PROBE_CONCURRENCY, async (target) => {
@@ -46,7 +45,7 @@ export async function runProbeCycle(): Promise<void> {
       const error = errorText(err);
       outcome = { ok: false, latencyMs: null, error, errorKind: classifyProbeError(error) };
     }
-    db.insert(schema.probeResults)
+    await db.insert(schema.probeResults)
       .values({
         targetId: target.id,
         ts,
@@ -56,8 +55,7 @@ export async function runProbeCycle(): Promise<void> {
         error: outcome.error ?? null,
         errorKind: outcome.ok ? null : (outcome.errorKind ?? classifyProbeError(outcome.error)),
         nodeId: "__local__",
-      })
-      .run();
+      });
   });
 
   await reconcileDownIncidents();
@@ -69,11 +67,10 @@ export async function runProbeCycle(): Promise<void> {
  * 一旦某个渠道发送成功，30 天窗口内不再重复通知。
  */
 export async function reconcileDownIncidents(): Promise<void> {
-  const list = db
+  const list: Target[] = await db
     .select()
     .from(schema.targets)
-    .where(eq(schema.targets.enabled, true))
-    .all();
+    .where(eq(schema.targets.enabled, true));
   for (const target of list) {
     await reconcileDownIncident(target);
   }
@@ -85,7 +82,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
   const recentLimit = Math.max(3, target.recoveryThreshold);
 
   // 多节点：查询活跃节点，对每个节点分别取最近探测结果
-  const activeNodeIds = db
+  const activeNodeIds = (await db
     .select({ id: schema.probeNodes.id })
     .from(schema.probeNodes)
     .where(
@@ -93,9 +90,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
         eq(schema.probeNodes.enabled, true),
         gte(schema.probeNodes.lastSeenAt, now - NODE_ACTIVE_SECONDS),
       ),
-    )
-    .all()
-    .map((n) => n.id);
+    )).map((n: { id: string }) => n.id);
 
   type RecentProbe = { ok: boolean; error: string | null };
   const nodeRecents: Array<{ nodeId: string; recent: RecentProbe[] }> = [];
@@ -104,7 +99,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
     // 必须限定时间窗：节点的 last_seen_at 会被任何 Agent 请求刷新（含主机指标上报），
     // 因此「节点活跃」不再等价于「该节点仍在探测」。没有这个过滤时，一个只上报主机指标、
     // 探测已停止的节点会一直供出陈旧的成功记录，让 isDown 恒为 false，宕机事件再也开不出来。
-    const recent = db
+    const recent = await db
       .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
       .from(schema.probeResults)
       .where(
@@ -115,8 +110,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
         ),
       )
       .orderBy(desc(schema.probeResults.ts))
-      .limit(recentLimit)
-      .all();
+      .limit(recentLimit);
     if (recent.length > 0) {
       nodeRecents.push({ nodeId, recent });
     }
@@ -124,13 +118,12 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
 
   // 无多节点数据时回退到不区分节点的查询（兼容迁移前数据）
   if (nodeRecents.length === 0) {
-    const recent = db
+    const recent = await db
       .select({ ok: schema.probeResults.ok, error: schema.probeResults.error })
       .from(schema.probeResults)
       .where(eq(schema.probeResults.targetId, target.id))
       .orderBy(desc(schema.probeResults.ts))
-      .limit(recentLimit)
-      .all();
+      .limit(recentLimit);
     if (recent.length > 0) {
       nodeRecents.push({ nodeId: "__local__", recent });
     }
@@ -150,7 +143,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
   );
 
   const recent = nodeRecents.flatMap((nr) => nr.recent);
-  const open = db
+  const [open] = await db
     .select()
     .from(schema.incidents)
     .where(
@@ -160,13 +153,13 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
         isNull(schema.incidents.resolvedAt),
       ),
     )
-    .get();
+    .limit(1);
 
   if (isDown) {
     let incidentId = open?.id;
     if (!incidentId) {
       const lastError = recent.find((r) => r.error)?.error ?? null;
-      const result = db
+      const [inserted] = await db
         .insert(schema.incidents)
         .values({
           targetId: target.id,
@@ -174,8 +167,8 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
           summary: lastError ?? "连续 3 次探测失败",
           startedAt: now,
         })
-        .run();
-      incidentId = Number(result.lastInsertRowid);
+        .returning({ id: schema.incidents.id });
+      incidentId = inserted.id;
     }
     const lastError = recent.find((r) => r.error)?.error ?? null;
     await sendTargetAlert(target, "down", {
@@ -187,14 +180,13 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
     }, now);
     // 新建事件的 startedAt 就是 now，时长为 0，不会触发升级。
     const startedAt = open?.startedAt ?? now;
-    await escalateSustainedIncident(target, "down", { id: incidentId, startedAt }, now, () =>
-      `事件期间探测失败 ${countFailedProbesSince(target.id, startedAt)} 次${lastError ? `，最近错误：${lastError}` : ""}`,
+    await escalateSustainedIncident(target, "down", { id: incidentId, startedAt }, now, async () =>
+      `事件期间探测失败 ${await countFailedProbesSince(target.id, startedAt)} 次${lastError ? `，最近错误：${lastError}` : ""}`,
     );
   } else if (open && hasRecovered) {
-    db.update(schema.incidents)
+    await db.update(schema.incidents)
       .set({ resolvedAt: now })
-      .where(eq(schema.incidents.id, open.id))
-      .run();
+      .where(eq(schema.incidents.id, open.id));
     await sendTargetAlert(target, "down", {
       title: `🟢 ${target.name} 已恢复`,
       body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次故障持续 ${Math.max(1, Math.round((now - open.startedAt) / 60))} 分钟`,

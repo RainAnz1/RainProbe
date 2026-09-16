@@ -8,6 +8,7 @@ export interface TargetInput {
   kind: "domain" | "ip";
   groupName: string;
   tagId: number | null;
+  tagIds: number[];
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -173,12 +174,32 @@ export function validateTargetInput(
   const alertEscalationSteps =
     escalationParsed.value.length === 0 ? null : formatEscalationSteps(escalationParsed.value);
 
-  const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";  if (groupName.length > 32) {
+  const groupName = typeof b.groupName === "string" ? b.groupName.trim() : "";
+  if (groupName.length > 32) {
     return { ok: false, error: "分组名不超过 32 个字符" };
-  }  const tagIdRaw = b.tagId;
+  }
+
+  const tagIdRaw = b.tagId;
   const tagId = tagIdRaw === undefined || tagIdRaw === null || tagIdRaw === "" ? null : Number(tagIdRaw);
   if (tagId !== null && (!Number.isInteger(tagId) || tagId < 1)) {
     return { ok: false, error: "标签 ID 无效" };
+  }
+
+  let tagIds: number[] = [];
+  if (Array.isArray(b.tagIds)) {
+    for (const raw of b.tagIds) {
+      const id = Number(raw);
+      if (!Number.isInteger(id) || id < 1) {
+        return { ok: false, error: "tagIds 中存在无效的标签 ID" };
+      }
+      tagIds.push(id);
+    }
+    tagIds = [...new Set(tagIds)];
+    if (tagIds.length > 20) {
+      return { ok: false, error: "单个目标最多关联 20 个标签" };
+    }
+  } else if (tagId !== null) {
+    tagIds = [tagId];
   }
 
   // 公开名称会展示给组织外访问者，长度限制与名称一致，换行会破坏状态页排版。
@@ -196,6 +217,7 @@ export function validateTargetInput(
       kind,
       groupName,
       tagId,
+      tagIds,
       checkMethod: checkMethodRaw,
       httpScheme: httpSchemeRaw,
       httpPath,

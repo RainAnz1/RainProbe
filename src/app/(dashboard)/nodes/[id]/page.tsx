@@ -31,10 +31,10 @@ function usageTone(pct: number | null): "zinc" | "emerald" | "amber" | "red" {
 
 export default async function NodeDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const node = getProbeNodes().find((n) => n.id === id);
+  const node = (await getProbeNodes()).find((n) => n.id === id);
   if (!node) notFound();
 
-  const m = getLatestHostMetrics(node.id);
+  const m = await getLatestHostMetrics(node.id);
   const memUsedBytes =
     m && m.memTotalBytes !== null && m.memAvailableBytes !== null
       ? m.memTotalBytes - m.memAvailableBytes

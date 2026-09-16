@@ -87,18 +87,17 @@ export function isAnnouncementActive(
 export type Announcement = typeof schema.announcements.$inferSelect;
 
 /** 管理端列表：包含草稿和已过期公告，按生效时间倒序。 */
-export function listAnnouncements(limit = 100): Announcement[] {
+export async function listAnnouncements(limit = 100): Promise<Announcement[]> {
   return db
     .select()
     .from(schema.announcements)
     .orderBy(desc(schema.announcements.startsAt), desc(schema.announcements.id))
-    .limit(limit)
-    .all();
+    .limit(limit);
 }
 
 /** 公开状态页使用：只返回当前生效的公告，故障优先、其次维护。 */
-export function getActiveAnnouncements(now = Math.floor(Date.now() / 1000)): Announcement[] {
-  const rows = db
+export async function getActiveAnnouncements(now = Math.floor(Date.now() / 1000)): Promise<Announcement[]> {
+  const rows: Announcement[] = await db
     .select()
     .from(schema.announcements)
     .where(
@@ -107,8 +106,7 @@ export function getActiveAnnouncements(now = Math.floor(Date.now() / 1000)): Ann
         lte(schema.announcements.startsAt, now),
         or(isNull(schema.announcements.endsAt), gt(schema.announcements.endsAt, now)),
       ),
-    )
-    .all();
+    );
   const rank: Record<AnnouncementSeverity, number> = { incident: 0, maintenance: 1, info: 2 };
   return rows.sort((a, b) => rank[a.severity] - rank[b.severity] || b.startsAt - a.startsAt);
 }

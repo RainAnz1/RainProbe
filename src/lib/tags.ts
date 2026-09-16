@@ -19,36 +19,82 @@ export function validateTagName(value: unknown): { ok: true; name: string } | { 
   return { ok: true, name };
 }
 
-export function getTagsWithCount(): TagWithCount[] {
+export async function getTagsWithCount(): Promise<TagWithCount[]> {
   return db
     .select({
       id: schema.tags.id,
       name: schema.tags.name,
       createdAt: schema.tags.createdAt,
-      targetCount: count(schema.targets.id),
+      targetCount: count(schema.targetTags.targetId),
     })
     .from(schema.tags)
-    .leftJoin(schema.targets, eq(schema.targets.tagId, schema.tags.id))
+    .leftJoin(schema.targetTags, eq(schema.targetTags.tagId, schema.tags.id))
     .groupBy(schema.tags.id)
-    .orderBy(asc(schema.tags.name))
-    .all();
+    .orderBy(asc(schema.tags.name));
 }
 
-/** 新 API 使用 tagId；旧客户端传 groupName 时自动复用或创建同名标签。 */
-export function resolveTargetTag(
+/** 同步一个目标的标签关联：清除旧关联，插入新关联，更新 groupName 为第一个标签名。 */
+export async function syncTargetTags(targetId: number, tagIds: number[]): Promise<void> {
+  const unique = [...new Set(tagIds)];
+
+  await db.delete(schema.targetTags).where(eq(schema.targetTags.targetId, targetId));
+
+  if (unique.length > 0) {
+    await db.insert(schema.targetTags)
+      .values(unique.map((tagId) => ({ targetId, tagId })));
+  }
+
+  const [firstTag] = unique.length > 0
+    ? await db.select({ name: schema.tags.name }).from(schema.tags).where(eq(schema.tags.id, unique[0])).limit(1)
+    : [null];
+  const groupName = firstTag?.name ?? "";
+
+  await db.update(schema.targets)
+    .set({ groupName, tagId: unique[0] ?? null })
+    .where(eq(schema.targets.id, targetId));
+}
+
+/** 获取一个目标关联的所有标签。 */
+export async function getTargetTags(targetId: number): Promise<{ id: number; name: string }[]> {
+  return db
+    .select({ id: schema.tags.id, name: schema.tags.name })
+    .from(schema.targetTags)
+    .innerJoin(schema.tags, eq(schema.tags.id, schema.targetTags.tagId))
+    .where(eq(schema.targetTags.targetId, targetId))
+    .orderBy(asc(schema.tags.name));
+}
+
+/** 删除标签后更新受影响目标的 groupName。 */
+export async function refreshGroupNamesAfterTagChange(affectedTargetIds: number[]): Promise<void> {
+  if (affectedTargetIds.length === 0) return;
+  for (const tid of affectedTargetIds) {
+    const [first] = await db
+      .select({ name: schema.tags.name, tagId: schema.tags.id })
+      .from(schema.targetTags)
+      .innerJoin(schema.tags, eq(schema.tags.id, schema.targetTags.tagId))
+      .where(eq(schema.targetTags.targetId, tid))
+      .orderBy(asc(schema.tags.name))
+      .limit(1);
+    await db.update(schema.targets)
+      .set({ groupName: first?.name ?? "", tagId: first?.tagId ?? null })
+      .where(eq(schema.targets.id, tid));
+  }
+}
+
+/** @deprecated 兼容旧调用方。新代码应使用 syncTargetTags。 */
+export async function resolveTargetTag(
   tagId: number | null,
   legacyGroupName: string,
-): { tagId: number | null; groupName: string } | null {
+): Promise<{ tagId: number | null; groupName: string } | null> {
   if (tagId !== null) {
-    const tag = db.select().from(schema.tags).where(eq(schema.tags.id, tagId)).get();
+    const [tag] = await db.select().from(schema.tags).where(eq(schema.tags.id, tagId)).limit(1);
     return tag ? { tagId: tag.id, groupName: tag.name } : null;
   }
   if (!legacyGroupName) return { tagId: null, groupName: "" };
 
-  db.insert(schema.tags)
+  await db.insert(schema.tags)
     .values({ name: legacyGroupName, createdAt: Math.floor(Date.now() / 1000) })
-    .onConflictDoNothing({ target: schema.tags.name })
-    .run();
-  const tag = db.select().from(schema.tags).where(eq(schema.tags.name, legacyGroupName)).get();
+    .onConflictDoNothing({ target: schema.tags.name });
+  const [tag] = await db.select().from(schema.tags).where(eq(schema.tags.name, legacyGroupName)).limit(1);
   return tag ? { tagId: tag.id, groupName: tag.name } : null;
 }

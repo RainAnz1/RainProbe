@@ -4,7 +4,7 @@ import { listSecurityAudit } from "@/lib/security-audit";
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  if (!isAuthorizedMutation(req)) {
+  if (!(await isAuthorizedMutation(req))) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
   return Response.json({ events: listSecurityAudit(100) });

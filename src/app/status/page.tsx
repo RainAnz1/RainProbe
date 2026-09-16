@@ -3,6 +3,7 @@ import Link from "next/link";
 import { notFound } from "next/navigation";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { OverallBanner, UptimeBars } from "@/components/StatusPageParts";
+import { SubscribeForm } from "@/components/SubscribeForm";
 import { ThemeToggle } from "@/components/ThemeToggle";
 import { ANNOUNCEMENT_SEVERITY_LABEL, type AnnouncementSeverity } from "@/lib/announcements";
 import { formatDateTime, formatDuration, formatUptime } from "@/lib/format";
@@ -15,8 +16,8 @@ import {
 
 export const dynamic = "force-dynamic";
 
-export function generateMetadata(): Metadata {
-  const config = getStatusPageConfig();
+export async function generateMetadata(): Promise<Metadata> {
+  const config = await getStatusPageConfig();
   // 状态页对外公开，标题不套用管理界面的模板后缀。
   return {
     title: { absolute: config.title },
@@ -44,12 +45,14 @@ const SEVERITY_TEXT: Record<AnnouncementSeverity, string> = {
   info: "text-zinc-300",
 };
 
-export default function StatusPage() {
-  const config = getStatusPageConfig();
+export default async function StatusPage() {
+  const config = await getStatusPageConfig();
   if (!config.enabled) notFound();
 
-  const data = getStatusPageData();
+  const data = await getStatusPageData();
   const now = data.generatedAt;
+  const smtpReady = Boolean(process.env.ALERT_SMTP_HOST?.trim());
+  const subscribeEnabled = process.env.STATUS_SUBSCRIBE_ENABLED !== "false";
 
   return (
     <main className="mx-auto max-w-3xl px-4 py-10">
@@ -140,11 +143,25 @@ export default function StatusPage() {
         )}
       </section>
 
+      {smtpReady && subscribeEnabled && (
+        <section className="mt-8 rounded-2xl border border-zinc-800 bg-zinc-900/60 p-5">
+          <h2 className="mb-3 text-sm font-medium text-zinc-200">订阅状态通知</h2>
+          <p className="mb-3 text-xs text-zinc-400">
+            输入邮箱订阅，当服务状态发生变化时收到邮件通知。
+          </p>
+          <SubscribeForm />
+        </section>
+      )}
+
       <footer className="mt-10 text-center text-xs text-zinc-600">
         每 5 分钟自动探测 · 页面 60 秒自动刷新 · 可用率按最近 {data.windowDays} 天的探测结果统计
-        <div className="mt-2">
+        <div className="mt-2 flex items-center justify-center gap-3">
+          <Link href="/status/report" className="text-zinc-500 hover:text-zinc-300">
+            查看可用率报表
+          </Link>
+          <span className="text-zinc-700">·</span>
           <Link href="/" className="text-zinc-500 hover:text-zinc-300">
-            ← 返回管理
+            返回管理
           </Link>
         </div>
       </footer>

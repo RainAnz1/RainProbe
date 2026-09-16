@@ -442,6 +442,70 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 13,
+    name: "host_metric_alerts",
+    up: (sqlite) => {
+      // 主机指标阈值告警状态表。与 incidents（target-scoped）互不干扰，本表是 node-scoped。
+      // 每条记录跟踪一个节点上一种指标的一次持续超限事件。
+      // 唯一部分索引防止同一节点同一指标同时存在两个未恢复告警。
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS host_alerts (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          node_id TEXT NOT NULL,
+          metric_kind TEXT NOT NULL,
+          threshold REAL NOT NULL,
+          current_value REAL NOT NULL,
+          consecutive_count INTEGER NOT NULL DEFAULT 1,
+          started_at INTEGER NOT NULL,
+          resolved_at INTEGER,
+          summary TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_host_alerts_node_kind
+          ON host_alerts (node_id, metric_kind);
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_host_alerts_open
+          ON host_alerts (node_id, metric_kind) WHERE resolved_at IS NULL;
+      `);
+    },
+  },
+  {
+    version: 14,
+    name: "status_subscribers",
+    up: (sqlite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS status_subscribers (
+          id INTEGER PRIMARY KEY AUTOINCREMENT,
+          type TEXT NOT NULL,
+          endpoint TEXT NOT NULL,
+          webhook_secret TEXT,
+          verify_token TEXT NOT NULL,
+          unsubscribe_token TEXT NOT NULL,
+          confirmed INTEGER NOT NULL DEFAULT 0,
+          created_at INTEGER NOT NULL,
+          confirmed_at INTEGER
+        );
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_status_subscribers_endpoint
+          ON status_subscribers (type, endpoint);
+      `);
+    },
+  },
+  {
+    version: 15,
+    name: "target_tags_junction",
+    up: (sqlite) => {
+      sqlite.exec(`
+        CREATE TABLE IF NOT EXISTS target_tags (
+          target_id INTEGER NOT NULL REFERENCES targets(id) ON DELETE CASCADE,
+          tag_id INTEGER NOT NULL REFERENCES tags(id) ON DELETE CASCADE,
+          PRIMARY KEY (target_id, tag_id)
+        );
+        CREATE INDEX IF NOT EXISTS idx_target_tags_tag ON target_tags (tag_id);
+
+        INSERT OR IGNORE INTO target_tags (target_id, tag_id)
+        SELECT id, tag_id FROM targets WHERE tag_id IS NOT NULL;
+      `);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

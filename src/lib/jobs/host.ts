@@ -55,5 +55,5 @@ export async function primeHostMetrics(): Promise<void> {
 export async function runHostMetricsCycle(): Promise<void> {
   const sample = await collector.sample();
   const ts = Math.floor(Date.now() / 1000);
-  db.insert(schema.hostMetrics).values(hostMetricsRow("__local__", ts, sample)).run();
+  await db.insert(schema.hostMetrics).values(hostMetricsRow("__local__", ts, sample));
 }

@@ -24,9 +24,9 @@ before(async () => {
   runMaintenance = (await import("@/lib/jobs/maintenance")).runMaintenance;
 });
 
-function insertTarget(): number {
+async function insertTarget(): Promise<number> {
   const now = Math.floor(Date.now() / 1000);
-  const r = db
+  const [row] = await db
     .insert(schema.targets)
     .values({
       name: "t",
@@ -39,21 +39,20 @@ function insertTarget(): number {
       sslMonitor: true,
       createdAt: now,
     })
-    .run();
-  return Number(r.lastInsertRowid);
+    .returning({ id: schema.targets.id });
+  return row.id;
 }
 
-test("runMaintenance: 清理过期数据，保留未恢复事件与近期数据", () => {
+test("runMaintenance: 清理过期数据，保留未恢复事件与近期数据", async () => {
   const now = Math.floor(Date.now() / 1000);
-  const targetId = insertTarget();
+  const targetId = await insertTarget();
 
-  db.insert(schema.probeResults)
+  await db.insert(schema.probeResults)
     .values([
       { targetId, ts: now, method: "tcp", ok: true, latencyMs: 10, error: null },
       { targetId, ts: now - 31 * DAY, method: "tcp", ok: true, latencyMs: 12, error: null },
-    ])
-    .run();
-  db.insert(schema.incidents)
+    ]);
+  await db.insert(schema.incidents)
     .values([
       {
         targetId,
@@ -69,39 +68,35 @@ test("runMaintenance: 清理过期数据，保留未恢复事件与近期数据"
         startedAt: now - 100 * DAY,
         resolvedAt: null,
       },
-    ])
-    .run();
-  db.insert(schema.securityAuditLog)
+    ]);
+  await db.insert(schema.securityAuditLog)
     .values([
       { ts: now, eventType: "login_success", ok: true, clientIp: "127.0.0.1" },
       { ts: now - 181 * DAY, eventType: "login_failure", ok: false, clientIp: "127.0.0.1" },
-    ])
-    .run();
+    ]);
 
-  runMaintenance();
+  await runMaintenance();
 
-  const probes = db
+  const probes = await db
     .select()
     .from(schema.probeResults)
-    .where(eq(schema.probeResults.targetId, targetId))
-    .all();
+    .where(eq(schema.probeResults.targetId, targetId));
   assert.equal(probes.length, 1);
 
-  const incidents = db
+  const incidents = await db
     .select()
     .from(schema.incidents)
-    .where(eq(schema.incidents.targetId, targetId))
-    .all();
+    .where(eq(schema.incidents.targetId, targetId));
   // 已恢复的过期事件被清理，未恢复的保留
   assert.equal(incidents.length, 1);
   assert.equal(incidents[0].resolvedAt, null);
-  assert.equal(db.select().from(schema.securityAuditLog).all().length, 1);
+  assert.equal((await db.select().from(schema.securityAuditLog)).length, 1);
 });
 
-test("runMaintenance: 停用 30 天未上报的远程节点，保留内置节点和近期节点", () => {
+test("runMaintenance: 停用 30 天未上报的远程节点，保留内置节点和近期节点", async () => {
   const now = Math.floor(Date.now() / 1000);
 
-  db.insert(schema.probeNodes)
+  await db.insert(schema.probeNodes)
     .values([
       {
         id: "stale",
@@ -148,13 +143,12 @@ test("runMaintenance: 停用 30 天未上报的远程节点，保留内置节点
         lastSeenAt: now - 90 * DAY,
         registeredAt: now - 90 * DAY,
       },
-    ])
-    .run();
+    ]);
 
-  runMaintenance();
+  await runMaintenance();
 
   const byId = new Map(
-    db.select().from(schema.probeNodes).all().map((n) => [n.id, n.enabled]),
+    (await db.select().from(schema.probeNodes)).map((n) => [n.id, n.enabled]),
   );
   assert.equal(byId.get("stale"), false);
   assert.equal(byId.get("never-seen"), false);
@@ -165,19 +159,52 @@ test("runMaintenance: 停用 30 天未上报的远程节点，保留内置节点
   assert.equal(byId.get("builtin-stale"), true);
 });
 
-test("runMaintenance: 主机指标只保留 14 天", () => {
+test("runMaintenance: 主机指标只保留 14 天", async () => {
   const now = Math.floor(Date.now() / 1000);
 
-  db.insert(schema.hostMetrics)
+  await db.insert(schema.hostMetrics)
     .values([
       { nodeId: "__local__", ts: now, platform: "linux", cpuPct: 12.5 },
       { nodeId: "__local__", ts: now - 15 * DAY, platform: "linux", cpuPct: 20 },
-    ])
-    .run();
+    ]);
 
-  runMaintenance();
+  await runMaintenance();
 
-  const rows = db.select().from(schema.hostMetrics).all();
+  const rows = await db.select().from(schema.hostMetrics);
   assert.equal(rows.length, 1, "超过 14 天的主机指标应被清理");
   assert.equal(rows[0].ts, now);
+});
+
+test("runMaintenance: 已恢复的 90 天前 host_alerts 被清理，未恢复的保留", async () => {
+  const now = Math.floor(Date.now() / 1000);
+
+  await db.insert(schema.hostAlerts)
+    .values([
+      {
+        nodeId: "__local__", metricKind: "disk", threshold: 90,
+        currentValue: 95, consecutiveCount: 5,
+        startedAt: now - 100 * DAY, resolvedAt: now - 99 * DAY,
+        summary: "old resolved",
+      },
+      {
+        nodeId: "__local__", metricKind: "mem", threshold: 90,
+        currentValue: 92, consecutiveCount: 3,
+        startedAt: now - 100 * DAY, resolvedAt: null,
+        summary: "old but open",
+      },
+      {
+        nodeId: "__local__", metricKind: "load", threshold: 8,
+        currentValue: 9, consecutiveCount: 5,
+        startedAt: now - 10 * DAY, resolvedAt: now - 9 * DAY,
+        summary: "recent resolved",
+      },
+    ]);
+
+  await runMaintenance();
+
+  const rows = await db.select().from(schema.hostAlerts);
+  assert.equal(rows.length, 2, "已恢复的 90 天前 host_alert 应被清理");
+  const kinds = new Set(rows.map((r) => r.metricKind));
+  assert.ok(kinds.has("mem"), "未恢复的应保留");
+  assert.ok(kinds.has("load"), "近期已恢复的应保留");
 });

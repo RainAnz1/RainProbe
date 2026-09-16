@@ -29,9 +29,9 @@ const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
   overdue: { label: "运行逾期", tone: "amber" },
 };
 
-export default function SystemPage() {
-  const runtime = getRuntimeSnapshot();
-  const nodes = getProbeNodes();
+export default async function SystemPage() {
+  const runtime = await getRuntimeSnapshot();
+  const nodes = await getProbeNodes();
   const onlineNodes = nodes.filter((n) => n.isOnline).length;
   const storageTone: Tone =
     runtime.storage.status === "healthy"

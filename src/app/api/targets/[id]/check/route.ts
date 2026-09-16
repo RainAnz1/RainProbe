@@ -13,7 +13,7 @@ type Ctx = { params: Promise<{ id: string }> };
 
 /** 立即对目标执行一次探测（不等 5 分钟周期） */
 export async function POST(req: Request, { params }: Ctx) {
-  if (!isAuthorizedMutation(req)) {
+  if (!(await isAuthorizedMutation(req))) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
   const { id: idRaw } = await params;
@@ -21,7 +21,7 @@ export async function POST(req: Request, { params }: Ctx) {
   if (!Number.isInteger(id)) {
     return Response.json({ error: "invalid id" }, { status: 400 });
   }
-  const target = getTargetById(id);
+  const target = await getTargetById(id);
   if (!target) {
     return Response.json({ error: "目标不存在" }, { status: 404 });
   }
@@ -34,7 +34,7 @@ export async function POST(req: Request, { params }: Ctx) {
     const error = errorText(err);
     outcome = { ok: false, latencyMs: null, error, errorKind: classifyProbeError(error) };
   }
-  db.insert(schema.probeResults)
+  await db.insert(schema.probeResults)
     .values({
       targetId: target.id,
       ts,
@@ -44,8 +44,7 @@ export async function POST(req: Request, { params }: Ctx) {
       error: outcome.error ?? null,
       errorKind: outcome.ok ? null : (outcome.errorKind ?? classifyProbeError(outcome.error)),
       nodeId: "__local__",
-    })
-    .run();
+    });
   // 立即探测应同步刷新宕机/恢复事件，不能让页面等到下一轮 5 分钟定时任务。
   await reconcileDownIncident(target);
 

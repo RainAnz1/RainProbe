@@ -1,5 +1,6 @@
 import { readFileSync, statSync } from "node:fs";
 import { isAuthorizedMutation } from "@/lib/auth";
+import { dbType } from "@/lib/db";
 import { resolveBackupPath } from "@/lib/db/backup";
 
 export const dynamic = "force-dynamic";
@@ -7,8 +8,11 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ name: string }> };
 
 export async function GET(req: Request, { params }: Ctx) {
-  if (!isAuthorizedMutation(req)) {
+  if (!(await isAuthorizedMutation(req))) {
     return Response.json({ error: "未授权" }, { status: 401 });
+  }
+  if (dbType === "postgres") {
+    return Response.json({ error: "PostgreSQL 模式下不支持此操作" }, { status: 400 });
   }
   try {
     const { name } = await params;

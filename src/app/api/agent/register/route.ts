@@ -5,7 +5,7 @@ import { generateNodeId, generateToken, hashToken } from "@/lib/agent-auth";
 export const dynamic = "force-dynamic";
 
 export async function POST(req: Request) {
-  if (!isAuthorizedMutation(req)) {
+  if (!(await isAuthorizedMutation(req))) {
     return Response.json({ error: "未授权" }, { status: 401 });
   }
   let body: { name?: string; region?: string; isp?: string };
@@ -29,7 +29,7 @@ export async function POST(req: Request) {
   const tokenHash = hashToken(token);
   const now = Math.floor(Date.now() / 1000);
 
-  db.insert(schema.probeNodes)
+  await db.insert(schema.probeNodes)
     .values({
       id: nodeId,
       name,
@@ -40,8 +40,7 @@ export async function POST(req: Request) {
       enabled: true,
       registeredAt: now,
       lastSeenAt: now,
-    })
-    .run();
+    });
 
   return Response.json({ nodeId, token, name });
 }

@@ -63,9 +63,9 @@ describe("对外通知机器人对接", () => {
     globalThis.fetch = originalFetch;
   });
 
-  function insertTarget(name: string): number {
+  async function insertTarget(name: string): Promise<number> {
     const now = Math.floor(Date.now() / 1000);
-    const r = db
+    const [row] = await db
       .insert(schema.targets)
       .values({
         name,
@@ -78,13 +78,13 @@ describe("对外通知机器人对接", () => {
         sslMonitor: true,
         createdAt: now,
       })
-      .run();
-    return Number(r.lastInsertRowid);
+      .returning({ id: schema.targets.id });
+    return row.id;
   }
 
   test("一个推送渠道都没配置时事件仍写入事件流", async () => {
     clearAlertEnv();
-    const before = listNotifications(0, 200).notifications.length;
+    const beforeCount = (await listNotifications(0, 200)).notifications.length;
     const deliveries = await sendAlert({
       title: "标题",
       body: "正文",
@@ -93,19 +93,19 @@ describe("对外通知机器人对接", () => {
       event: { kind: "down", action: "open", incidentId: 1 },
     });
     assert.deepEqual(deliveries, []);
-    assert.equal(listNotifications(0, 200).notifications.length, before + 1);
+    assert.equal((await listNotifications(0, 200)).notifications.length, beforeCount + 1);
   });
 
   test("没有 event 元数据的告警不入事件流", async () => {
     clearAlertEnv();
-    const before = listNotifications(0, 200).notifications.length;
+    const beforeCount = (await listNotifications(0, 200)).notifications.length;
     await sendAlert({
       title: "无结构化元数据",
       body: "正文",
       dedupKey: `outbox:no-event:${Date.now()}`,
       dedupWindowSec: 60,
     });
-    assert.equal(listNotifications(0, 200).notifications.length, before);
+    assert.equal((await listNotifications(0, 200)).notifications.length, beforeCount);
   });
 
   test("事件流按 dedupWindowSec 去重", async () => {
@@ -118,20 +118,20 @@ describe("对外通知机器人对接", () => {
       dedupWindowSec: 3600,
       event: { kind: "down" as const, action: "open" as const, incidentId: 2 },
     };
-    const before = listNotifications(0, 500).notifications.length;
+    const beforeCount = (await listNotifications(0, 500)).notifications.length;
     await sendAlert(msg);
     await sendAlert(msg);
     await sendAlert(msg);
-    assert.equal(listNotifications(0, 500).notifications.length, before + 1);
+    assert.equal((await listNotifications(0, 500)).notifications.length, beforeCount + 1);
   });
 
   test("载荷字段完整，id 即去重键，并带目标上下文", async () => {
     clearAlertEnv();
-    const targetId = insertTarget("载荷目标");
-    const target = db.select().from(schema.targets).all().find((t) => t.id === targetId)!;
+    const targetId = await insertTarget("载荷目标");
+    const target = (await db.select().from(schema.targets)).find((t) => t.id === targetId)!;
     const dedupKey = `down:open:${targetId}`;
 
-    const before = listNotifications(0, 500).nextCursor;
+    const beforeCursor = (await listNotifications(0, 500)).nextCursor;
     await sendTargetAlert(target, "down", {
       title: "🔴 载荷目标 不可用",
       body: "notify.example.com:8443 连续 3 次探测失败",
@@ -140,7 +140,7 @@ describe("对外通知机器人对接", () => {
       event: { kind: "down", action: "open", incidentId: 77 },
     });
 
-    const { notifications } = listNotifications(before, 10);
+    const { notifications } = await listNotifications(beforeCursor, 10);
     assert.equal(notifications.length, 1);
     const payload = notifications[0].payload;
     assert.equal(payload.version, 1);
@@ -159,7 +159,7 @@ describe("对外通知机器人对接", () => {
 
   test("恢复通知严重程度为 recovery，升级通知带等级", async () => {
     clearAlertEnv();
-    const start = listNotifications(0, 500).nextCursor;
+    const start = (await listNotifications(0, 500)).nextCursor;
     await sendAlert({
       title: "恢复",
       body: "正文",
@@ -174,7 +174,7 @@ describe("对外通知机器人对接", () => {
       dedupWindowSec: 0,
       event: { kind: "down", action: "escalate", level: 2, incidentId: 3, severity: "critical" },
     });
-    const { notifications } = listNotifications(start, 10);
+    const { notifications } = await listNotifications(start, 10);
     assert.equal(notifications.length, 2);
     assert.equal(notifications[0].payload.severity, "recovery");
     assert.equal(notifications[1].payload.action, "escalate");
@@ -293,7 +293,7 @@ describe("对外通知机器人对接", () => {
     process.env.ALERT_BOT_PULL_TOKEN = "correct-pull-token";
     const headers = { authorization: "Bearer correct-pull-token" };
     try {
-      const start = listNotifications(0, 500).nextCursor;
+      const start = (await listNotifications(0, 500)).nextCursor;
       await sendAlert({
         title: "游标一",
         body: "正文",

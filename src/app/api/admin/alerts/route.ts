@@ -9,23 +9,23 @@ import {
 
 export const dynamic = "force-dynamic";
 
-function authorized(req: Request): Response | null {
-  return isAuthorizedMutation(req)
+async function authorized(req: Request): Promise<Response | null> {
+  return (await isAuthorizedMutation(req))
     ? null
     : Response.json({ error: "未授权" }, { status: 401 });
 }
 
 export async function GET(req: Request) {
-  const denied = authorized(req);
+  const denied = await authorized(req);
   if (denied) return denied;
   return Response.json({
     channels: alertChannelStatuses(),
-    deliveries: listAlertDeliveries(100),
+    deliveries: await listAlertDeliveries(100),
   });
 }
 
 export async function POST(req: Request) {
-  const denied = authorized(req);
+  const denied = await authorized(req);
   if (denied) return denied;
   const body = (await req.json().catch(() => null)) as { channel?: unknown } | null;
   if (!body || typeof body.channel !== "string" || !ALERT_CHANNELS.includes(body.channel as AlertChannel)) {

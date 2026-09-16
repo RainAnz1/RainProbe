@@ -20,15 +20,15 @@ function durationText(startedAt: number, resolvedAt: number | null): string {
   return formatDuration(Math.max(1, end - startedAt));
 }
 
-export default function IncidentsPage() {
-  const rows = db
+export default async function IncidentsPage() {
+  type Incident = typeof schema.incidents.$inferSelect;
+  const rows: Incident[] = await db
     .select()
     .from(schema.incidents)
     .orderBy(desc(schema.incidents.startedAt))
-    .limit(100)
-    .all();
+    .limit(100);
   const names = new Map<number, string>();
-  for (const t of db.select().from(schema.targets).all()) {
+  for (const t of await db.select().from(schema.targets) as { id: number; name: string }[]) {
     names.set(t.id, t.name);
   }
 

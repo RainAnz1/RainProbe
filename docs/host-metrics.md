@@ -3,7 +3,7 @@
 现有的延迟探测只能从**外部**看一个目标通不通。主机资源监控补的是另一半：机器**内部**为什么慢、
 还能撑多久——磁盘写满、内存耗尽、负载飙高这类故障，靠外部探测只能等服务真正挂掉才发现。
 
-本轮范围是**采集 + 存储 + 展示**。阈值告警（「磁盘超过 90% 就通知」）尚未实现，见文末。
+本轮范围是**采集 + 存储 + 展示 + 阈值告警**。
 
 ## 数据来源与部署形态
 
@@ -297,8 +297,41 @@ console.log(db.prepare('SELECT node_id, ts, cpu_pct, mem_used_pct FROM host_metr
 "
 ```
 
-## 尚未实现
+## 阈值告警
 
-**阈值告警**（「磁盘超过 90% 持续 10 分钟就通知」）不在本轮范围内。它需要一张额外的告警状态表
-来记录「已通知过、未恢复」，不能直接复用 `incidents`——后者是 target-scoped 的，而主机指标是
-node-scoped。规划见 [roadmap.md](roadmap.md)。
+worker 每分钟执行一次 `runHostAlertCheck()`，对每个已启用节点检查三种指标：
+
+| 指标 | 默认阈值 | 环境变量 | 数据来源 |
+|---|---|---|---|
+| 磁盘最高使用率 | ≥ 90% | `HOST_ALERT_DISK_PCT` | `host_metrics.disk_max_used_pct` |
+| 内存使用率 | ≥ 90% | `HOST_ALERT_MEM_PCT` | `host_metrics.mem_used_pct` |
+| 5 分钟负载 | ≥ cpuCount × 2 | `HOST_ALERT_LOAD_RATIO` | `host_metrics.load5` / `cpu_count` |
+
+连续 `HOST_ALERT_SUSTAINED_MIN`（默认 5）个采样周期超限后发送告警通知，
+恢复后发送恢复通知。未达持续阈值就恢复的尖峰被静默关闭，不会产生通知。
+
+设 `HOST_ALERT_ENABLED=false` 可关闭阈值告警，采集和展示不受影响。
+
+### 边界行为
+
+- **null 不是 0**：指标值为 null 时视为「没数据」，既不触发告警也不恢复告警。
+- **指标陈旧**（超过 3 分钟未更新）：不开新告警，已开的告警保持 open——失联 ≠ 问题解决。
+- **load 的 cpuCount 为 null**：跳过 load 检查（无法计算有效阈值）。
+- **阈值运行时调整**：比较始终使用当前阈值，管理员调高阈值后低于新阈值的告警自动恢复。
+- **升级通知**：复用全局 `ALERT_ESCALATION_STEPS` 阶梯。
+
+### 数据库
+
+v13 迁移新建 `host_alerts` 表，node-scoped，与 target-scoped 的 `incidents` 互不干扰。
+唯一部分索引 `idx_host_alerts_open` 防止同一节点同一指标同时存在两个未恢复告警。
+已恢复的告警保留 90 天，由维护任务清理。
+
+### 告警配置
+
+| 变量 | 默认 | 说明 |
+|---|---|---|
+| `HOST_ALERT_ENABLED` | `true` | 总开关；`false` 关闭告警 |
+| `HOST_ALERT_DISK_PCT` | `90` | 磁盘阈值（%），50-99 |
+| `HOST_ALERT_MEM_PCT` | `90` | 内存阈值（%），50-99 |
+| `HOST_ALERT_LOAD_RATIO` | `2` | 负载比值，1-10 |
+| `HOST_ALERT_SUSTAINED_MIN` | `5` | 持续分钟数，1-30 |

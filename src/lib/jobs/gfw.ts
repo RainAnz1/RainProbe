@@ -15,11 +15,10 @@ const GFW_CONCURRENCY = 4;
 const GFW_CONFIRM_COUNT = 3;
 
 export async function runGfwCycle(): Promise<void> {
-  const list = db
+  const list: Target[] = await db
     .select()
     .from(schema.targets)
-    .where(eq(schema.targets.enabled, true))
-    .all();
+    .where(eq(schema.targets.enabled, true));
   if (list.length === 0) return;
 
   const now = Math.floor(Date.now() / 1000);
@@ -42,9 +41,8 @@ export async function runGfwCycle(): Promise<void> {
     ]);
 
     const verdict = classifyGfw(items);
-    db.insert(schema.gfwChecks)
-      .values({ targetId: target.id, ts: now, verdict, evidence: JSON.stringify(items), nodeId: "__local__" })
-      .run();
+    await db.insert(schema.gfwChecks)
+      .values({ targetId: target.id, ts: now, verdict, evidence: JSON.stringify(items), nodeId: "__local__" });
 
     await reconcileGfwIncident(target, now);
   });
@@ -59,7 +57,7 @@ const NODE_ACTIVE_SECONDS = 600;
 
 async function reconcileGfwIncident(target: Target, now: number): Promise<void> {
   // 查询活跃节点及其 region
-  const activeNodes = db
+  const activeNodes = await db
     .select({ id: schema.probeNodes.id, region: schema.probeNodes.region })
     .from(schema.probeNodes)
     .where(
@@ -67,13 +65,12 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
         eq(schema.probeNodes.enabled, true),
         gte(schema.probeNodes.lastSeenAt, now - NODE_ACTIVE_SECONDS),
       ),
-    )
-    .all();
+    );
 
   // 每个活跃节点取最新一条 GFW 检测结果
   const nodeResults: Array<{ nodeId: string; region: string; verdict: string }> = [];
   for (const node of activeNodes) {
-    const latest = db
+    const [latest] = await db
       .select({ verdict: schema.gfwChecks.verdict })
       .from(schema.gfwChecks)
       .where(
@@ -83,8 +80,7 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
         ),
       )
       .orderBy(desc(schema.gfwChecks.ts))
-      .limit(1)
-      .get();
+      .limit(1);
     if (latest) {
       nodeResults.push({ nodeId: node.id, region: node.region, verdict: latest.verdict });
     }
@@ -96,15 +92,14 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
 
   if (nodeResults.length === 0) {
     // 无多节点数据 → 回退到不区分节点的旧逻辑
-    const recent = db
+    const recent = await db
       .select({ verdict: schema.gfwChecks.verdict })
       .from(schema.gfwChecks)
       .where(eq(schema.gfwChecks.targetId, target.id))
       .orderBy(desc(schema.gfwChecks.ts))
-      .limit(GFW_CONFIRM_COUNT)
-      .all();
+      .limit(GFW_CONFIRM_COUNT);
     isBlocked =
-      recent.length >= GFW_CONFIRM_COUNT && recent.every((r) => r.verdict === "suspected_blocked");
+      recent.length >= GFW_CONFIRM_COUNT && recent.every((r: { verdict: string }) => r.verdict === "suspected_blocked");
     hasRecovered = recent[0]?.verdict === "ok";
   } else {
     const crossVerdict = classifyGfwCrossRegion(nodeResults);
@@ -115,20 +110,19 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       isConfirmedCrossRegion = true;
     } else if (crossVerdict === "suspected_blocked") {
       // 单区域 suspected 仍需连续确认
-      const recent = db
+      const recent = await db
         .select({ verdict: schema.gfwChecks.verdict })
         .from(schema.gfwChecks)
         .where(eq(schema.gfwChecks.targetId, target.id))
         .orderBy(desc(schema.gfwChecks.ts))
-        .limit(GFW_CONFIRM_COUNT)
-        .all();
+        .limit(GFW_CONFIRM_COUNT);
       isBlocked =
         recent.length >= GFW_CONFIRM_COUNT &&
-        recent.every((r) => r.verdict === "suspected_blocked" || r.verdict === "confirmed_blocked");
+        recent.every((r: { verdict: string }) => r.verdict === "suspected_blocked" || r.verdict === "confirmed_blocked");
     }
   }
 
-  const open = db
+  const [open] = await db
     .select()
     .from(schema.incidents)
     .where(
@@ -138,7 +132,7 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
         isNull(schema.incidents.resolvedAt),
       ),
     )
-    .get();
+    .limit(1);
 
   if (isBlocked) {
     let incidentId = open?.id;
@@ -146,11 +140,11 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       const summary = isConfirmedCrossRegion
         ? "跨区域探测确认：国内节点全部超时，海外节点可达，确认被 GFW 封锁"
         : "连续多次探测（TCP/HTTP/ICMP）全部超时，疑似被墙";
-      const result = db
+      const [inserted] = await db
         .insert(schema.incidents)
         .values({ targetId: target.id, kind: "gfw", summary, startedAt: now })
-        .run();
-      incidentId = Number(result.lastInsertRowid);
+        .returning({ id: schema.incidents.id });
+      incidentId = inserted.id;
     }
     const title = isConfirmedCrossRegion
       ? `🚫 ${target.name} 确认被墙`
@@ -172,10 +166,9 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
         : "多轮 TCP/HTTP/ICMP 探测持续全部超时，单点判定仅供参考",
     );
   } else if (hasRecovered && open) {
-    db.update(schema.incidents)
+    await db.update(schema.incidents)
       .set({ resolvedAt: now })
-      .where(eq(schema.incidents.id, open.id))
-      .run();
+      .where(eq(schema.incidents.id, open.id));
     await sendTargetAlert(target, "gfw", {
       title: `✅ ${target.name} 可达性恢复`,
       body: `${target.host} 被墙检测恢复正常。`,

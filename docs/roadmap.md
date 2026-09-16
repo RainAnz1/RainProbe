@@ -129,11 +129,28 @@ Dashboard 能按节点对比延迟和可达性。
   `POST /api/agent/host-metrics` 上报（一次一条样本，服务端时间纪律不允许批量）。
   展示在 `/nodes` 列表摘要和 `/nodes/<id>` 详情页（24 小时 / 7 天曲线、磁盘/网卡/进程明细）。
   保留期 14 天，约 16 MB/节点。详见 [host-metrics.md](host-metrics.md)。
-- 主机指标阈值告警：磁盘/内存/负载持续超限时通知。需要一张独立的告警状态表记录
-  「已通知过、未恢复」——不能复用 `incidents`，后者是 target-scoped 而主机指标是 node-scoped。
-- Status Page 后续：订阅（邮件/Webhook 通知公开事件）与 SLA 报表。
-- 目标多标签、搜索、批量操作和导入导出。
-- PostgreSQL 可选后端与横向扩展方案。
+- [x] 主机指标阈值告警：磁盘/内存/负载持续超限时通知。`host_alerts` 表（迁移 v13）跟踪
+  node-scoped 告警状态，与 target-scoped `incidents` 互不干扰。每分钟检查一次，连续
+  `HOST_ALERT_SUSTAINED_MIN`（默认 5）次超限后发送通知，恢复后发送恢复通知。
+  支持升级通知（复用全局 `ALERT_ESCALATION_STEPS`）。详见 [host-metrics.md](host-metrics.md)。
+- [x] Status Page 后续：订阅（邮件/Webhook 通知公开事件）与 SLA 报表。
+  邮箱订阅走双重确认，Webhook 由管理 API 添加并自动确认。公开目标 down 事件和已发布公告
+  触发订阅通知（fire-and-forget）。SLA 报表 `/status/report` 展示 7d/30d/90d 可用率、
+  故障次数、总停机和 MTTR。迁移 v14 `status_subscribers` 表。
+- [x] 目标多标签、搜索、批量操作和导入导出。
+  迁移 v15 `target_tags` junction 表支持多标签关联，保留 `targets.tagId`/`groupName`
+  向后兼容。Dashboard 目标表改为客户端组件 `<TargetTable>`，支持搜索（名称/主机/标签）、
+  标签 chip 筛选（多选 OR）、状态筛选、全选/批量启停/批量删除/批量设标签。表单标签选择
+  改为 chip 多选。导出 `GET /api/targets/export` JSON 附件、导入 `POST /api/targets/import`
+  批量校验插入。批量 API `POST /api/targets/batch`（enable/disable/delete/setTags）。
+- [x] PostgreSQL 可选后端与横向扩展方案。
+  `DATABASE_TYPE=sqlite`（默认）/`postgres` 切换后端，PG 走 `DATABASE_URL` + postgres.js
+  连接池。双 Schema（`schema.sqlite.ts` / `schema.pg.ts`）字段名一致、类型按方言适配；
+  迁移双轨（`migrate.ts` 15 个 SQLite 迁移 + `migrate-pg.ts` V15 基线，用
+  `pg_advisory_xact_lock` 保证多实例并发安全）。全部查询层、API routes、Server Components、
+  worker 和 jobs 改为 async/await，SQLite 下 Promise 立即 resolve，行为无变化。
+  PG 模式下内置 SQLite 在线备份自动跳过，改用 `pg_dump`。数据迁移工具
+  `npm run db:migrate-to-postgres` 按外键顺序全量导入并校验行数。详见 [postgres.md](postgres.md)。
 
 主机指标验收标准：内置节点不做任何配置即在 2~3 分钟内产生多行数据；第一行 `cpu_pct` 允许为
 NULL，**第二行起必须是数字**（验证增量基线与模块级单例都正确）；`top_procs_json` 只含

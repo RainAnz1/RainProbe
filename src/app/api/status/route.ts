@@ -9,11 +9,11 @@ export const dynamic = "force-dynamic";
  * 证书细节或探测错误原文。新增字段前务必确认不会泄露部署信息。
  */
 export async function GET() {
-  const config = getStatusPageConfig();
+  const config = await getStatusPageConfig();
   if (!config.enabled) {
     return Response.json({ error: "状态页未启用" }, { status: 404 });
   }
-  const data = getStatusPageData();
+  const data = await getStatusPageData();
   return Response.json(
     { title: config.title, description: config.description, ...data },
     { headers: { "Cache-Control": "no-store" } },

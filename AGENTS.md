@@ -50,12 +50,17 @@
   推送走第 5 个渠道 `bot`（`ALERT_BOT_URL`），拉取走
   `GET /api/integrations/notifications`（`ALERT_BOT_PULL_TOKEN`）。契约见 `docs/integrations.md`。
 - `docs/roadmap.md` 是后续开发优先级和验收标准的唯一主路线图。
-- V2 主机资源监控已完成（采集 + 展示，阈值告警尚未实现）：`host_metrics` 表（迁移 v12）保存
+- V2 主机资源监控已完成（采集 + 展示 + 阈值告警）：`host_metrics` 表（迁移 v12）保存
   CPU、内存、磁盘、负载、网络吞吐与进程 Top。内置 worker 每分钟采集 `__local__` 节点，
   **零配置即有数据**；远程节点由 Agent 经 `POST /api/agent/host-metrics` 上报（一次一条样本，
   不做批量）。读取走 `GET /api/nodes/:id/metrics`，展示在 `/nodes` 列表摘要和
   `/nodes/<id>` 详情页。采集器 `src/lib/host/metrics.ts` 只用 Node 内置模块，
-  净化逻辑在 `src/lib/host/ingest.ts`。契约见 `docs/host-metrics.md`。
+  净化逻辑在 `src/lib/host/ingest.ts`。`host_alerts` 表（迁移 v13）跟踪 node-scoped 阈值告警，
+  连续超限 `HOST_ALERT_SUSTAINED_MIN` 分钟后通知，恢复后发恢复通知。契约见 `docs/host-metrics.md`。
+- V2 状态页订阅与 SLA 报表已完成：`status_subscribers`（迁移 v14）支持邮箱（双重确认）
+  和 Webhook（管理员添加自动确认）两种订阅。公开目标 down 事件和已发布公告触发 fire-and-forget
+  通知。SLA 报表 `/status/report` 和 `/api/status/report` 展示 7d/30d/90d 可用率、
+  故障次数、总停机时长和 MTTR。维护任务清理 7 天未确认的订阅。
 - 深色 / 浅色主题切换已完成：两套配色以 CSS 变量形式并存于 `src/app/globals.css`，
   `tailwind.config.ts` 把五套色阶指向这些变量，因此组件类名两套主题通用。当前选择写在
   `<html data-theme>`，由根布局 `<head>` 里的同步内联脚本（`src/lib/theme.ts` 的
@@ -138,6 +143,6 @@ curl -fsS http://127.0.0.1/api/health
 
 ## 当前优先级
 
-1. 主机指标阈值告警（磁盘/内存/负载持续超限通知）、Status Page 订阅与 SLA 报表。
+1. Status Page 订阅与 SLA 报表、目标多标签与批量操作。
 
 更详细的范围、验收标准和暂不实施项见 `docs/roadmap.md`。

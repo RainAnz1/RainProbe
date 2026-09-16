@@ -28,7 +28,7 @@ beforeEach(() => {
   process.env.AUTH_ENABLED = "true";
 });
 
-afterEach(() => {
+afterEach(async () => {
   delete process.env.AUTH_ENABLED;
   delete process.env.ADMIN_TOKEN;
   delete process.env.ADMIN_TOKEN_PREVIOUS;
@@ -36,7 +36,7 @@ afterEach(() => {
   delete process.env.ALLOW_UNAUTHENTICATED_MUTATIONS;
   delete process.env.LOGIN_RATE_LIMIT_MAX;
   delete process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS;
-  db.delete(schema.securityAuditLog).run();
+  await db.delete(schema.securityAuditLog);
 });
 
 function request(ip = "203.0.113.10", init?: RequestInit): Request {
@@ -45,7 +45,7 @@ function request(ip = "203.0.113.10", init?: RequestInit): Request {
   return new Request("http://localhost/api/targets", { ...init, headers });
 }
 
-test("未启用鉴权时所有访问者都是管理员，且不写越权审计", () => {
+test("未启用鉴权时所有访问者都是管理员，且不写越权审计", async () => {
   delete process.env.AUTH_ENABLED;
   process.env.ADMIN_TOKEN = "token-should-be-ignored";
 
@@ -55,8 +55,8 @@ test("未启用鉴权时所有访问者都是管理员，且不写越权审计",
   assert.equal(state.authenticated, false);
   // 不对外暴露服务端是否已经配置了 ADMIN_TOKEN
   assert.equal(state.adminTokenConfigured, false);
-  assert.equal(auth.isAuthorizedMutation(request()), true);
-  assert.equal(db.select().from(schema.securityAuditLog).all().length, 0);
+  assert.equal(await auth.isAuthorizedMutation(request()), true);
+  assert.equal((await db.select().from(schema.securityAuditLog)).length, 0);
 });
 
 test("未启用鉴权时登录接口拒绝签发会话", async () => {
@@ -74,14 +74,14 @@ test("未启用鉴权时登录接口拒绝签发会话", async () => {
   assert.equal(response.headers.get("set-cookie"), null);
 });
 
-test("启用鉴权后未配置管理员令牌时管理操作默认拒绝，仅显式兼容开关可放行", () => {
+test("启用鉴权后未配置管理员令牌时管理操作默认拒绝，仅显式兼容开关可放行", async () => {
   assert.equal(auth.getAuthState(request()).mode, "read_only");
-  assert.equal(auth.isAuthorizedMutation(request()), false);
-  assert.equal(db.select().from(schema.securityAuditLog).all().length, 1);
+  assert.equal(await auth.isAuthorizedMutation(request()), false);
+  assert.equal((await db.select().from(schema.securityAuditLog)).length, 1);
 
   process.env.ALLOW_UNAUTHENTICATED_MUTATIONS = "true";
   assert.equal(auth.getAuthState(request()).mode, "insecure_compat");
-  assert.equal(auth.isAuthorizedMutation(request()), true);
+  assert.equal(await auth.isAuthorizedMutation(request()), true);
 });
 
 test("签名会话不包含原始令牌，并随当前或旧令牌轮换失效", () => {
@@ -108,28 +108,28 @@ test("签名会话不包含原始令牌，并随当前或旧令牌轮换失效",
   assert.equal(auth.getAuthState(legacyCookieRequest).role, "viewer");
 });
 
-test("登录失败按代理传入的真实来源 IP 持久化限流", () => {
+test("登录失败按代理传入的真实来源 IP 持久化限流", async () => {
   process.env.LOGIN_RATE_LIMIT_MAX = "3";
   process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS = "60";
   const req = request("203.0.113.55");
   assert.equal(audit.getClientIp(req), "203.0.113.55");
 
   for (let attempt = 0; attempt < 3; attempt += 1) {
-    audit.recordSecurityAudit(req, "login_failure", false, undefined, 1_000 + attempt);
+    await audit.recordSecurityAudit(req, "login_failure", false, undefined, 1_000 + attempt);
   }
-  const blocked = audit.getLoginRateLimit(req, 1_010);
+  const blocked = await audit.getLoginRateLimit(req, 1_010);
   assert.equal(blocked.allowed, false);
   assert.equal(blocked.attempts, 3);
   assert.equal(blocked.retryAfterSeconds, 50);
-  assert.equal(audit.getLoginRateLimit(req, 1_061).allowed, true);
+  assert.equal((await audit.getLoginRateLimit(req, 1_061)).allowed, true);
 });
 
-test("被限流和越权事件按 IP 与路径合并，避免审计写入风暴", () => {
+test("被限流和越权事件按 IP 与路径合并，避免审计写入风暴", async () => {
   const req = request("203.0.113.90");
-  audit.recordSecurityAudit(req, "authorization_denied", false, undefined, 1_000);
-  audit.recordSecurityAudit(req, "authorization_denied", false, undefined, 1_030);
-  audit.recordSecurityAudit(req, "authorization_denied", false, undefined, 1_061);
-  assert.equal(db.select().from(schema.securityAuditLog).all().length, 2);
+  await audit.recordSecurityAudit(req, "authorization_denied", false, undefined, 1_000);
+  await audit.recordSecurityAudit(req, "authorization_denied", false, undefined, 1_030);
+  await audit.recordSecurityAudit(req, "authorization_denied", false, undefined, 1_061);
+  assert.equal((await db.select().from(schema.securityAuditLog)).length, 2);
 });
 
 test("登录接口签发安全会话并在达到失败阈值后返回 429", async () => {

@@ -5,9 +5,15 @@ import type { HostMetricPoint } from "@/lib/stats";
 
 export type TargetStatus = "pending" | "up" | "degraded" | "down";
 
+export interface TargetTag {
+  id: number;
+  name: string;
+}
+
 export interface TargetWithStatus {
   target: Target;
   status: TargetStatus;
+  tags: TargetTag[];
   lastLatencyMs: number | null;
   lastProbeTs: number | null;
   uptime24h: number | null;
@@ -38,51 +44,63 @@ export function statusFromRecentProbes(
   return "degraded";
 }
 
-export function getTargetById(id: number): Target | undefined {
-  return db.select().from(schema.targets).where(eq(schema.targets.id, id)).get();
+export async function getTargetById(id: number): Promise<Target | undefined> {
+  const [row] = await db.select().from(schema.targets).where(eq(schema.targets.id, id)).limit(1);
+  return row;
 }
 
-export function getTargetsWithStatus(): TargetWithStatus[] {
-  const rows = db
+export async function getTargetsWithStatus(): Promise<TargetWithStatus[]> {
+  const rows = await db
     .select()
     .from(schema.targets)
-    .orderBy(schema.targets.groupName, schema.targets.name)
-    .all();
+    .orderBy(schema.targets.groupName, schema.targets.name);
   const now = Math.floor(Date.now() / 1000);
   const dayAgo = now - 86_400;
 
-  return rows.map((t) => {
-    const recent = db
+  const allJunctions = await db
+    .select({
+      targetId: schema.targetTags.targetId,
+      tagId: schema.tags.id,
+      tagName: schema.tags.name,
+    })
+    .from(schema.targetTags)
+    .innerJoin(schema.tags, eq(schema.tags.id, schema.targetTags.tagId))
+    .orderBy(asc(schema.tags.name));
+  const tagsByTarget = new Map<number, TargetTag[]>();
+  for (const j of allJunctions) {
+    const arr = tagsByTarget.get(j.targetId) ?? [];
+    arr.push({ id: j.tagId, name: j.tagName });
+    tagsByTarget.set(j.targetId, arr);
+  }
+
+  const results: TargetWithStatus[] = [];
+  for (const t of rows) {
+    const recent = await db
       .select()
       .from(schema.probeResults)
       .where(eq(schema.probeResults.targetId, t.id))
       .orderBy(desc(schema.probeResults.ts))
-      .limit(Math.max(DOWN_THRESHOLD, t.recoveryThreshold))
-      .all();
-    const dayProbes = db
+      .limit(Math.max(DOWN_THRESHOLD, t.recoveryThreshold));
+    const dayProbes = await db
       .select({ ok: schema.probeResults.ok })
       .from(schema.probeResults)
-      .where(and(eq(schema.probeResults.targetId, t.id), gte(schema.probeResults.ts, dayAgo)))
-      .all();
-    const lastSsl = db
+      .where(and(eq(schema.probeResults.targetId, t.id), gte(schema.probeResults.ts, dayAgo)));
+    const [lastSsl] = await db
       .select()
       .from(schema.sslChecks)
       .where(eq(schema.sslChecks.targetId, t.id))
       .orderBy(desc(schema.sslChecks.ts))
-      .limit(1)
-      .get();
-    const lastGfw = db
+      .limit(1);
+    const [lastGfw] = await db
       .select()
       .from(schema.gfwChecks)
       .where(eq(schema.gfwChecks.targetId, t.id))
       .orderBy(desc(schema.gfwChecks.ts))
-      .limit(1)
-      .get();
-    const openIncidents = db
+      .limit(1);
+    const openIncidents = await db
       .select()
       .from(schema.incidents)
-      .where(and(eq(schema.incidents.targetId, t.id), isNull(schema.incidents.resolvedAt)))
-      .all();
+      .where(and(eq(schema.incidents.targetId, t.id), isNull(schema.incidents.resolvedAt)));
 
     const hasOpenDownIncident = openIncidents.some((incident) => incident.kind === "down");
     const status = statusFromRecentProbes(
@@ -93,9 +111,10 @@ export function getTargetsWithStatus(): TargetWithStatus[] {
     const okCount = dayProbes.reduce((s, p) => s + (p.ok ? 1 : 0), 0);
     const last = recent[0];
 
-    return {
+    results.push({
       target: t,
       status,
+      tags: tagsByTarget.get(t.id) ?? [],
       lastLatencyMs: last?.ok === true ? (last.latencyMs ?? null) : null,
       lastProbeTs: last?.ts ?? null,
       uptime24h: dayProbes.length ? Math.round((okCount / dayProbes.length) * 1000) / 10 : null,
@@ -104,8 +123,9 @@ export function getTargetsWithStatus(): TargetWithStatus[] {
       sslStatus: lastSsl?.status ?? null,
       gfwVerdict: lastGfw?.verdict ?? null,
       hasOpenIncident: openIncidents.length > 0,
-    };
-  });
+    });
+  }
+  return results;
 }
 
 export function summarize(rows: TargetWithStatus[]) {
@@ -138,28 +158,27 @@ export interface ProbeNodeSummary {
   isOnline: boolean;
 }
 
-export function getProbeNodes(): ProbeNodeSummary[] {
+export async function getProbeNodes(): Promise<ProbeNodeSummary[]> {
   const now = Math.floor(Date.now() / 1000);
-  return db
+  const rows = await db
     .select()
     .from(schema.probeNodes)
-    .orderBy(desc(schema.probeNodes.isBuiltin), schema.probeNodes.name)
-    .all()
-    .map((n) => ({
-      id: n.id,
-      name: n.name,
-      region: n.region,
-      isp: n.isp,
-      isBuiltin: n.isBuiltin,
-      enabled: n.enabled,
-      lastSeenAt: n.lastSeenAt,
-      isOnline: n.enabled && n.lastSeenAt != null && n.lastSeenAt > now - NODE_ONLINE_SECONDS,
-    }));
+    .orderBy(desc(schema.probeNodes.isBuiltin), schema.probeNodes.name);
+  return rows.map((n) => ({
+    id: n.id,
+    name: n.name,
+    region: n.region,
+    isp: n.isp,
+    isBuiltin: n.isBuiltin,
+    enabled: n.enabled,
+    lastSeenAt: n.lastSeenAt,
+    isOnline: n.enabled && n.lastSeenAt != null && n.lastSeenAt > now - NODE_ONLINE_SECONDS,
+  }));
 }
 
-export function getActiveNodes(): ProbeNodeSummary[] {
+export async function getActiveNodes(): Promise<ProbeNodeSummary[]> {
   const now = Math.floor(Date.now() / 1000);
-  return getProbeNodes().filter(
+  return (await getProbeNodes()).filter(
     (n) => n.enabled && n.lastSeenAt != null && n.lastSeenAt > now - NODE_ACTIVE_SECONDS,
   );
 }
@@ -177,10 +196,10 @@ export interface NodeProbeComparison {
 }
 
 /** 每个活跃节点最近 N 次探测的成功率与平均延迟，用于目标详情页的节点对比卡片。 */
-export function getNodeProbeComparison(targetId: number, limit = 10): NodeProbeComparison[] {
+export async function getNodeProbeComparison(targetId: number, limit = 10): Promise<NodeProbeComparison[]> {
   const rows: NodeProbeComparison[] = [];
-  for (const node of getActiveNodes()) {
-    const recent = db
+  for (const node of await getActiveNodes()) {
+    const recent = await db
       .select({
         ok: schema.probeResults.ok,
         latencyMs: schema.probeResults.latencyMs,
@@ -195,23 +214,21 @@ export function getNodeProbeComparison(targetId: number, limit = 10): NodeProbeC
         ),
       )
       .orderBy(desc(schema.probeResults.ts))
-      .limit(limit)
-      .all();
+      .limit(limit);
     if (recent.length === 0) continue;
 
     const okCount = recent.filter((r) => r.ok).length;
     const latencies = recent
       .filter((r) => r.ok && r.latencyMs != null)
       .map((r) => r.latencyMs as number);
-    const lastGfw = db
+    const [lastGfw] = await db
       .select({ verdict: schema.gfwChecks.verdict })
       .from(schema.gfwChecks)
       .where(
         and(eq(schema.gfwChecks.targetId, targetId), eq(schema.gfwChecks.nodeId, node.id)),
       )
       .orderBy(desc(schema.gfwChecks.ts))
-      .limit(1)
-      .get();
+      .limit(1);
 
     rows.push({
       node,
@@ -333,14 +350,13 @@ function toLatest(row: HostMetricsRowSelect, now: number): HostMetricsLatest {
   };
 }
 
-export function getLatestHostMetrics(nodeId: string): HostMetricsLatest | null {
-  const row = db
+export async function getLatestHostMetrics(nodeId: string): Promise<HostMetricsLatest | null> {
+  const [row] = await db
     .select()
     .from(schema.hostMetrics)
     .where(eq(schema.hostMetrics.nodeId, nodeId))
     .orderBy(desc(schema.hostMetrics.ts))
-    .limit(1)
-    .get();
+    .limit(1);
   return row ? toLatest(row, Math.floor(Date.now() / 1000)) : null;
 }
 
@@ -349,7 +365,7 @@ export function getLatestHostMetrics(nodeId: string): HostMetricsLatest | null {
  * 节点列表每次渲染都要用它，不能学 getNodeProbeComparison() 逐节点循环。
  * 子查询按 node_id 分组取最大时间戳，正好走 idx_host_metrics_node_ts。
  */
-export function getLatestHostMetricsByNode(): Map<string, HostMetricsLatest> {
+export async function getLatestHostMetricsByNode(): Promise<Map<string, HostMetricsLatest>> {
   const now = Math.floor(Date.now() / 1000);
   const latest = db
     .select({
@@ -360,18 +376,16 @@ export function getLatestHostMetricsByNode(): Map<string, HostMetricsLatest> {
     .groupBy(schema.hostMetrics.nodeId)
     .as("latest");
 
-  const rows = db
+  const rows = await db
     .select()
     .from(schema.hostMetrics)
     .innerJoin(
       latest,
       and(eq(schema.hostMetrics.nodeId, latest.nodeId), eq(schema.hostMetrics.ts, latest.ts)),
-    )
-    .all();
+    );
 
   const map = new Map<string, HostMetricsLatest>();
   for (const { host_metrics: row } of rows) {
-    // 同一秒内理论上可能有两行（20 秒去重窗口之前的历史数据），取 id 大的那条。
     const existing = map.get(row.nodeId);
     if (existing && existing.ts >= row.ts) continue;
     map.set(row.nodeId, toLatest(row, now));
@@ -379,7 +393,7 @@ export function getLatestHostMetricsByNode(): Map<string, HostMetricsLatest> {
   return map;
 }
 
-export function getHostMetricSeries(nodeId: string, sinceTs: number): HostMetricPoint[] {
+export async function getHostMetricSeries(nodeId: string, sinceTs: number): Promise<HostMetricPoint[]> {
   return db
     .select({
       ts: schema.hostMetrics.ts,
@@ -392,6 +406,5 @@ export function getHostMetricSeries(nodeId: string, sinceTs: number): HostMetric
     })
     .from(schema.hostMetrics)
     .where(and(eq(schema.hostMetrics.nodeId, nodeId), gte(schema.hostMetrics.ts, sinceTs)))
-    .orderBy(asc(schema.hostMetrics.ts))
-    .all();
+    .orderBy(asc(schema.hostMetrics.ts));
 }

@@ -28,7 +28,7 @@ export async function GET(req: Request) {
   if (sinceParam === "latest") {
     return Response.json({
       notifications: [],
-      nextCursor: latestNotificationId(),
+      nextCursor: await latestNotificationId(),
       serverTime: Math.floor(Date.now() / 1000),
     });
   }
@@ -42,7 +42,7 @@ export async function GET(req: Request) {
     return Response.json({ error: "limit 参数无效" }, { status: 400 });
   }
 
-  const { notifications, nextCursor } = listNotifications(since, limit);
+  const { notifications, nextCursor } = await listNotifications(since, limit);
   return Response.json({
     notifications: notifications.map((item) => item.payload),
     nextCursor,

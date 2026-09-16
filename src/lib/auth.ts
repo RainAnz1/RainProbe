@@ -164,11 +164,11 @@ export function getAuthState(req: Request): AuthState {
  * 启用鉴权后恢复原策略：所有管理操作默认拒绝，没有 ADMIN_TOKEN 时仅开放读取；旧部署如确需
  * 原行为，必须显式设置 ALLOW_UNAUTHENTICATED_MUTATIONS=true，并会在界面显示不安全兼容模式。
  */
-export function isAuthorizedMutation(req: Request): boolean {
+export async function isAuthorizedMutation(req: Request): Promise<boolean> {
   const authorized = getAuthState(req).role === "admin";
   if (!authorized) {
     try {
-      recordSecurityAudit(req, "authorization_denied", false, { method: req.method });
+      await recordSecurityAudit(req, "authorization_denied", false, { method: req.method });
     } catch (error) {
       console.error("[security] 无法记录未授权操作:", error);
     }

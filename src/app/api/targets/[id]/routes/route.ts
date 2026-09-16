@@ -11,12 +11,11 @@ export async function GET(_req: Request, { params }: Ctx) {
   if (!Number.isInteger(id)) {
     return Response.json({ error: "invalid id" }, { status: 400 });
   }
-  const list = db
+  const list = await db
     .select()
     .from(schema.routeChecks)
     .where(eq(schema.routeChecks.targetId, id))
     .orderBy(desc(schema.routeChecks.ts))
-    .limit(60)
-    .all();
+    .limit(60);
   return Response.json({ routes: list });
 }
