@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "server-reminder-feishu API",
-    "version": "1.2.0",
-    "description": "Signed alert gateway that delivers Feishu bot cards. Webhook signatures must be calculated from the exact raw request body. Deployments may accept one temporary previous signing secret during rotation without changing the wire contract."
+    "version": "1.3.0",
+    "description": "Signed alert gateway that delivers Feishu bot cards. Webhook signatures must be calculated from the exact raw request body. Deployments may accept one temporary previous signing secret during rotation and protect each Feishu route with a bounded circuit breaker without changing the wire contract."
   },
   "servers": [
     { "url": "/" }
@@ -382,15 +382,15 @@
         "required": ["status", "version"],
         "properties": {
           "status": { "const": "ok" },
-          "version": { "const": "1.2.0" }
+          "version": { "const": "1.3.0" }
         }
       },
       "Readiness": {
         "type": "object",
-        "required": ["status", "version", "feishu", "sourceRoutes", "feishuRoutes"],
+        "required": ["status", "version", "feishu", "feishuCircuitBreaker", "sourceRoutes", "feishuRoutes"],
         "properties": {
           "status": { "const": "ready" },
-          "version": { "const": "1.2.0" },
+          "version": { "const": "1.3.0" },
           "feishu": { "const": "configured" },
           "genericEndpoint": { "type": "string", "enum": ["enabled", "disabled"] },
           "alertmanagerAdapter": { "type": "string", "enum": ["enabled", "disabled"] },
@@ -400,6 +400,7 @@
           "metricsApi": { "type": "string", "enum": ["enabled", "disabled"] },
           "testDeliveryApi": { "type": "string", "enum": ["enabled", "disabled"] },
           "rateLimit": { "type": "string", "enum": ["enabled", "disabled"] },
+          "feishuCircuitBreaker": { "type": "string", "enum": ["enabled", "disabled"] },
           "sourceRoutes": { "type": "integer", "minimum": 0 },
           "feishuRoutes": { "type": "integer", "minimum": 1 }
         }
@@ -475,7 +476,8 @@
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "DeliveryFailed": {
-        "description": "Feishu transport or business response failed",
+        "description": "Feishu transport or business response failed, or the selected route circuit is open",
+        "headers": { "Retry-After": { "schema": { "type": "string" } } },
         "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
       },
       "Draining": {

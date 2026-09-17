@@ -3,7 +3,7 @@
 一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
 及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
 
-当前稳定版本为 `v1.2.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
+当前稳定版本为 `v1.3.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
 兼容政策见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
 
 ## 为什么单独部署
@@ -27,6 +27,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 支持 server-ssl、通用入口和来源专用适配器不中断服务地轮换验签密钥。
 - 可选的管理接口提供脱敏投递历史，便于排查成功、重复和失败请求。
 - 可选的来源令牌桶限流阻止通知风暴，并提供受保护的 Prometheus 指标。
+- 按飞书路由隔离连续故障并短暂熔断，避免飞书异常时持续占用连接和放大请求。
 - 原生接收 Grafana Alerting Webhook，将仪表盘、面板和静默地址加入飞书告警卡片。
 - 原生接收 Sentry Issue、Error、Issue Alert 和 Metric Alert Webhook。
 - Webhook 地址和密钥不会出现在配置状态、日志或仓库中。
@@ -82,7 +83,7 @@ X-Server-SSL-Signature: sha256=<64 位十六进制 HMAC>
 
 - `200`：飞书确认接收成功。
 - `400/401/413/415`：载荷、签名或请求格式无效，不应重试。
-- `502`：飞书投递失败，`server-ssl` 会按照现有规则退避重试。
+- `502`：飞书投递失败，或该飞书路由处于熔断状态；熔断响应带 `Retry-After`，上游应退避重试。
 - `429`：已启用来源限流且额度暂时耗尽，按照 `Retry-After` 响应头稍后重试。
 
 ### 健康检查
@@ -148,8 +149,17 @@ scrape_configs:
       - targets: [reminder.example.com]
 ```
 
-指标包含进程运行时间、限流器当前跟踪的来源数量，以及按固定 `adapter` 和 `outcome` 标签统计的
-投递计数。指标不会输出来源名、告警内容、飞书路由或凭据，避免用户输入导致标签基数失控。
+指标包含进程运行时间、限流器当前跟踪的来源数量、按固定 `adapter` 和 `outcome` 标签统计的投递计数、
+飞书请求结果与耗时直方图，以及当前熔断路由数和熔断拒绝总数。指标不会输出来源名、告警内容、
+飞书路由或凭据，避免用户输入导致标签基数失控。
+
+### 飞书故障保护
+
+网关按默认或命名飞书路由分别累计连续投递失败。默认连续失败 5 次后熔断 60 秒，期间不请求飞书，
+而是返回 `502`、固定错误码 `feishu_circuit_open` 和 `Retry-After`。冷却结束后只允许一个探测请求：
+成功即恢复并清零失败计数，失败则重新进入冷却。熔断状态只保存在内存中，重启后清空；上游仍负责
+有界退避和最终重试，网关不会建立第二层无限重试队列。设置 `FEISHU_CIRCUIT_FAILURE_THRESHOLD=0`
+可关闭该能力。
 
 ### 来源限流
 
@@ -374,6 +384,8 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `FEISHU_WEBHOOK_URL` | 无 | 必填，飞书群机器人地址 |
 | `FEISHU_SECRET` | 空 | 可选，飞书机器人签名密钥 |
 | `FEISHU_TIMEOUT_MS` | `10000` | 飞书请求超时，100-60000 毫秒 |
+| `FEISHU_CIRCUIT_FAILURE_THRESHOLD` | `5` | 同一路由连续失败熔断阈值；0 表示关闭 |
+| `FEISHU_CIRCUIT_COOLDOWN_SECONDS` | `60` | 熔断冷却秒数，5-3600；结束后单探测 |
 
 Compose 使用名为 `reminder-data` 的 Docker 卷保存 SQLite 数据。删除或重建容器不会丢失幂等记录和
 脱敏投递历史；

@@ -1,7 +1,8 @@
 import { createHash, randomUUID } from "node:crypto";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { parseAlertmanagerWebhook } from "./alertmanager.js";
-import { sendToFeishu } from "./feishu.js";
+import { CircuitOpenError, FeishuCircuitBreaker } from "./circuit-breaker.js";
+import { DeliveryError, sendToFeishu } from "./feishu.js";
 import { parseGrafanaWebhook, verifyGrafanaSignature } from "./grafana.js";
 import { parseGenericAlert, verifyGenericSignature } from "./generic.js";
 import {
@@ -21,7 +22,7 @@ import {
 import { parseServerSslAlert, verifyServerSslSignature } from "./server-ssl.js";
 import { parseSentryWebhook, verifySentrySignature } from "./sentry.js";
 import { RequestError, verifyBearerToken } from "./signature.js";
-import type { GatewayConfig } from "./types.js";
+import type { AlertMessage, FeishuTarget, GatewayConfig } from "./types.js";
 import { SERVICE_VERSION } from "./version.js";
 
 const MAX_BODY_BYTES = 64 * 1024;
@@ -111,6 +112,10 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
   const rateLimiter = dependencies.rateLimiter
     ?? new TokenBucketRateLimiter(config.rateLimitRequestsPerMinute, config.rateLimitMaxSources);
   const metrics = dependencies.metrics ?? new GatewayMetrics(nowSeconds());
+  const circuitBreaker = new FeishuCircuitBreaker(
+    config.feishuCircuitFailureThreshold,
+    config.feishuCircuitCooldownSeconds,
+  );
   const isReady = dependencies.isReady ?? (() => true);
   const testDeliveryAttempts = new Map<string, number>();
 
@@ -163,6 +168,32 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
     if (!result.allowed) throw new RateLimitError(result.retryAfterSeconds ?? 1);
   };
 
+  const deliverToFeishu = async (
+    routeId: string,
+    alert: AlertMessage,
+    now: number,
+    target?: FeishuTarget,
+  ): Promise<void> => {
+    try {
+      await circuitBreaker.execute(routeId, now, async () => {
+        const startedAt = Date.now();
+        try {
+          await sendToFeishu(alert, config, fetchImpl, now, target);
+          metrics.recordFeishuRequest("success", Date.now() - startedAt);
+        } catch (error) {
+          metrics.recordFeishuRequest(
+            error instanceof DeliveryError ? error.kind : "network_error",
+            Date.now() - startedAt,
+          );
+          throw error;
+        }
+      });
+    } catch (error) {
+      if (error instanceof CircuitOpenError) metrics.recordCircuitRejection();
+      throw error;
+    }
+  };
+
   return createServer(async (request, response) => {
     const requestId = randomUUID();
     const requestUrl = new URL(request.url ?? "/", "http://localhost");
@@ -187,6 +218,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         metricsApi: config.metricsApiToken ? "enabled" : "disabled",
         testDeliveryApi: config.testApiToken ? "enabled" : "disabled",
         rateLimit: config.rateLimitRequestsPerMinute > 0 ? "enabled" : "disabled",
+        feishuCircuitBreaker: config.feishuCircuitFailureThreshold > 0 ? "enabled" : "disabled",
         sourceRoutes: config.genericSources.size,
         feishuRoutes: config.feishuRoutes.size + 1,
       });
@@ -207,7 +239,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         text(
           response,
           200,
-          metrics.render(now, rateLimiter.activeSources(now)),
+          metrics.render(now, rateLimiter.activeSources(now), circuitBreaker.openRoutes(now)),
           "text/plain; version=0.0.4; charset=utf-8",
         );
       } catch (error) {
@@ -269,17 +301,27 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         }
         testDeliveryAttempts.set(routeId, now);
         await trackDelivery(requestId, "admin-test", "test", identity, now, async () => {
-          await sendToFeishu({
+          await deliverToFeishu(routeId, {
             source: "admin-test",
             severity: "info",
             title: "飞书机器人测试",
             body: `server-reminder-feishu v${SERVICE_VERSION} 测试投递成功。\n此消息由受保护的管理接口触发。`,
             ts: now,
-          }, config, fetchImpl, now, target);
+          }, now, target);
           return "delivered";
         });
         json(response, 200, { ok: true, requestId }, requestId);
       } catch (error) {
+        if (error instanceof CircuitOpenError) {
+          json(
+            response,
+            error.status,
+            { error: "feishu_circuit_open", requestId },
+            requestId,
+            { "Retry-After": String(error.retryAfterSeconds) },
+          );
+          return;
+        }
         if (error instanceof RequestError) {
           json(response, error.status, { error: error.message, requestId }, requestId);
           return;
@@ -329,7 +371,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         const input = parseServerSslAlert(rawBody, signedTimestamp);
         await trackDelivery(requestId, "server-ssl", "server-ssl", rawBody, now, async () => {
           enforceRateLimit("server-ssl", now);
-          await sendToFeishu({ ...input, source: "server-ssl", severity: "critical" }, config, fetchImpl, now);
+          await deliverToFeishu("default", { ...input, source: "server-ssl", severity: "critical" }, now);
           return "delivered";
         });
         json(response, 200, { ok: true, requestId }, requestId);
@@ -351,7 +393,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
             now,
             async () => {
               enforceRateLimit(alert.source, now);
-              await sendToFeishu(alert, config, fetchImpl, now, target);
+              await deliverToFeishu(sourceConfig.route, alert, now, target);
             },
             config.alertmanagerDedupSeconds,
           ),
@@ -381,7 +423,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
             now,
             async () => {
               enforceRateLimit(alert.source, now);
-              await sendToFeishu(alert, config, fetchImpl, now, target);
+              await deliverToFeishu(sourceConfig.route, alert, now, target);
             },
             config.grafanaDedupSeconds,
           ),
@@ -409,7 +451,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
             now,
             async () => {
               enforceRateLimit(alert.source, now);
-              await sendToFeishu(alert, config, fetchImpl, now, target);
+              await deliverToFeishu(sourceConfig.route, alert, now, target);
             },
             config.sentryDedupSeconds,
           ),
@@ -447,12 +489,22 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
           now,
           async () => {
             enforceRateLimit(alert.source, now);
-            await sendToFeishu(alert, config, fetchImpl, now, target);
+            await deliverToFeishu(routeId, alert, now, target);
           },
         ),
       );
       json(response, 200, { ok: true, duplicate: outcome === "duplicate", requestId }, requestId);
     } catch (error) {
+      if (error instanceof CircuitOpenError) {
+        json(
+          response,
+          error.status,
+          { error: "feishu_circuit_open", requestId },
+          requestId,
+          { "Retry-After": String(error.retryAfterSeconds) },
+        );
+        return;
+      }
       if (error instanceof RateLimitError) {
         json(
           response,

@@ -187,5 +187,7 @@ export function loadConfig(): GatewayConfig {
     feishuRoutes,
     genericSources,
     feishuTimeoutMs: integer("FEISHU_TIMEOUT_MS", 10_000, 100, 60_000),
+    feishuCircuitFailureThreshold: nonNegativeInteger("FEISHU_CIRCUIT_FAILURE_THRESHOLD", 5, 100),
+    feishuCircuitCooldownSeconds: integer("FEISHU_CIRCUIT_COOLDOWN_SECONDS", 60, 5, 3_600),
   };
 }

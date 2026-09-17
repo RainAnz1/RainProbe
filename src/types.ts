@@ -28,6 +28,8 @@ export interface GatewayConfig {
   feishuRoutes: Map<string, FeishuTarget>;
   genericSources: Map<string, GenericSourceConfig>;
   feishuTimeoutMs: number;
+  feishuCircuitFailureThreshold: number;
+  feishuCircuitCooldownSeconds: number;
 }
 
 export interface FeishuTarget {

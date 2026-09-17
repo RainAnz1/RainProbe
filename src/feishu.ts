@@ -1,7 +1,24 @@
 import { createHmac } from "node:crypto";
 import type { AlertMessage, FeishuResponse, FeishuTarget, GatewayConfig } from "./types.js";
 
-export class DeliveryError extends Error {}
+export const FEISHU_REQUEST_OUTCOMES = [
+  "success",
+  "timeout",
+  "network_error",
+  "http_error",
+  "invalid_response",
+  "business_error",
+] as const;
+export type FeishuRequestOutcome = (typeof FEISHU_REQUEST_OUTCOMES)[number];
+
+export class DeliveryError extends Error {
+  constructor(
+    public readonly kind: Exclude<FeishuRequestOutcome, "success">,
+    message: string,
+  ) {
+    super(message);
+  }
+}
 
 const CARD_TEMPLATES = {
   info: "blue",
@@ -81,17 +98,17 @@ export async function sendToFeishu(
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
     if (error instanceof Error && error.name === "TimeoutError") {
-      throw new DeliveryError("飞书请求超时");
+      throw new DeliveryError("timeout", "飞书请求超时");
     }
-    throw new DeliveryError(`飞书网络错误: ${redact(message)}`);
+    throw new DeliveryError("network_error", `飞书网络错误: ${redact(message)}`);
   }
 
-  if (!response.ok) throw new DeliveryError(`飞书 HTTP ${response.status}`);
+  if (!response.ok) throw new DeliveryError("http_error", `飞书 HTTP ${response.status}`);
   let result: FeishuResponse;
   try {
     result = (await response.json()) as FeishuResponse;
   } catch {
-    throw new DeliveryError("飞书响应不是合法 JSON");
+    throw new DeliveryError("invalid_response", "飞书响应不是合法 JSON");
   }
 
   const code = typeof result.code === "number" ? result.code : result.StatusCode;
@@ -101,6 +118,6 @@ export async function sendToFeishu(
       : typeof result.StatusMessage === "string"
         ? result.StatusMessage
         : "未知业务错误";
-    throw new DeliveryError(`飞书业务错误 ${code ?? "unknown"}: ${redact(message)}`);
+    throw new DeliveryError("business_error", `飞书业务错误 ${code ?? "unknown"}: ${redact(message)}`);
   }
 }

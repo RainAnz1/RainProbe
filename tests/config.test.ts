@@ -23,6 +23,8 @@ const CONFIG_NAMES = [
   "SHUTDOWN_GRACE_MS",
   "TEST_API_TOKEN",
   "TEST_DELIVERY_COOLDOWN_SECONDS",
+  "FEISHU_CIRCUIT_FAILURE_THRESHOLD",
+  "FEISHU_CIRCUIT_COOLDOWN_SECONDS",
 ] as const;
 
 function configure(t: TestContext, values: Partial<Record<(typeof CONFIG_NAMES)[number], string>>): void {
@@ -171,4 +173,20 @@ test("解析测试投递令牌和冷却时间并拒绝过短令牌", (t) => {
 
   process.env.TEST_API_TOKEN = "too-short";
   assert.throws(() => loadConfig(), /TEST_API_TOKEN 至少需要 32 字节/);
+});
+
+test("解析飞书熔断阈值和冷却时间", (t) => {
+  configure(t, {
+    FEISHU_CIRCUIT_FAILURE_THRESHOLD: "3",
+    FEISHU_CIRCUIT_COOLDOWN_SECONDS: "120",
+  });
+  const config = loadConfig();
+  assert.equal(config.feishuCircuitFailureThreshold, 3);
+  assert.equal(config.feishuCircuitCooldownSeconds, 120);
+
+  process.env.FEISHU_CIRCUIT_FAILURE_THRESHOLD = "-1";
+  assert.throws(() => loadConfig(), /FEISHU_CIRCUIT_FAILURE_THRESHOLD/);
+  process.env.FEISHU_CIRCUIT_FAILURE_THRESHOLD = "0";
+  process.env.FEISHU_CIRCUIT_COOLDOWN_SECONDS = "4";
+  assert.throws(() => loadConfig(), /FEISHU_CIRCUIT_COOLDOWN_SECONDS/);
 });

@@ -46,6 +46,8 @@ function config(overrides: Partial<GatewayConfig> = {}): GatewayConfig {
     feishuRoutes: new Map(),
     genericSources: new Map(),
     feishuTimeoutMs: 10_000,
+    feishuCircuitFailureThreshold: 5,
+    feishuCircuitCooldownSeconds: 60,
     ...overrides,
   };
 }
@@ -98,10 +100,11 @@ async function startGateway(
   overrides: Partial<GatewayConfig> = {},
   deliveryHistoryStore?: DeliveryHistoryStore,
   isReady?: () => boolean,
+  nowSeconds: () => number = () => NOW,
 ): Promise<string> {
   const server = createGatewayServer(config(overrides), {
     fetchImpl,
-    nowSeconds: () => NOW,
+    nowSeconds,
     ...(deliveryHistoryStore ? { deliveryHistoryStore } : {}),
     ...(isReady ? { isReady } : {}),
   });
@@ -812,7 +815,7 @@ test("测试投递使用固定消息、命名路由和独立冷却时间", async
   assert.match(destination, /test-ops$/);
   const cardJson = JSON.stringify(forwardedBody?.card);
   assert.match(cardJson, /飞书机器人测试/);
-  assert.match(cardJson, /v1\.2\.0/);
+  assert.match(cardJson, /v1\.3\.0/);
   assert.doesNotMatch(cardJson, /任意消息注入/);
 
   const history = await fetch(`${baseUrl}/api/v1/admin/deliveries?source=admin-test`, {
@@ -849,7 +852,60 @@ test("指标接口默认关闭并使用独立 Bearer Token", async (t) => {
   const body = await response.text();
   assert.match(body, /server_reminder_feishu_uptime_seconds 0/);
   assert.match(body, /adapter="server-ssl",outcome="delivered"} 0/);
+  assert.match(body, /feishu_requests_total\{outcome="success"} 0/);
+  assert.match(body, /feishu_request_duration_seconds_count 0/);
+  assert.match(body, /circuit_rejections_total 0/);
+  assert.match(body, /circuit_open_routes 0/);
   assert.doesNotMatch(body, /token|webhook|source=/i);
+});
+
+test("飞书连续失败会按路由熔断并在冷却后探测恢复", async (t) => {
+  let now = NOW;
+  let calls = 0;
+  const feishuFetch: typeof fetch = async () => {
+    calls += 1;
+    return new Response(JSON.stringify(calls <= 2 ? { code: 19001, msg: "failed" } : { code: 0 }), {
+      headers: { "Content-Type": "application/json" },
+    });
+  };
+  const baseUrl = await startGateway(t, feishuFetch, {
+    metricsApiToken: METRICS_TOKEN,
+    feishuCircuitFailureThreshold: 2,
+    feishuCircuitCooldownSeconds: 30,
+  }, undefined, undefined, () => now);
+  const send = (suffix: string) => {
+    const rawBody = JSON.stringify({ title: `熔断测试 ${suffix}`, body: "告警正文", ts: now });
+    return fetch(`${baseUrl}/api/v1/alerts/server-ssl`, {
+      method: "POST",
+      headers: signedHeaders(rawBody, now),
+      body: rawBody,
+    });
+  };
+
+  assert.equal((await send("one")).status, 502);
+  assert.equal((await send("two")).status, 502);
+  const rejected = await send("three");
+  assert.equal(rejected.status, 502);
+  assert.equal(rejected.headers.get("retry-after"), "30");
+  assert.equal((await rejected.json() as { error: string }).error, "feishu_circuit_open");
+  assert.equal(calls, 2);
+
+  let metrics = await (await fetch(`${baseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${METRICS_TOKEN}` },
+  })).text();
+  assert.match(metrics, /feishu_requests_total\{outcome="business_error"} 2/);
+  assert.match(metrics, /feishu_request_duration_seconds_count 2/);
+  assert.match(metrics, /circuit_rejections_total 1/);
+  assert.match(metrics, /circuit_open_routes 1/);
+
+  now += 30;
+  assert.equal((await send("probe")).status, 200);
+  assert.equal(calls, 3);
+  metrics = await (await fetch(`${baseUrl}/metrics`, {
+    headers: { Authorization: `Bearer ${METRICS_TOKEN}` },
+  })).text();
+  assert.match(metrics, /feishu_requests_total\{outcome="success"} 1/);
+  assert.match(metrics, /circuit_open_routes 0/);
 });
 
 test("按来源限流实际投递但不拦截幂等重复请求", async (t) => {
@@ -1048,8 +1104,8 @@ test("健康检查无需告警签名", async (t) => {
   ]);
   assert.equal(live.status, 200);
   assert.equal(ready.status, 200);
-  assert.equal((await live.json() as { version: string }).version, "1.2.0");
-  assert.equal((await ready.json() as { version: string }).version, "1.2.0");
+  assert.equal((await live.json() as { version: string }).version, "1.3.0");
+  assert.equal((await ready.json() as { version: string }).version, "1.3.0");
 });
 
 test("draining 阶段 readiness 和新告警返回可重试的 503", async (t) => {
