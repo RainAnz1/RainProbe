@@ -6,7 +6,9 @@ export interface GatewayConfig {
   shutdownDrainMs: number;
   shutdownGraceMs: number;
   serverSslWebhookSecret: string;
+  serverSslWebhookPreviousSecret?: string;
   genericWebhookSecret?: string;
+  genericWebhookPreviousSecret?: string;
   webhookMaxClockSkewSeconds: number;
   idempotencyTtlSeconds: number;
   idempotencyMaxEntries: number;
@@ -35,6 +37,7 @@ export interface FeishuTarget {
 
 export interface GenericSourceConfig {
   secret: string;
+  previousSecret?: string;
   route: string;
 }
 

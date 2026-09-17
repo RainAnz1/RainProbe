@@ -327,8 +327,9 @@ test("未配置通用密钥时通用接口不可见", async (t) => {
   assert.equal(response.status, 404);
 });
 
-test("来源专用入口使用独立密钥并路由到指定飞书机器人", async (t) => {
+test("来源专用入口接受上一把独立密钥并路由到指定飞书机器人", async (t) => {
   const sourceSecret = "node-agent-source-secret-at-least-32-bytes";
+  const previousSourceSecret = "node-agent-previous-secret-at-least-32-bytes";
   const routeSecret = "ops-feishu-signing-secret";
   let destination = "";
   let forwardedBody: Record<string, unknown> | undefined;
@@ -344,7 +345,7 @@ test("来源专用入口使用独立密钥并路由到指定飞书机器人", as
       ["ops", { webhookUrl: "https://open.feishu.cn/open-apis/bot/v2/hook/ops-token", secret: routeSecret }],
     ]),
     genericSources: new Map([
-      ["node-agent", { secret: sourceSecret, route: "ops" }],
+      ["node-agent", { secret: sourceSecret, previousSecret: previousSourceSecret, route: "ops" }],
     ]),
   });
   const rawBody = JSON.stringify({
@@ -358,7 +359,7 @@ test("来源专用入口使用独立密钥并路由到指定飞书机器人", as
 
   const response = await fetch(`${baseUrl}/api/v1/alerts/node-agent`, {
     method: "POST",
-    headers: genericSignedHeaders(rawBody, NOW, sourceSecret),
+    headers: genericSignedHeaders(rawBody, NOW, previousSourceSecret),
     body: rawBody,
   });
 
@@ -811,7 +812,7 @@ test("测试投递使用固定消息、命名路由和独立冷却时间", async
   assert.match(destination, /test-ops$/);
   const cardJson = JSON.stringify(forwardedBody?.card);
   assert.match(cardJson, /飞书机器人测试/);
-  assert.match(cardJson, /v1\.1\.0/);
+  assert.match(cardJson, /v1\.2\.0/);
   assert.doesNotMatch(cardJson, /任意消息注入/);
 
   const history = await fetch(`${baseUrl}/api/v1/admin/deliveries?source=admin-test`, {
@@ -1047,8 +1048,8 @@ test("健康检查无需告警签名", async (t) => {
   ]);
   assert.equal(live.status, 200);
   assert.equal(ready.status, 200);
-  assert.equal((await live.json() as { version: string }).version, "1.1.0");
-  assert.equal((await ready.json() as { version: string }).version, "1.1.0");
+  assert.equal((await live.json() as { version: string }).version, "1.2.0");
+  assert.equal((await ready.json() as { version: string }).version, "1.2.0");
 });
 
 test("draining 阶段 readiness 和新告警返回可重试的 503", async (t) => {

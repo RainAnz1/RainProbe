@@ -3,7 +3,7 @@
 一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
 及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
 
-当前稳定版本为 `v1.1.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
+当前稳定版本为 `v1.2.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
 兼容政策见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
 
 ## 为什么单独部署
@@ -24,6 +24,7 @@ server-ssl ──签名 Webhook──> server-reminder-feishu ──消息卡片
 - 飞书失败时返回 502，由 `server-ssl` 现有退避机制继续重试。
 - 通用入口使用 `source + id` 做成功投递幂等，同一事件重复请求不会重复通知。
 - 可为不同告警来源配置独立入口密钥，并将其路由到不同飞书群。
+- 支持 server-ssl、通用入口和来源专用适配器不中断服务地轮换验签密钥。
 - 可选的管理接口提供脱敏投递历史，便于排查成功、重复和失败请求。
 - 可选的来源令牌桶限流阻止通知风暴，并提供受保护的 Prometheus 指标。
 - 原生接收 Grafana Alerting Webhook，将仪表盘、面板和静默地址加入飞书告警卡片。
@@ -199,11 +200,24 @@ POST /api/v1/alerts/node-agent
 
 ```env
 FEISHU_ROUTES_JSON={"ops":{"webhookUrl":"https://open.feishu.cn/open-apis/bot/v2/hook/<ops-token>","secret":"<ops-feishu-secret>"},"dev":{"webhookUrl":"https://open.feishu.cn/open-apis/bot/v2/hook/<dev-token>"}}
-GENERIC_SOURCES_JSON={"node-agent":{"secret":"<至少32字节的来源密钥>","route":"ops"},"sentry":{"secret":"<另一个至少32字节的密钥>","route":"dev"}}
+GENERIC_SOURCES_JSON={"node-agent":{"secret":"<至少32字节的新密钥>","previousSecret":"<轮换期间的旧密钥>","route":"ops"},"sentry":{"secret":"<另一个至少32字节的密钥>","route":"dev"}}
 ```
 
 `route` 留空或写为 `default` 时使用 `FEISHU_WEBHOOK_URL`。命名路由引用
 `FEISHU_ROUTES_JSON` 中的机器人。健康接口只返回路由和来源数量，不返回名称、地址或密钥。
+
+### Webhook 密钥平滑轮换
+
+每个入口最多接受当前密钥和一把临时旧密钥，二者都必须至少 32 字节且不能相同。轮换时：
+
+1. 在网关中把新密钥设为当前密钥、旧密钥设为 previous，并重启网关。
+2. 将 `server-ssl`、Alertmanager、Grafana、Sentry 或其他来源切换到新密钥。
+3. 验证新密钥投递成功后，从网关删除 previous 并再次重启。
+
+`server-ssl` 使用 `SERVER_SSL_WEBHOOK_SECRET_PREVIOUS`，根通用入口使用
+`GENERIC_WEBHOOK_SECRET_PREVIOUS`，来源专用入口及 Alertmanager、Grafana、Sentry 使用
+`GENERIC_SOURCES_JSON` 中的 `previousSecret`。上一把密钥不能单独启用入口；网关不会通过健康接口、
+日志、错误响应或数据库公开当前或旧密钥。管理接口令牌不在该轮换机制范围内。
 
 ### `POST /api/v1/adapters/alertmanager/:source`
 
@@ -338,9 +352,11 @@ ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 | `SHUTDOWN_DRAIN_MS` | `1000` | 终止信号后用于反向代理摘流的等待时间，0-60000 毫秒 |
 | `SHUTDOWN_GRACE_MS` | `10000` | 在途请求完成的总关闭期限，1000-120000 毫秒且必须大于摘流时间 |
 | `SERVER_SSL_WEBHOOK_SECRET` | 无 | 必填，共享 HMAC 密钥，至少 32 字节 |
+| `SERVER_SSL_WEBHOOK_SECRET_PREVIOUS` | 空 | 可选，轮换期间临时接受的上一把 server-ssl 密钥，至少 32 字节 |
 | `GENERIC_WEBHOOK_SECRET` | 空 | 可选，通用告警入口的独立 HMAC 密钥，至少 32 字节 |
+| `GENERIC_WEBHOOK_SECRET_PREVIOUS` | 空 | 可选，通用入口上一把密钥，必须与当前通用密钥同时配置 |
 | `FEISHU_ROUTES_JSON` | 空 | 可选，命名飞书机器人路由的单行 JSON |
-| `GENERIC_SOURCES_JSON` | 空 | 可选，来源独立密钥及目标路由的单行 JSON |
+| `GENERIC_SOURCES_JSON` | 空 | 可选，来源当前密钥、临时 `previousSecret` 及目标路由的单行 JSON |
 | `WEBHOOK_MAX_CLOCK_SKEW_SECONDS` | `300` | 最大允许时间偏差 |
 | `IDEMPOTENCY_TTL_SECONDS` | `86400` | 通用告警成功投递的持久化幂等时间 |
 | `IDEMPOTENCY_MAX_ENTRIES` | `10000` | 幂等缓存最大记录数 |

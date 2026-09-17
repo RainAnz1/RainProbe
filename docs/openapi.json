@@ -2,8 +2,8 @@
   "openapi": "3.1.0",
   "info": {
     "title": "server-reminder-feishu API",
-    "version": "1.1.0",
-    "description": "Signed alert gateway that delivers Feishu bot cards. Webhook signatures must be calculated from the exact raw request body."
+    "version": "1.2.0",
+    "description": "Signed alert gateway that delivers Feishu bot cards. Webhook signatures must be calculated from the exact raw request body. Deployments may accept one temporary previous signing secret during rotation without changing the wire contract."
   },
   "servers": [
     { "url": "/" }
@@ -382,7 +382,7 @@
         "required": ["status", "version"],
         "properties": {
           "status": { "const": "ok" },
-          "version": { "const": "1.1.0" }
+          "version": { "const": "1.2.0" }
         }
       },
       "Readiness": {
@@ -390,7 +390,7 @@
         "required": ["status", "version", "feishu", "sourceRoutes", "feishuRoutes"],
         "properties": {
           "status": { "const": "ready" },
-          "version": { "const": "1.1.0" },
+          "version": { "const": "1.2.0" },
           "feishu": { "const": "configured" },
           "genericEndpoint": { "type": "string", "enum": ["enabled", "disabled"] },
           "alertmanagerAdapter": { "type": "string", "enum": ["enabled", "disabled"] },

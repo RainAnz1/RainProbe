@@ -4,7 +4,9 @@ import { loadConfig } from "../src/config.js";
 
 const CONFIG_NAMES = [
   "SERVER_SSL_WEBHOOK_SECRET",
+  "SERVER_SSL_WEBHOOK_SECRET_PREVIOUS",
   "GENERIC_WEBHOOK_SECRET",
+  "GENERIC_WEBHOOK_SECRET_PREVIOUS",
   "FEISHU_WEBHOOK_URL",
   "FEISHU_SECRET",
   "FEISHU_ROUTES_JSON",
@@ -50,6 +52,7 @@ test("解析来源独立密钥和命名飞书路由", (t) => {
     GENERIC_SOURCES_JSON: JSON.stringify({
       "node-agent": {
         secret: "node-agent-source-secret-at-least-32-bytes",
+        previousSecret: "node-agent-previous-secret-at-least-32-bytes",
         route: "ops",
       },
     }),
@@ -59,8 +62,39 @@ test("解析来源独立密钥和命名飞书路由", (t) => {
   assert.equal(config.feishuRoutes.get("ops")?.secret, "ops-signing-secret");
   assert.deepEqual(config.genericSources.get("node-agent"), {
     secret: "node-agent-source-secret-at-least-32-bytes",
+    previousSecret: "node-agent-previous-secret-at-least-32-bytes",
     route: "ops",
   });
+
+  process.env.GENERIC_SOURCES_JSON = JSON.stringify({
+    "node-agent": {
+      secret: "node-agent-source-secret-at-least-32-bytes",
+      previousSecret: "node-agent-source-secret-at-least-32-bytes",
+      route: "ops",
+    },
+  });
+  assert.throws(() => loadConfig(), /不能与当前密钥相同/);
+});
+
+test("解析顶层轮换密钥并拒绝无效过渡配置", (t) => {
+  configure(t, {
+    SERVER_SSL_WEBHOOK_SECRET_PREVIOUS: "server-ssl-previous-secret-at-least-32-bytes",
+    GENERIC_WEBHOOK_SECRET: "generic-current-secret-at-least-32-bytes",
+    GENERIC_WEBHOOK_SECRET_PREVIOUS: "generic-previous-secret-at-least-32-bytes",
+  });
+  const config = loadConfig();
+  assert.equal(config.serverSslWebhookPreviousSecret, "server-ssl-previous-secret-at-least-32-bytes");
+  assert.equal(config.genericWebhookPreviousSecret, "generic-previous-secret-at-least-32-bytes");
+
+  process.env.SERVER_SSL_WEBHOOK_SECRET_PREVIOUS = "too-short";
+  assert.throws(() => loadConfig(), /至少需要 32 字节/);
+
+  process.env.SERVER_SSL_WEBHOOK_SECRET_PREVIOUS = process.env.SERVER_SSL_WEBHOOK_SECRET;
+  assert.throws(() => loadConfig(), /不能与当前密钥相同/);
+
+  delete process.env.SERVER_SSL_WEBHOOK_SECRET_PREVIOUS;
+  delete process.env.GENERIC_WEBHOOK_SECRET;
+  assert.throws(() => loadConfig(), /需要同时配置 GENERIC_WEBHOOK_SECRET/);
 });
 
 test("拒绝来源引用不存在的飞书路由", (t) => {

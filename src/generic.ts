@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { RequestError, verifyHmacSignature } from "./signature.js";
+import { RequestError, verifyHmacSignature, type SecretCandidates } from "./signature.js";
 import { ALERT_SEVERITIES, type GenericAlert } from "./types.js";
 
 const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
@@ -7,7 +7,7 @@ const SAFE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 export function verifyGenericSignature(
   rawBody: string,
   headers: IncomingHttpHeaders,
-  secret: string,
+  secret: SecretCandidates,
   maxClockSkewSeconds: number,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): number {
@@ -59,4 +59,3 @@ export function parseGenericAlert(rawBody: string, signedTimestamp: number): Gen
     ts: input.ts,
   };
 }
-

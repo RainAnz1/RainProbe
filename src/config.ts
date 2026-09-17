@@ -56,6 +56,16 @@ function validateConfigId(name: string, id: string): void {
   }
 }
 
+function validatePreviousSecret(name: string, value: unknown, current: string): string | undefined {
+  if (value === undefined) return undefined;
+  if (typeof value !== "string" || Buffer.byteLength(value.trim(), "utf8") < 32) {
+    throw new Error(`${name} 至少需要 32 字节`);
+  }
+  const previous = value.trim();
+  if (previous === current) throw new Error(`${name} 不能与当前密钥相同`);
+  return previous;
+}
+
 function parseFeishuRoutes(): Map<string, FeishuTarget> {
   const routes = new Map<string, FeishuTarget>();
   for (const [id, rawValue] of Object.entries(parseJsonObject("FEISHU_ROUTES_JSON"))) {
@@ -94,11 +104,13 @@ function parseGenericSources(routes: Map<string, FeishuTarget>): Map<string, Gen
     if (typeof value.secret !== "string" || Buffer.byteLength(value.secret.trim(), "utf8") < 32) {
       throw new Error(`通用来源 ${id} 的 secret 至少需要 32 字节`);
     }
+    const secret = value.secret.trim();
+    const previousSecret = validatePreviousSecret(`通用来源 ${id} 的 previousSecret`, value.previousSecret, secret);
     const route = value.route === undefined ? "default" : value.route;
     if (typeof route !== "string" || (route !== "default" && !routes.has(route))) {
       throw new Error(`通用来源 ${id} 引用了不存在的飞书路由`);
     }
-    sources.set(id, { secret: value.secret.trim(), route });
+    sources.set(id, { secret, ...(previousSecret ? { previousSecret } : {}), route });
   }
   return sources;
 }
@@ -108,11 +120,23 @@ export function loadConfig(): GatewayConfig {
   if (Buffer.byteLength(serverSslWebhookSecret, "utf8") < 32) {
     throw new Error("SERVER_SSL_WEBHOOK_SECRET 至少需要 32 字节");
   }
+  const serverSslWebhookPreviousSecret = validatePreviousSecret(
+    "SERVER_SSL_WEBHOOK_SECRET_PREVIOUS",
+    process.env.SERVER_SSL_WEBHOOK_SECRET_PREVIOUS?.trim() || undefined,
+    serverSslWebhookSecret,
+  );
 
   const genericWebhookSecret = process.env.GENERIC_WEBHOOK_SECRET?.trim();
   if (genericWebhookSecret && Buffer.byteLength(genericWebhookSecret, "utf8") < 32) {
     throw new Error("GENERIC_WEBHOOK_SECRET 至少需要 32 字节");
   }
+  const genericPreviousRaw = process.env.GENERIC_WEBHOOK_SECRET_PREVIOUS?.trim() || undefined;
+  if (genericPreviousRaw && !genericWebhookSecret) {
+    throw new Error("GENERIC_WEBHOOK_SECRET_PREVIOUS 需要同时配置 GENERIC_WEBHOOK_SECRET");
+  }
+  const genericWebhookPreviousSecret = genericWebhookSecret
+    ? validatePreviousSecret("GENERIC_WEBHOOK_SECRET_PREVIOUS", genericPreviousRaw, genericWebhookSecret)
+    : undefined;
   const feishuSecret = process.env.FEISHU_SECRET?.trim();
   const adminApiToken = process.env.ADMIN_API_TOKEN?.trim();
   if (adminApiToken && Buffer.byteLength(adminApiToken, "utf8") < 32) {
@@ -141,7 +165,9 @@ export function loadConfig(): GatewayConfig {
     shutdownDrainMs,
     shutdownGraceMs,
     serverSslWebhookSecret,
+    ...(serverSslWebhookPreviousSecret ? { serverSslWebhookPreviousSecret } : {}),
     ...(genericWebhookSecret ? { genericWebhookSecret } : {}),
+    ...(genericWebhookPreviousSecret ? { genericWebhookPreviousSecret } : {}),
     webhookMaxClockSkewSeconds: integer("WEBHOOK_MAX_CLOCK_SKEW_SECONDS", 300, 1, 3_600),
     idempotencyTtlSeconds: integer("IDEMPOTENCY_TTL_SECONDS", 86_400, 60, 604_800),
     idempotencyMaxEntries: integer("IDEMPOTENCY_MAX_ENTRIES", 10_000, 100, 100_000),

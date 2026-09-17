@@ -1,6 +1,6 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
-import { RequestError } from "./signature.js";
+import { matchesHmacSha256Hex, RequestError, type SecretCandidates } from "./signature.js";
 import type { AlertSeverity, GenericAlert } from "./types.js";
 
 type JsonObject = Record<string, unknown>;
@@ -48,13 +48,11 @@ function requiredHeader(headers: IncomingHttpHeaders, name: string): string {
 export function verifySentrySignature(
   rawBody: string,
   headers: IncomingHttpHeaders,
-  secret: string,
+  secret: SecretCandidates,
 ): SentryAlertResource {
   const signatureRaw = requiredHeader(headers, "sentry-hook-signature");
   if (!/^[0-9a-f]{64}$/i.test(signatureRaw)) throw new RequestError(401, "Sentry 签名格式无效");
-  const expected = createHmac("sha256", secret).update(rawBody).digest();
-  const supplied = Buffer.from(signatureRaw, "hex");
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+  if (!matchesHmacSha256Hex(signatureRaw, secret, rawBody)) {
     throw new RequestError(401, "Sentry 签名无效");
   }
 

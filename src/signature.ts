@@ -13,6 +13,29 @@ export class RequestError extends Error {
   }
 }
 
+export type SecretCandidates = string | readonly string[];
+
+function secrets(value: SecretCandidates): readonly string[] {
+  return typeof value === "string" ? [value] : value;
+}
+
+export function matchesHmacSha256Hex(
+  suppliedHex: string,
+  candidates: SecretCandidates,
+  signedContent: string,
+): boolean {
+  if (!HEX_64.test(suppliedHex)) return false;
+  const supplied = Buffer.from(suppliedHex, "hex");
+  let matched = false;
+  for (const secret of secrets(candidates)) {
+    const expected = createHmac("sha256", secret).update(signedContent).digest();
+    if (supplied.length === expected.length) {
+      matched = timingSafeEqual(supplied, expected) || matched;
+    }
+  }
+  return matched;
+}
+
 function singleHeader(headers: IncomingHttpHeaders, name: string): string {
   const value = headers[name];
   if (typeof value !== "string" || !value) {
@@ -31,7 +54,7 @@ interface SignatureOptions {
 export function verifyHmacSignature(
   rawBody: string,
   headers: IncomingHttpHeaders,
-  secret: string,
+  secret: SecretCandidates,
   options: SignatureOptions,
 ): number {
   const timestampRaw = singleHeader(headers, options.timestampHeader);
@@ -50,25 +73,26 @@ export function verifyHmacSignature(
   const suppliedHex = signatureRaw.slice(SIGNATURE_PREFIX.length);
   if (!HEX_64.test(suppliedHex)) throw new RequestError(401, "Webhook 签名格式无效");
 
-  const expectedHex = createHmac("sha256", secret)
-    .update(`${timestampRaw}.${rawBody}`)
-    .digest("hex");
-  const supplied = Buffer.from(suppliedHex, "hex");
-  const expected = Buffer.from(expectedHex, "hex");
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+  if (!matchesHmacSha256Hex(suppliedHex, secret, `${timestampRaw}.${rawBody}`)) {
     throw new RequestError(401, "Webhook 签名无效");
   }
   return timestamp;
 }
 
-export function verifyBearerToken(headers: IncomingHttpHeaders, secret: string): void {
+export function verifyBearerToken(headers: IncomingHttpHeaders, secret: SecretCandidates): void {
   const authorization = headers.authorization;
   if (typeof authorization !== "string" || !authorization.startsWith("Bearer ")) {
     throw new RequestError(401, "缺少或无效的 Bearer Token");
   }
   const supplied = Buffer.from(authorization.slice("Bearer ".length), "utf8");
-  const expected = Buffer.from(secret, "utf8");
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+  let matched = false;
+  for (const candidate of secrets(secret)) {
+    const expected = Buffer.from(candidate, "utf8");
+    if (supplied.length === expected.length) {
+      matched = timingSafeEqual(supplied, expected) || matched;
+    }
+  }
+  if (!matched) {
     throw new RequestError(401, "Bearer Token 无效");
   }
 }

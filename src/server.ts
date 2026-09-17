@@ -27,6 +27,10 @@ import { SERVICE_VERSION } from "./version.js";
 const MAX_BODY_BYTES = 64 * 1024;
 const SAFE_ROUTE_ID = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/;
 
+function rotatedSecrets(current: string, previous?: string): readonly string[] {
+  return previous ? [current, previous] : [current];
+}
+
 function parseTestDeliveryRoute(rawBody: string): string {
   let value: unknown;
   try {
@@ -318,7 +322,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         const signedTimestamp = verifyServerSslSignature(
           rawBody,
           request.headers,
-          config.serverSslWebhookSecret,
+          rotatedSecrets(config.serverSslWebhookSecret, config.serverSslWebhookPreviousSecret),
           config.webhookMaxClockSkewSeconds,
           now,
         );
@@ -333,7 +337,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       }
 
       if (isAlertmanager && sourceId && sourceConfig) {
-        verifyBearerToken(request.headers, sourceConfig.secret);
+        verifyBearerToken(request.headers, rotatedSecrets(sourceConfig.secret, sourceConfig.previousSecret));
         const alert = parseAlertmanagerWebhook(rawBody, sourceId, now);
         const target = sourceConfig.route === "default" ? undefined : config.feishuRoutes.get(sourceConfig.route);
         const outcome = await trackDelivery(
@@ -360,7 +364,7 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
         verifyGrafanaSignature(
           rawBody,
           request.headers,
-          sourceConfig.secret,
+          rotatedSecrets(sourceConfig.secret, sourceConfig.previousSecret),
           config.webhookMaxClockSkewSeconds,
           now,
         );
@@ -387,7 +391,11 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       }
 
       if (isSentry && sourceId && sourceConfig) {
-        const resource = verifySentrySignature(rawBody, request.headers, sourceConfig.secret);
+        const resource = verifySentrySignature(
+          rawBody,
+          request.headers,
+          rotatedSecrets(sourceConfig.secret, sourceConfig.previousSecret),
+        );
         const alert = parseSentryWebhook(rawBody, sourceId, resource, now);
         const target = sourceConfig.route === "default" ? undefined : config.feishuRoutes.get(sourceConfig.route);
         const outcome = await trackDelivery(
@@ -413,7 +421,12 @@ export function createGatewayServer(config: GatewayConfig, dependencies: Depende
       const signedTimestamp = verifyGenericSignature(
         rawBody,
         request.headers,
-        sourceConfig?.secret ?? config.genericWebhookSecret as string,
+        sourceConfig
+          ? rotatedSecrets(sourceConfig.secret, sourceConfig.previousSecret)
+          : rotatedSecrets(
+            config.genericWebhookSecret as string,
+            config.genericWebhookPreviousSecret,
+          ),
         config.webhookMaxClockSkewSeconds,
         now,
       );

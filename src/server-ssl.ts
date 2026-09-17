@@ -1,11 +1,11 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { RequestError, verifyHmacSignature } from "./signature.js";
+import { RequestError, verifyHmacSignature, type SecretCandidates } from "./signature.js";
 import type { ServerSslAlert } from "./types.js";
 
 export function verifyServerSslSignature(
   rawBody: string,
   headers: IncomingHttpHeaders,
-  secret: string,
+  secret: SecretCandidates,
   maxClockSkewSeconds: number,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): number {

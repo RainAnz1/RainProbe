@@ -1,6 +1,6 @@
-import { createHash, createHmac, timingSafeEqual } from "node:crypto";
+import { createHash } from "node:crypto";
 import type { IncomingHttpHeaders } from "node:http";
-import { RequestError } from "./signature.js";
+import { matchesHmacSha256Hex, RequestError, type SecretCandidates } from "./signature.js";
 import type { AlertSeverity, GenericAlert } from "./types.js";
 
 type JsonObject = Record<string, unknown>;
@@ -67,7 +67,7 @@ function requiredHeader(headers: IncomingHttpHeaders, name: string): string {
 export function verifyGrafanaSignature(
   rawBody: string,
   headers: IncomingHttpHeaders,
-  secret: string,
+  secret: SecretCandidates,
   maxClockSkewSeconds: number,
   nowSeconds = Math.floor(Date.now() / 1000),
 ): number {
@@ -80,11 +80,7 @@ export function verifyGrafanaSignature(
   }
   if (!/^[0-9a-f]{64}$/i.test(signatureRaw)) throw new RequestError(401, "Grafana 签名格式无效");
 
-  const expected = createHmac("sha256", secret)
-    .update(`${timestampRaw}:${rawBody}`)
-    .digest();
-  const supplied = Buffer.from(signatureRaw, "hex");
-  if (supplied.length !== expected.length || !timingSafeEqual(supplied, expected)) {
+  if (!matchesHmacSha256Hex(signatureRaw, secret, `${timestampRaw}:${rawBody}`)) {
     throw new RequestError(401, "Grafana 签名无效");
   }
   return timestamp;
