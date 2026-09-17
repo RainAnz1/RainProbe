@@ -48,6 +48,9 @@ export interface NotificationPayload {
   target: NotificationTargetPayload | null;
   node: NotificationNodePayload | null;
   incidentId: number | null;
+  /** 主机告警的关联 id。主机告警不挂在 incidents 表上，incidentId 恒为 null，
+   *  接收端要合并 open/resolved 卡片只能靠这个字段。 */
+  hostAlertId: number | null;
   source: { app: string; version: string };
 }
 
@@ -132,6 +135,7 @@ export async function buildNotificationPayload(
     target: await targetPayload(event.target),
     node: event.node ? { id: event.node.id, name: event.node.name, region: event.node.region } : null,
     incidentId: event.incidentId ?? null,
+    hostAlertId: event.hostAlertId ?? null,
     source: {
       app: "server-ssl",
       version: process.env.APP_VERSION?.trim() || packageInfo.version,

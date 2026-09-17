@@ -15,7 +15,9 @@ server-ssl 内置的 Telegram / 邮件 / Webhook / 飞书四个发送渠道仍�
 | **拉取**（Pull） | 机器人定时 GET | 机器人在内网、无公网入口，或希望自己控制消费节奏 |
 
 两种方式的载荷**完全一致**，由同一个构造函数产生。可以只用一种，也可以两种都开：
-两边都带同一个幂等键 `id`，接收端按 `id` 去重即可，不会重复推送到群里。
+两边都带同一个去重键 `id`，接收端按 `id` 去重即可，不会重复推送到群里。
+注意 `id` 是**带有效期的去重键**，不是永久唯一 id，去重时必须设 TTL，详见下面的
+[`id` 的去重语义](#id-的去重语义)。
 
 事件会先写入服务端的 `notification_outbox` 事件流，再进入推送渠道。因此**即使一个推送渠道都
 没配置，拉取方依旧能拿到完整事件**。事件流保留 90 天，由每小时的数据清理任务自动过期。
@@ -40,7 +42,31 @@ server-ssl 内置的 Telegram / 邮件 / Webhook / 飞书四个发送渠道仍�
     "port": 443,
     "tag": "生产"
   },
+  "node": null,
   "incidentId": 12,
+  "hostAlertId": null,
+  "source": { "app": "server-ssl", "version": "0.3.2" }
+}
+```
+
+`kind=host`（主机资源告警）的载荷形态不同：`target` 为 `null`，改由 `node` 承载上下文，
+关联 id 在 `hostAlertId` 而不是 `incidentId`：
+
+```json
+{
+  "version": 1,
+  "id": "host:disk:open:31",
+  "ts": 1700000000,
+  "kind": "host",
+  "action": "open",
+  "level": null,
+  "severity": "warning",
+  "title": "⚠️ 主机告警：磁盘使用率超限",
+  "body": "香港节点 磁盘使用率 93%，超过阈值 90%\n已持续 7 分钟",
+  "target": null,
+  "node": { "id": "hk-1", "name": "香港节点", "region": "HK" },
+  "incidentId": null,
+  "hostAlertId": 31,
   "source": { "app": "server-ssl", "version": "0.3.2" }
 }
 ```
@@ -48,17 +74,36 @@ server-ssl 内置的 Telegram / 邮件 / Webhook / 飞书四个发送渠道仍�
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | `version` | number | 载荷契约版本，当前为 `1`。接收端应拒绝或降级处理不认识的版本 |
-| `id` | string | **幂等键**，等于服务端的告警去重键（如 `down:open:12`、`ssl:6:d7`、`down:escalate:12:L2`）。同一 `id` 只应向群里推送一次 |
+| `id` | string | **去重键**，等于服务端的告警去重键（如 `down:open:12`、`ssl:6:d7`、`down:escalate:12:L2`）。**带有效期，不是永久唯一 id**，去重规则见下文 |
 | `ts` | number | 事件生成时间，Unix 秒 |
-| `kind` | string | `down` \| `ssl` \| `gfw` \| `test` |
+| `kind` | string | `down` \| `ssl` \| `gfw` \| `host` \| `test` |
 | `action` | string | `open` 新发生 \| `resolved` 已恢复 \| `escalate` 持续故障升级 \| `test` 管理员测试 |
 | `level` | number \| null | 升级等级（1 起）；非升级通知为 `null` |
 | `severity` | string | `critical` \| `warning` \| `info` \| `recovery`，可直接映射卡片颜色 |
 | `title` | string | 中文标题，可直接展示 |
 | `body` | string | 中文正文，可直接展示 |
-| `target` | object \| null | 目标上下文；测试通知为 `null` |
-| `incidentId` | number \| null | 关联事件 id，可用于拼接事件详情链接 |
+| `target` | object \| null | 监测目标上下文；`kind=host` 与测试通知为 `null` |
+| `node` | object \| null | 探测节点上下文 `{id, name, region}`；`kind=host` 必有值，其余当前恒为 `null` |
+| `incidentId` | number \| null | 关联事件 id，可用于拼接事件详情链接；`kind=host` 恒为 `null` |
+| `hostAlertId` | number \| null | 主机告警关联 id，只有 `kind=host` 有值 |
 | `source` | object | 发送方标识与版本 |
+
+### `id` 的去重语义
+
+`id` 的作用是**抑制重复轰炸**，不是给事件发永久身份证。它等于服务端的去重键，而去重键带一个
+有效窗口，窗口过后同一个 `id` 会**合法地再次出现**：
+
+| 事件 | `id` 形态 | 是否会重复出现 |
+|---|---|---|
+| `down` / `gfw` / `host` / 升级 | 含自增告警 id，如 `down:open:12` | 否，永久唯一 |
+| **SSL** | `ssl:<目标id>:<状态或档位>`，如 `ssl:6:d7` | **会**，去重窗口 10 天，证书一直没换就每 10 天再提醒一次 |
+
+所以接收端**不能把 `id` 永久落库去重**——那样证书过期提醒只会响一次，之后一直静默到过期。
+
+正确做法：按 `id` 去重，但**设 24 小时 TTL**（Redis `SET id 1 EX 86400 NX`）。24 小时足以覆盖
+推送失败重试的整条退避阶梯（最长 6 小时一次），又不会吞掉 10 天后的 SSL 再提醒。
+
+也不要改用 `id + ts` 去重：推送重试每次都会带新的 `ts`，同一条告警会被当成多条重复发到群里。
 
 ### 兼容性承诺
 
@@ -143,6 +188,9 @@ Authorization: Bearer <ALERT_BOT_PULL_TOKEN>
 - `since` 是**上一次返回的 `nextCursor`**（不含），由消费方自己持久化。初次接入用
   `?since=latest` 可以只取到当前游标、跳过全部历史事件，避免一上线就往群里刷一屏旧告警。
 - `limit` 默认 50，钳制在 1..200。返回条数等于 `limit` 时说明可能还有更多，应立即再拉一次。
+  少数情况下事件流里有载荷损坏的行会被跳过，返回条数小于 `limit` 但仍有后续事件；这不会丢数据，
+  因为 `nextCursor` 照常前进，下一轮轮询就会取到。**判断是否拉完请以 `nextCursor` 是否变化为准，
+  不要只看条数。**
 - 没有新事件时返回空数组，`nextCursor` 保持不变。
 - 建议轮询间隔 30~60 秒。
 
@@ -158,13 +206,16 @@ Authorization: Bearer <ALERT_BOT_PULL_TOKEN>
 
 ## 接收端实现建议
 
-1. **先去重再推送**：用 `id` 做幂等键落库或进 Redis，重复 `id` 直接丢弃。推送与拉取同时开启时
-   这一步是必需的。
+1. **先去重再推送**：用 `id` 做去重键落 Redis，**必须带 24 小时 TTL**，不能永久落库。
+   推送与拉取同时开启时这一步是必需的。理由见上面的 [`id` 的去重语义](#id-的去重语义)。
 2. **按 `severity` 映射样式**：`critical` 红、`warning` 橙、`recovery` 绿、`info` 灰。
-3. **按 `target.tag` 分流群聊**：标签是 server-ssl 侧的业务分组，适合作为路由键。
-4. **`action=resolved` 可考虑合并**：在同一 `incidentId` 的原消息上更新，而不是再发一条。
-5. **不要把载荷原样转发到公开频道**：`body` 和 `host` 含内部主机名与错误详情。
+3. **路由群聊**：优先用 `target.tag`（server-ssl 侧的业务分组）。但 `kind=host` 没有 `target`，
+   取不到时要回落到 `node.region` / `node.name`，否则主机告警会因为读不到 `target` 而渲染成空卡片。
+4. **`action=resolved` 可考虑合并**：在原消息上更新而不是再发一条。合并键按 `kind` 取：
+   `kind=host` 用 `hostAlertId`，其余用 `incidentId`。两个都为 `null` 时不要合并。
+5. **不要把载荷原样转发到公开频道**：`body`、`host` 与 `node.name` 含内部主机名与错误详情。
 6. **收到未知 `kind`/`action` 时降级展示 `title` + `body`**，不要报错丢弃——新类型会持续增加。
+   `host` 就是 v1 契约发布后新增的 `kind`，后续还会有。
 
 ## 排查
 

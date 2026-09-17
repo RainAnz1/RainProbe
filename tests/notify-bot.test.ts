@@ -349,4 +349,61 @@ describe("对外通知机器人对接", () => {
       clearAlertEnv();
     }
   });
+
+  // docs/integrations.md 是飞书机器人等接收端照着实现的契约。主机告警的载荷形态与
+  // 目标告警不同（target 为 null、上下文在 node、关联 id 在 hostAlertId），
+  // 这三点缺一个接收端就会渲染出空卡片或无法合并 resolved 消息。
+  test("主机告警载荷带 node 与 hostAlertId，且 target 为 null", async () => {
+    clearAlertEnv();
+    const beforeCursor = (await listNotifications(0, 500)).nextCursor;
+
+    await sendAlert({
+      title: "⚠️ 主机告警：磁盘使用率超限",
+      body: "香港节点 磁盘使用率 93%，超过阈值 90%",
+      dedupKey: `host:disk:open:${Date.now()}`,
+      dedupWindowSec: 3600,
+      event: {
+        kind: "host",
+        action: "open",
+        node: { id: "hk-1", name: "香港节点", region: "HK" },
+        hostAlertId: 31,
+      },
+    });
+
+    const { notifications } = await listNotifications(beforeCursor, 10);
+    assert.equal(notifications.length, 1);
+    const payload = notifications[0].payload;
+    assert.equal(payload.kind, "host");
+    assert.equal(payload.target, null, "主机告警没有监测目标");
+    assert.deepEqual(payload.node, { id: "hk-1", name: "香港节点", region: "HK" });
+    assert.equal(payload.incidentId, null, "主机告警不挂在 incidents 表上");
+    assert.equal(payload.hostAlertId, 31, "缺少 hostAlertId 则 resolved 无法合并到原卡片");
+    assert.equal(payload.severity, "warning");
+  });
+
+  // 契约承诺「只增字段不删字段」，接收端会按固定键名取值。
+  test("目标告警载荷保留 node / hostAlertId 键，值为 null", async () => {
+    clearAlertEnv();
+    const targetId = await insertTarget("契约键名目标");
+    const target = (await db.select().from(schema.targets)).find((t) => t.id === targetId)!;
+    const beforeCursor = (await listNotifications(0, 500)).nextCursor;
+
+    await sendTargetAlert(target, "down", {
+      title: "🔴 契约键名目标 不可用",
+      body: "探测失败",
+      dedupKey: `down:open:contract:${targetId}`,
+      dedupWindowSec: 3600,
+      event: { kind: "down", action: "open", incidentId: 4242 },
+    });
+
+    const { notifications } = await listNotifications(beforeCursor, 10);
+    assert.equal(notifications.length, 1);
+    const payload = notifications[0].payload;
+    assert.ok("node" in payload, "node 必须始终存在");
+    assert.ok("hostAlertId" in payload, "hostAlertId 必须始终存在");
+    assert.equal(payload.node, null);
+    assert.equal(payload.hostAlertId, null);
+    assert.equal(payload.incidentId, 4242);
+    assert.equal(payload.target?.host, "notify.example.com");
+  });
 });

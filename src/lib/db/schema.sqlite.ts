@@ -210,10 +210,11 @@ export const notificationOutbox = sqliteTable(
   {
     /** 自增主键，同时作为外部消费方的拉取游标。 */
     id: integer("id").primaryKey({ autoIncrement: true }),
-    /** 与告警去重键一致，外部可直接当幂等键使用。 */
+    /** 与告警去重键一致。注意它带有效窗口，不是永久唯一 id：
+     *  SSL 告警窗口 10 天，同一个键会在 10 天后合法复现。详见 docs/integrations.md。 */
     dedupKey: text("dedup_key").notNull(),
     ts: integer("ts").notNull(),
-    /** down | ssl | gfw | test */
+    /** down | ssl | gfw | host | test */
     kind: text("kind").notNull(),
     /** open | resolved | escalate | test */
     action: text("action").notNull(),
