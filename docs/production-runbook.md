@@ -12,6 +12,21 @@
 5. 已配置 `TEST_API_TOKEN` 时，先通过受保护的固定内容测试投递接口验证默认或命名路由；否则分别
    发送一次 server-ssl 测试告警和已启用适配器的测试告警，确认飞书只收到一次。
 6. 检查投递历史和指标时只使用各自的独立管理令牌。
+7. 使用 `npm run verify:deployment` 检查健康、版本和指标；只有计划发送测试消息时才设置
+   `RUN_TEST_DELIVERY=true`。
+
+## Prometheus 与 Grafana
+
+将 `observability/prometheus-rules.yml` 挂载到 Prometheus 规则目录，并确保抓取任务名称为
+`server-reminder-feishu`。部署后使用 `promtool check rules` 校验规则，再确认 Prometheus Rules 页面
+中的五条规则均已加载。规则和 Dashboard 不包含来源名、路由名或用户输入标签。
+
+在 Grafana 导入 `observability/grafana-dashboard.json` 并选择 Prometheus 数据源。正常状态下服务状态
+应为 UP、当前熔断路由为 0；测试投递后，投递和飞书请求面板应出现成功计数。告警规则本身不得回送
+到正在故障的同一个飞书路由，建议配置独立的兜底通知渠道。
+
+部署验收工具默认不发送消息。显式测试投递受 `TEST_DELIVERY_COOLDOWN_SECONDS` 限制，若近期已经测试，
+应等待冷却结束后再执行，不要通过修改数据库或重启绕过冷却。
 
 ## 健康与关闭语义
 

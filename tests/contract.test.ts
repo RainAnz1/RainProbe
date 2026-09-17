@@ -18,7 +18,7 @@ function object(value: unknown, label: string): JsonObject {
 
 test("运行时、包和 OpenAPI 使用同一个正式版本", () => {
   const info = object(contract.info, "info");
-  assert.equal(SERVICE_VERSION, "1.3.0");
+  assert.equal(SERVICE_VERSION, "1.4.0");
   assert.equal(packageJson.version, SERVICE_VERSION);
   assert.equal(info.version, SERVICE_VERSION);
   assert.equal(contract.openapi, "3.1.0");

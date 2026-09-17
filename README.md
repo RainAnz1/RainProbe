@@ -3,7 +3,7 @@
 一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
 及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
 
-当前稳定版本为 `v1.3.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
+当前稳定版本为 `v1.4.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
 兼容政策见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
 
 ## 为什么单独部署
@@ -152,6 +152,41 @@ scrape_configs:
 指标包含进程运行时间、限流器当前跟踪的来源数量、按固定 `adapter` 和 `outcome` 标签统计的投递计数、
 飞书请求结果与耗时直方图，以及当前熔断路由数和熔断拒绝总数。指标不会输出来源名、告警内容、
 飞书路由或凭据，避免用户输入导致标签基数失控。
+
+仓库提供可直接加载的 [`observability/prometheus-rules.yml`](observability/prometheus-rules.yml)，包含
+网关失联、路由熔断、投递失败率、飞书 P95 延迟和来源限流告警。Prometheus 的 `job_name` 应保持为
+`server-reminder-feishu`，并在配置中加载规则文件：
+
+```yaml
+rule_files:
+  - /etc/prometheus/rules/server-reminder-feishu.yml
+```
+
+[`observability/grafana-dashboard.json`](observability/grafana-dashboard.json) 可从 Grafana 的 Dashboard
+导入页面直接加载，导入时选择对应的 Prometheus 数据源。面板只使用固定的 `job`、`adapter`、
+`outcome` 和直方图 `le` 标签，不使用来源名或飞书路由作为时间序列标签。
+
+### 部署验收
+
+升级后可以运行默认无副作用的验收工具，它只检查版本、readiness 和受保护指标，不会发送飞书消息：
+
+```bash
+REMINDER_BASE_URL=http://127.0.0.1:3100 \
+METRICS_API_TOKEN="$METRICS_API_TOKEN" \
+npm run verify:deployment
+```
+
+只有明确需要端到端验证时才启用固定内容测试投递：
+
+```bash
+RUN_TEST_DELIVERY=true \
+TEST_API_TOKEN="$TEST_API_TOKEN" \
+TEST_ROUTE=default \
+npm run verify:deployment
+```
+
+工具不会输出管理令牌、响应正文或目标地址。不要把真实令牌直接写入命令历史，应从受控环境或
+Secret 文件导出。
 
 ### 飞书故障保护
 
