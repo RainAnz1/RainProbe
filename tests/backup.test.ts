@@ -109,6 +109,8 @@ test("备份完成后不留 -shm/-wal 附属文件，历史孤儿文件也被清
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+test("备份保留数量生效，非法文件和路径会被拒绝", async () => {
   const dir = mkdtempSync(path.join(tmpdir(), "server-ssl-retention-"));
   const databasePath = path.join(dir, "server-ssl.db");
   const backupDir = path.join(dir, "backups");
