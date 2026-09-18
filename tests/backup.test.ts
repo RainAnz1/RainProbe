@@ -7,6 +7,7 @@ import Database from "better-sqlite3";
 import {
   createOnlineBackup,
   listBackups,
+  pruneOrphanedSidecars,
   resolveBackupPath,
   restoreDatabaseFromBackup,
   verifyDatabaseFile,
@@ -80,7 +81,34 @@ test("在线备份可校验、恢复，并保留恢复前快照", async () => {
   }
 });
 
-test("备份保留数量生效，非法文件和路径会被拒绝", async () => {
+test("备份完成后不留 -shm/-wal 附属文件，历史孤儿文件也被清除", async () => {
+  const dir = mkdtempSync(path.join(tmpdir(), "server-ssl-sidecar-"));
+  const databasePath = path.join(dir, "server-ssl.db");
+  const backupDir = path.join(dir, "backups");
+  const sqlite = seedDatabase(databasePath);
+  try {
+    // 预置两对历史孤儿文件，模拟之前进程异常退出留下的残留。
+    const { mkdirSync: mkdir, writeFileSync: write } = await import("node:fs");
+    mkdir(backupDir, { recursive: true });
+    write(path.join(backupDir, "server-ssl-20260101T000000000Z.sqlite.partial-99999-shm"), "");
+    write(path.join(backupDir, "server-ssl-20260101T000000000Z.sqlite.partial-99999-wal"), "");
+
+    await createOnlineBackup(sqlite, { backupDir, retention: 10, now: new Date("2026-09-18T10:00:00.000Z") });
+
+    const { readdirSync } = await import("node:fs");
+    const remaining = readdirSync(backupDir).filter(
+      (f) => f.includes(".partial-") && (f.endsWith("-shm") || f.endsWith("-wal")),
+    );
+    assert.equal(remaining.length, 0, `残留附属文件：${remaining.join(", ")}`);
+
+    // pruneOrphanedSidecars 单独调用对空目录和无孤儿目录都应安全返回空数组。
+    assert.deepEqual(pruneOrphanedSidecars(backupDir), []);
+    assert.deepEqual(pruneOrphanedSidecars(path.join(dir, "nonexistent")), []);
+  } finally {
+    sqlite.close();
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
   const dir = mkdtempSync(path.join(tmpdir(), "server-ssl-retention-"));
   const databasePath = path.join(dir, "server-ssl.db");
   const backupDir = path.join(dir, "backups");

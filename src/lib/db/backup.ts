@@ -148,6 +148,31 @@ function pruneBackups(backupDir: string, retention: number): string[] {
   return removed;
 }
 
+/**
+ * 清除备份目录中所有遗留的 .partial-*-shm / .partial-*-wal 附属文件。
+ * 这些文件只在进程异常退出时残留；常规流程已在成功和失败路径中各自清理，
+ * 本函数负责处理历史遗留的孤儿文件（每次 createOnlineBackup 时顺带扫一遍）。
+ */
+export function pruneOrphanedSidecars(backupDir: string): string[] {
+  if (!existsSync(backupDir)) return [];
+  const removed: string[] = [];
+  for (const entry of readdirSync(backupDir, { withFileTypes: true })) {
+    if (
+      entry.isFile() &&
+      entry.name.includes(".partial-") &&
+      (entry.name.endsWith("-shm") || entry.name.endsWith("-wal"))
+    ) {
+      try {
+        rmSync(path.join(backupDir, entry.name));
+        removed.push(entry.name);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+      }
+    }
+  }
+  return removed;
+}
+
 export async function createOnlineBackup(
   sqlite: Database.Database,
   options: {
@@ -161,6 +186,8 @@ export async function createOnlineBackup(
   const backupDir = path.resolve(options.backupDir ?? getBackupDir());
   const retention = options.retention ?? backupRetention();
   mkdirSync(backupDir, { recursive: true });
+  // 清除历史遗留的孤儿附属文件（每次备份时顺带扫一遍，开销极小）。
+  pruneOrphanedSidecars(backupDir);
 
   let now = options.now ?? new Date();
   let name = timestampName(now, options.prefix);
@@ -177,6 +204,10 @@ export async function createOnlineBackup(
       throw new Error(`备份校验失败：${verification.error ?? verification.integrity.join(", ")}`);
     }
     renameSync(partial, destination);
+    // SQLite backup() 有时会在目标旁生成 -shm/-wal 附属文件；成功后清除，
+    // 否则它们不在 BACKUP_NAME_RE 匹配范围内，pruneBackups 永远扫不到。
+    rmSync(`${partial}-shm`, { force: true });
+    rmSync(`${partial}-wal`, { force: true });
     const stat = statSync(destination);
     const pruned = options.prune === false ? [] : pruneBackups(backupDir, retention);
     return {
@@ -188,6 +219,8 @@ export async function createOnlineBackup(
     };
   } catch (error) {
     rmSync(partial, { force: true });
+    rmSync(`${partial}-shm`, { force: true });
+    rmSync(`${partial}-wal`, { force: true });
     throw error;
   }
 }
