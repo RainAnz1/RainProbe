@@ -6,6 +6,7 @@ export const WORKER_STALE_AFTER_SECONDS = 150;
 export const JOB_DEFINITIONS = [
   { name: "probe", label: "延迟探测", schedule: "每 5 分钟", staleAfterSeconds: 15 * 60 },
   { name: "ssl", label: "SSL 检查", schedule: "每日 04:00", staleAfterSeconds: 27 * 60 * 60 },
+  { name: "ssl-initial", label: "新目标 SSL 首检", schedule: "每 5 分钟", staleAfterSeconds: 15 * 60 },
   { name: "gfw", label: "被墙辅助检查", schedule: "每 30 分钟", staleAfterSeconds: 2 * 60 * 60 },
   { name: "routes", label: "亚太节点延迟", schedule: "每 6 小时", staleAfterSeconds: 14 * 60 * 60 },
   { name: "maintenance", label: "数据维护", schedule: "每小时", staleAfterSeconds: 3 * 60 * 60 },

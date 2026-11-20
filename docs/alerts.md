@@ -2,8 +2,7 @@
 
 ## 渠道配置
 
-告警渠道仍通过 `.env` 管理，避免把 Telegram Token、SMTP 密码或 Webhook 地址写入数据库。
-配置变更后需要重建 Web 与 worker：
+Telegram、邮件、通用 Webhook 和外部通知机器人通过 `.env` 管理。修改环境变量后需要重建 Web 与 worker：
 
 ```bash
 GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
@@ -12,14 +11,13 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 - Telegram：同时设置 `ALERT_TELEGRAM_BOT_TOKEN` 和 `ALERT_TELEGRAM_CHAT_ID`。
 - 邮件：至少设置 `ALERT_SMTP_HOST` 以及 `ALERT_SMTP_TO`；未设置收件人时会回退到 `ALERT_SMTP_USER`。
 - Webhook：设置 HTTP(S) `ALERT_WEBHOOK_URL`；推荐同时设置强随机 `ALERT_WEBHOOK_SECRET`。
-- 飞书：设置 `ALERT_FEISHU_WEBHOOK_URL`（飞书群自定义机器人的 Webhook 地址）；推荐同时设置
-  `ALERT_FEISHU_SECRET` 启用签名校验。Webhook 地址本身包含凭据，请与签名密钥同等保密。
+- 飞书：在面板「告警设置」中保存并发送测试通知。也可通过环境变量配置，见下文。
 - 通知机器人（`bot`）：设置 `ALERT_BOT_URL` 把结构化载荷推送给外部机器人项目，详见
   [外部通知机器人对接](integrations.md)。
 
 渠道状态与最近 100 条发送记录通过 `GET /api/admin/alerts` 查询，`POST /api/admin/alerts`
 可对单个可用渠道发送测试通知。接口只返回「已配置/可用」状态，不会返回任何令牌、密码、
-地址或收件人。平台不再提供告警渠道管理页面。
+地址或收件人。
 
 ## 独立去重与失败退避
 
@@ -108,11 +106,24 @@ const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.fro
 
 ### 配置
 
-在 `.env` 中设置：
+1. 在飞书群添加自定义机器人并复制其 Webhook 地址。
+2. 打开面板「告警设置」，粘贴地址。如果机器人启用了签名校验，同时填写签名密钥。
+3. 保存后点击「发送测试通知」。确认群里收到测试卡片后，添加监控目标，并开启「监控 SSL 证书」和
+   「SSL 证书」告警。后台每 5 分钟扫描新目标，此后每天 04:00 复查。
+
+面板接受 `https://open.feishu.cn/open-apis/bot/v2/hook/<token>` 格式的地址。面板设置保存到 Web
+与 worker 共用的 `DATA_DIR/feishu-settings.json`，文件权限为 `0600`，保存后即时生效。
+自定义部署需让两者挂载同一数据目录。数据库下载备份不包含该文件，迁移到新机器时请妥善迁移文件，
+或在新面板重新填入凭据。页面和 API 仅显示是否已配置及签名状态。
+
+未保存面板设置时，读取以下环境变量。点击「清除面板设置」后会回退到这些变量。
 
 - `ALERT_FEISHU_WEBHOOK_URL`：飞书群自定义机器人的 Webhook 地址（格式为
   `https://open.feishu.cn/open-apis/bot/v2/hook/<token>`）。地址本身包含凭据，请勿泄露。
 - `ALERT_FEISHU_SECRET`（可选）：在飞书机器人安全设置中启用"签名校验"后生成的密钥。
+
+`GET /api/admin/alerts/feishu` 读取配置状态，`PUT` 接收 `{ "url": "...", "secret": "..." }` 并保存，
+`DELETE` 清除面板设置。留空或省略 `secret` 会以无签名方式发送。接口沿用现有管理授权。
 
 ### 消息格式
 
@@ -120,7 +131,7 @@ const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.fro
 
 ### 签名
 
-设置 `ALERT_FEISHU_SECRET` 后，请求 JSON 中会携带 `timestamp` 和 `sign` 字段。签名算法
+配置签名密钥后，请求 JSON 中会携带 `timestamp` 和 `sign` 字段。签名算法
 严格遵循飞书开放平台规范：
 
 1. 签名字符串 = `timestamp + "\n" + secret`

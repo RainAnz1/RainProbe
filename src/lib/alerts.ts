@@ -6,6 +6,7 @@ import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type NotificationEvent } from "@/lib/notify-bot";
 import { dispatchToSubscribers } from "@/lib/status-subscriptions";
+import { feishuSettingsStatus, readFeishuConfiguration } from "@/lib/feishu-settings";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
@@ -55,7 +56,7 @@ function validHttpUrl(value: string | undefined): boolean {
   }
 }
 
-export function alertChannelStatuses(): AlertChannelStatus[] {
+export function alertChannelStatuses(feishu = readFeishuConfiguration()): AlertChannelStatus[] {
   const telegramConfigured = hasValue(process.env.ALERT_TELEGRAM_BOT_TOKEN) || hasValue(process.env.ALERT_TELEGRAM_CHAT_ID);
   const telegramReady = hasValue(process.env.ALERT_TELEGRAM_BOT_TOKEN) && hasValue(process.env.ALERT_TELEGRAM_CHAT_ID);
 
@@ -75,9 +76,6 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
 
   const webhookConfigured = hasValue(process.env.ALERT_WEBHOOK_URL);
   const webhookReady = validHttpUrl(process.env.ALERT_WEBHOOK_URL);
-
-  const feishuConfigured = hasValue(process.env.ALERT_FEISHU_WEBHOOK_URL);
-  const feishuReady = validHttpUrl(process.env.ALERT_FEISHU_WEBHOOK_URL);
 
   return [
     {
@@ -105,10 +103,7 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
     {
       id: "feishu",
       label: "飞书",
-      configured: feishuConfigured,
-      ready: feishuReady,
-      detail: feishuReady ? "Webhook 地址已配置" : feishuConfigured ? "地址格式无效" : "未配置",
-      signed: feishuReady && hasValue(process.env.ALERT_FEISHU_SECRET),
+      ...feishuSettingsStatus(feishu),
     },
     {
       id: "bot",
@@ -125,8 +120,8 @@ export function alertChannelStatuses(): AlertChannelStatus[] {
   ];
 }
 
-export function alertChannelsConfigured(): AlertChannel[] {
-  return alertChannelStatuses().filter((channel) => channel.ready).map((channel) => channel.id);
+export function alertChannelsConfigured(feishu = readFeishuConfiguration()): AlertChannel[] {
+  return alertChannelStatuses(feishu).filter((channel) => channel.ready).map((channel) => channel.id);
 }
 
 async function recentlySent(dedupKey: string, channel: AlertChannel, windowSec: number): Promise<boolean> {
@@ -215,11 +210,10 @@ async function sendWebhook(title: string, body: string): Promise<void> {
   if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
 }
 
-async function sendFeishu(title: string, body: string): Promise<void> {
-  const url = process.env.ALERT_FEISHU_WEBHOOK_URL;
-  if (!url) throw new Error("飞书 Webhook 未配置");
+async function sendFeishu(title: string, body: string, config: ReturnType<typeof readFeishuConfiguration>): Promise<void> {
+  if (!config.credentials) throw new Error("飞书 Webhook 未配置");
+  const { url, secret } = config.credentials;
   const timestamp = String(nowSec());
-  const secret = process.env.ALERT_FEISHU_SECRET;
   const payload: Record<string, unknown> = {
     msg_type: "interactive",
     card: {
@@ -253,11 +247,12 @@ async function sendFeishu(title: string, body: string): Promise<void> {
       headers: { "Content-Type": "application/json" },
       body: jsonBody,
       signal: AbortSignal.timeout(10_000),
+      redirect: config.source === "panel" ? "error" : "follow",
     });
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
     if (msg.includes("TimeoutError") || msg.includes("abort")) throw new Error("飞书请求超时");
-    throw new Error(`飞书网络错误: ${msg.replace(/https?:\/\/\S+/g, "[REDACTED]")}`);
+    throw new Error("飞书网络错误");
   }
   if (!res.ok) throw new Error(`飞书 HTTP ${res.status}`);
   let json: Record<string, unknown>;
@@ -269,20 +264,27 @@ async function sendFeishu(title: string, body: string): Promise<void> {
   if (typeof json.code !== "number" || json.code !== 0) {
     const statusCode = json.code ?? json.StatusCode;
     if (statusCode === 0) return;
+    const code = typeof statusCode === "number" && Number.isFinite(statusCode) ? statusCode : "unknown";
+    if (config.source === "panel") throw new Error(`飞书业务错误 ${code}`);
     const bizMsg = typeof json.msg === "string"
       ? json.msg.replace(/https?:\/\/\S+/g, "[REDACTED]")
       : typeof json.StatusMessage === "string"
         ? json.StatusMessage.replace(/https?:\/\/\S+/g, "[REDACTED]")
         : "未知业务错误";
-    throw new Error(`飞书业务错误 ${statusCode ?? "unknown"}: ${bizMsg}`);
+    throw new Error(`飞书业务错误 ${code}: ${bizMsg}`);
   }
 }
 
-const SENDERS: Record<AlertChannel, (title: string, body: string, msg: AlertMessage) => Promise<void>> = {
+const SENDERS: Record<AlertChannel, (
+  title: string,
+  body: string,
+  msg: AlertMessage,
+  feishu: ReturnType<typeof readFeishuConfiguration>,
+) => Promise<void>> = {
   telegram: sendTelegram,
   email: sendEmail,
   webhook: sendWebhook,
-  feishu: sendFeishu,
+  feishu: (title, body, _msg, config) => sendFeishu(title, body, config),
   bot: sendBot,
 };
 
@@ -303,7 +305,8 @@ export async function sendAlert(
     }).catch((err) => console.error("[subscribers] dispatch failed:", err));
   }
 
-  const configured = alertChannelsConfigured();
+  const feishu = readFeishuConfiguration();
+  const configured = alertChannelsConfigured(feishu);
   const channels = options.channels?.filter((channel) => configured.includes(channel)) ?? configured;
   const results: AlertDeliveryResult[] = [];
 
@@ -322,7 +325,7 @@ export async function sendAlert(
     const attempt = previous && !previous.ok ? previous.attempt + 1 : 1;
     let error: string | null = null;
     try {
-      await SENDERS[channel](msg.title, msg.body, msg);
+      await SENDERS[channel](msg.title, msg.body, msg, feishu);
     } catch (reason) {
       error = (reason instanceof Error ? reason.message : String(reason)).slice(0, 1_000);
       console.error(`[alert] ${channel} 发送失败:`, error);

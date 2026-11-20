@@ -1,4 +1,4 @@
-import { and, eq, isNull } from "drizzle-orm";
+import { and, eq, isNull, notExists } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { sendTargetAlert } from "@/lib/alerts";
 import { errorText } from "@/lib/errors";
@@ -39,12 +39,20 @@ function failOutcome(error: string): SslOutcome {
   };
 }
 
-/** 每日 SSL 检查：拉取证书、落库、分级告警、维护证书事件 */
-export async function runSslCycle(): Promise<void> {
+/** 拉取证书、落库、分级告警、维护证书事件。首检任务仅选择没有证书快照的目标。 */
+export async function runSslCycle(onlyUnchecked = false): Promise<void> {
   const list = await db
     .select()
     .from(schema.targets)
-    .where(and(eq(schema.targets.enabled, true), eq(schema.targets.sslMonitor, true)));
+    .where(and(
+      eq(schema.targets.enabled, true),
+      eq(schema.targets.sslMonitor, true),
+      onlyUnchecked ? notExists(
+        db.select({ id: schema.sslChecks.id })
+          .from(schema.sslChecks)
+          .where(eq(schema.sslChecks.targetId, schema.targets.id)),
+      ) : undefined,
+    ));
   if (list.length === 0) return;
 
   const now = Math.floor(Date.now() / 1000);

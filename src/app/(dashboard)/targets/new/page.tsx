@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Link from "next/link";
 import { TargetForm } from "@/components/TargetForm";
 
 export const dynamic = "force-dynamic";
@@ -10,8 +11,8 @@ export default function NewTargetPage() {
       <h1 className="mb-6 text-lg font-semibold">添加监控目标</h1>
       <TargetForm />
       <p className="mt-4 text-xs leading-relaxed text-zinc-500">
-        添加后探测任务立即执行一次首轮探测；延迟数据每 5 分钟更新，SSL 证书每日检查一次。
-        被墙检测与三网延迟为实验功能，依赖平台所在网络位置与第三方接口。
+        后台每 5 分钟探测目标，并对新添加的证书目标执行首检。证书随后每日复查。
+        如需接收飞书通知，可在<Link href="/alerts" className="mx-1 text-sky-400 hover:underline">告警设置</Link>配置机器人。
       </p>
     </div>
   );

@@ -211,7 +211,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
           {!target.sslMonitor ? (
             <p className="text-sm text-zinc-500">该目标未开启 SSL 监控。</p>
           ) : !lastSsl ? (
-            <p className="text-sm text-zinc-500">暂无检查数据，等待每日检查任务执行。</p>
+            <p className="text-sm text-zinc-500">等待后台执行证书首检（每 5 分钟扫描新目标）。</p>
           ) : (
             <div className="space-y-4">
               <div className="flex flex-wrap items-center gap-2">

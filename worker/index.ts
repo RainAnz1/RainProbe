@@ -76,8 +76,17 @@ async function main(): Promise<void> {
   // noOverlap：上一轮任务未结束时跳过本次触发，避免周期重叠导致重复开事件
   // 延迟探测：每 5 分钟
   cron.schedule("*/5 * * * *", () => runJob("probe", runProbeCycle), { noOverlap: true });
-  // SSL 证书检查：每日 04:00（容器本地时区）
-  cron.schedule("0 4 * * *", () => runJob("ssl", runSslCycle), { noOverlap: true });
+  // 首检和全量检查串行运行，防止重复开事件，也避免首检跨过 04:00 时跳过全量检查。
+  let sslJob = Promise.resolve();
+  function scheduleSslCheck(onlyUnchecked: boolean): Promise<void> {
+    sslJob = sslJob.then(() => runJob(onlyUnchecked ? "ssl-initial" : "ssl", () => runSslCycle(onlyUnchecked)));
+    return sslJob;
+  }
+  cron.schedule("0 4 * * *", () => scheduleSslCheck(false), { noOverlap: true });
+  cron.schedule("*/5 * * * *", ({ date }) => {
+    if (date.getHours() === 4 && date.getMinutes() === 0) return;
+    return scheduleSslCheck(true);
+  }, { noOverlap: true });
   // 被墙启发式检测：每 30 分钟
   cron.schedule("*/30 * * * *", () => runJob("gfw", runGfwCycle), { noOverlap: true });
   // 三网/亚太参考节点延迟：每 6 小时
@@ -106,7 +115,7 @@ async function main(): Promise<void> {
   );
 
   console.log(
-    "[worker] 调度完成：探测 */5min，SSL 每日 04:00，被墙 */30min，三网 */6h，主机指标 */1min，主机告警 */1min，维护每小时，备份每日 03:00",
+    "[worker] 调度完成：探测与 SSL 首检 */5min，SSL 全量检查每日 04:00，被墙 */30min，三网 */6h，主机指标 */1min，主机告警 */1min，维护每小时，备份每日 03:00",
   );
 }
 
