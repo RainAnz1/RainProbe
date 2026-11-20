@@ -1,7 +1,10 @@
 # server-reminder-feishu
 
-一个轻量、安全的告警网关：接收 [`server-ssl`](https://github.com/xiaoyu-rainy-studio/server-ssl)
+一个轻量的告警网关，接收 [`server-ssl`](../../README.md)
 及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
+
+网关随 `server-ssl` 仓库分发。以下安装、测试和 Docker Compose 命令都在
+`services/feishu-gateway` 目录执行。
 
 当前稳定版本为 `v1.4.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x
 兼容政策见 [`docs/api-compatibility.md`](docs/api-compatibility.md)。
@@ -60,6 +63,9 @@ curl -fsS http://127.0.0.1:3100/health/ready
 
 Compose 默认只将服务发布到宿主机 `127.0.0.1:3100`。生产环境应通过 Caddy、Nginx 或其他
 反向代理提供 HTTPS，不建议把容器端口直接暴露到公网。
+
+从旧仓库迁移的部署可沿用原来的 `.env`、反向代理和数据卷。迁移步骤见
+[生产运行手册](docs/production-runbook.md#从独立仓库迁移)。
 
 ## 接口
 
@@ -382,9 +388,10 @@ ALERT_WEBHOOK_URL=https://reminder.example.com/api/v1/alerts/server-ssl
 ALERT_WEBHOOK_SECRET=<相同的共享密钥>
 ```
 
-如果所有飞书通知都通过本项目发送，请将 `server-ssl` 中的 `ALERT_FEISHU_WEBHOOK_URL` 和
-`ALERT_FEISHU_SECRET` 留空，避免直连渠道和网关渠道重复通知。重新构建并启动 `server-ssl` 后，
-可在它的 `/alerts` 页面点击 Webhook 渠道的“发送测试”进行端到端验收。
+如果所有飞书通知都通过本项目发送，请在 `server-ssl` 的告警设置中清除已有飞书直发配置，
+并将 `ALERT_FEISHU_WEBHOOK_URL` 和 `ALERT_FEISHU_SECRET` 留空，避免重复投递。
+重新构建并启动后，可调用 `server-ssl` 的 `POST /api/admin/alerts`，发送
+`{"channel":"webhook"}` 完成端到端验收。该接口使用监控站的管理授权。
 
 ## 环境变量
 

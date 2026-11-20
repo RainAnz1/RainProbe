@@ -95,7 +95,20 @@ curl -fsS http://127.0.0.1:3100/health/ready
 
 恢复后查询一页脱敏投递历史，并重复发送一个已成功事件，确认历史可读且幂等状态生效。
 
+## 从独立仓库迁移
+
+1. 按上文备份现有 `reminder-data` 数据卷，并保留原先的网关 `.env`。
+2. 在 `server-ssl` 工作树进入 `services/feishu-gateway`，将网关的 `.env` 放进此目录。
+3. 在原来运行网关的同一台 Docker 主机上，从新目录执行 `docker compose up -d --build`。
+   默认项目名仍为 `server-reminder-feishu`，对应的旧数据卷为
+   `server-reminder-feishu_reminder-data`。此前用 `-p` 或 `COMPOSE_PROJECT_NAME` 指定过
+   其他项目名的部署，需要继续使用原项目名。
+4. 检查 `/health/ready`、投递历史和已接入来源。现有请求路径及默认回环端口 3100 可沿用。
+
 ## 升级与回滚
+
+以下命令在 `services/feishu-gateway` 内执行。旧仓库的历史标签保存在 `feishu-gateway/v*`，
+其提交仍是原来的独立网关目录结构。
 
 ```bash
 git pull --ff-only

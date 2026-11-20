@@ -31,6 +31,8 @@
 - 飞书群机器人可在 `/alerts` 保存与测试。Web 与 worker 共享 `DATA_DIR/feishu-settings.json`，
   接口只返回脱敏状态，未保存时回退到环境变量。每 5 分钟扫描未检查过证书的新目标，
   证书全量检查继续在每日 04:00 运行。
+- 可选飞书网关位于 `services/feishu-gateway`，有独立的依赖、Compose 配置及 API 契约。
+  修改时遵循子目录的 `AGENTS.md`。根 CI 同时验证监控站和网关。
 - 每目标告警规则已支持总开关、事件类型开关、每日静默和一次性维护窗口；抑制仅影响通知，
   不能停止探测、SSL/GFW 检查或事件记录。
 - 持续故障升级通知已完成：宕机与被墙事件按故障时长升级，阶梯由 `ALERT_ESCALATION_STEPS`

@@ -1,3 +1,5 @@
+name: server-reminder-feishu
+
 services:
   reminder:
     build: .

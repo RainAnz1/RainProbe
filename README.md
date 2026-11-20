@@ -144,8 +144,14 @@ Docker 下 CPU/内存/负载/网络开箱即用就是宿主机数值，但**磁�
 宕机和疑似被墙事件还会按故障时长逐级升级通知，阶梯可按目标覆盖或单独关闭；每轮只通知当前最高等级，
 因此长维护窗口结束后不会一次性补发一串过期的低等级通知。详见 `docs/alerts.md`。
 
-需要把告警接到独立的机器人项目（例如飞书推送机器人）时，使用结构化通知出口：`ALERT_BOT_URL`
-推送或 `GET /api/integrations/notifications` 拉取，两者载荷一致并带幂等键，契约见 `docs/integrations.md`。
+### 飞书告警网关
+
+[飞书告警网关](services/feishu-gateway/README.md)位于本仓库的 `services/feishu-gateway`。
+需要接入 Alertmanager、Grafana、Sentry 或按来源转发到不同飞书群时，可在该目录独立部署。
+现有 `server-ssl` 使用 `ALERT_WEBHOOK_URL` 和共享签名密钥接入网关。面板直发飞书可通过「告警设置」启用。
+
+其他需要结构化事件的消费者可以使用 `ALERT_BOT_URL` 推送或 `GET /api/integrations/notifications`
+拉取。两者载荷一致并带幂等键，详见[接口契约](docs/integrations.md)。
 
 ## 本地开发
 

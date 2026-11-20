@@ -183,7 +183,7 @@ export async function createOnlineBackup(
     prune?: boolean;
   } = {},
 ): Promise<CreatedBackup> {
-  const backupDir = path.resolve(options.backupDir ?? getBackupDir());
+  const backupDir = path.resolve(/* turbopackIgnore: true */ options.backupDir ?? getBackupDir());
   const retention = options.retention ?? backupRetention();
   mkdirSync(backupDir, { recursive: true });
   // 清除历史遗留的孤儿附属文件（每次备份时顺带扫一遍，开销极小）。

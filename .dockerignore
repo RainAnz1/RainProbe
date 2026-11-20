@@ -11,6 +11,7 @@ data
 !.env.example
 docs
 deploy
+services/feishu-gateway/
 Dockerfile
 docker-compose.yml
 README.md
