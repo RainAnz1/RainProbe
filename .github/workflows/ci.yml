@@ -62,11 +62,9 @@ jobs:
           export GIT_COMMIT="${GITHUB_SHA:0:12}"
           export NAS_BIND_IP=127.0.0.1
           docker compose -f docker-compose.yml -f deploy/compose.nas.yml config -q
-          docker pull caddy:2
           docker tag server-ssl:ci "server-ssl-nas:$GIT_COMMIT"
-          docker tag caddy:2 "server-ssl-nas-caddy:$GIT_COMMIT"
           cd "$RUNNER_TEMP"
-          docker save "server-ssl-nas:$GIT_COMMIT" "server-ssl-nas-caddy:$GIT_COMMIT" | gzip -1 > server-ssl-nas-linux-amd64.tar.gz
+          docker save "server-ssl-nas:$GIT_COMMIT" | gzip -1 > server-ssl-nas-linux-amd64.tar.gz
           sha256sum server-ssl-nas-linux-amd64.tar.gz > server-ssl-nas-linux-amd64.sha256
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'

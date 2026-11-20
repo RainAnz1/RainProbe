@@ -54,7 +54,7 @@ IPv6 地址可填写裸地址或 `[IPv6]`，系统会统一保存为不带方括
 ### x86-64 NAS 内网部署
 
 在 GitHub Actions 对 `main` 手动运行 CI，下载 `server-ssl-nas-linux-amd64` 制品。在 NAS 上保留
-`docker-compose.yml`、`deploy/compose.nas.yml` 和 `deploy/Caddyfile.nas`，并在同目录的 `.env`
+`docker-compose.yml` 和 `deploy/compose.nas.yml`，并在同目录的 `.env`
 设置 `GIT_COMMIT`（制品对应提交的前 12 位）和 `NAS_BIND_IP`（NAS 的内网 IPv4 地址）。
 在该目录验证并加载解压后的镜像压缩包，再用支持 `!reset` 的 Docker Compose 启动。
 
@@ -64,8 +64,8 @@ docker load -i server-ssl-nas-linux-amd64.tar.gz
 docker compose -p server-ssl-nas -f docker-compose.yml -f deploy/compose.nas.yml up -d --no-build --pull never
 ```
 
-面板通过 `http://NAS_BIND_IP:8765` 提供访问。允许私有网络来源，包括路由可达的 WireGuard 网段。
-监控数据保存在部署目录的 `data/` 中。
+面板直接监听 `http://NAS_BIND_IP:8765`。面板和探测进程共用一个镜像，局域网与 WireGuard 客户端
+通过 NAS 的内网地址访问。请保持路由器上的 8765 公网端口转发关闭。监控数据保存在部署目录的 `data/` 中。
 
 ### 探测视角说明
 
