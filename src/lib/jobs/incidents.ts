@@ -23,3 +23,12 @@ export async function resolveIncidentsForTargetSettings(
   const closed = await db.update(schema.incidents).set({ resolvedAt: now }).where(filter).returning({ id: schema.incidents.id });
   return closed.length;
 }
+
+/** 只有成功关闭进行中事件的调用方可以发出恢复通知。 */
+export async function resolveIncident(id: number, now: number): Promise<boolean> {
+  const [resolved] = await db.update(schema.incidents)
+    .set({ resolvedAt: now })
+    .where(and(eq(schema.incidents.id, id), isNull(schema.incidents.resolvedAt)))
+    .returning({ id: schema.incidents.id });
+  return resolved !== undefined;
+}

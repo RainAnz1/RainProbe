@@ -128,9 +128,11 @@ test("首次探测超时立即发送飞书告警，恢复卡片显示故障持�
 
     assert.equal(deliveries.length, 2);
     const recovery = JSON.parse(deliveries[1]).card;
-    assert.equal(recovery.header.title.content, "【告警】 · first-timeout 服务已恢复");
+    assert.equal(recovery.header.title.content, "【恢复】 · first-timeout 连接超时告警已恢复");
     assert.equal(recovery.header.template, "green");
     assert.match(recovery.elements[0].text.content, /持续时间：1 小时 1 分钟/);
+    await reconcile(id);
+    assert.equal(deliveries.length, 2, "同一个事件只发送一条恢复卡片");
   } finally {
     globalThis.fetch = oldFetch;
     delete process.env.ALERT_FEISHU_WEBHOOK_URL;

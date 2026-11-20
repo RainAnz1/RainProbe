@@ -226,6 +226,7 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
   const host = target?.host ?? "";
   const address = host.includes(":") ? `[${host}]` : host;
   const test = msg.event?.action === "test";
+  const recovered = msg.event?.action === "resolved";
   const subject = msg.feishu ? `${target?.name ?? "Server SSL"} ${msg.feishu.eventName}` : msg.title;
   const durationSec = msg.feishu?.durationSec;
   const content = [
@@ -235,14 +236,14 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
     `明细：${msg.feishu?.detail ?? msg.body}`,
   ].join("\n");
   const template = test ? "blue"
-    : msg.event?.action === "resolved" ? "green"
+    : recovered ? "green"
       : msg.event?.severity === "warning" ? "orange" : "red";
 
   const payload: Record<string, unknown> = {
     msg_type: "interactive",
     card: {
       header: {
-        title: { tag: "plain_text", content: `【${test ? "测试" : "告警"}】 · ${subject}` },
+        title: { tag: "plain_text", content: `【${test ? "测试" : recovered ? "恢复" : "告警"}】 · ${subject}` },
         template,
       },
       elements: [

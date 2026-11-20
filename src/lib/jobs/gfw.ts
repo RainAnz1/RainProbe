@@ -2,6 +2,8 @@ import { and, desc, eq, isNull } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
+import { formatDuration } from "@/lib/format";
+import { resolveIncident } from "@/lib/jobs/incidents";
 import { sendTargetAlert } from "@/lib/alerts";
 import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 import { classifyGfw, type GfwItem } from "@/lib/probes/classify";
@@ -97,18 +99,18 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       "多轮 TCP/HTTP/ICMP 探测持续全部超时，单点判定仅供参考",
     );
   } else if (recent[0]?.verdict === "ok" && open) {
-    await db.update(schema.incidents)
-      .set({ resolvedAt: now })
-      .where(eq(schema.incidents.id, open.id));
+    if (!(await resolveIncident(open.id, now))) return;
+    const eventName = "可达性异常告警已恢复";
+    const durationSec = Math.max(0, now - open.startedAt);
     await sendTargetAlert(target, "gfw", {
-      title: `✅ ${target.name} 可达性恢复`,
-      body: `${target.host} 被墙检测恢复正常。`,
+      title: `✅ ${target.name} ${eventName}`,
+      body: `${target.host} 被墙辅助检查恢复正常，本次异常持续 ${formatDuration(durationSec)}。`,
       dedupKey: `gfw:resolved:${open.id}`,
       dedupWindowSec: 3600,
       event: { kind: "gfw", action: "resolved", incidentId: open.id },
       feishu: {
-        eventName: "可达性已恢复",
-        durationSec: now - open.startedAt,
+        eventName,
+        durationSec,
         detail: "本轮辅助探测已收到正常响应。若用户仍反馈访问异常，请从受影响的网络复测。",
       },
     }, now);

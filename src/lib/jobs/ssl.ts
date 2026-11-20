@@ -1,8 +1,9 @@
-import { and, eq, isNull, notExists } from "drizzle-orm";
+import { and, desc, eq, exists, gte, isNull, notExists, or } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { sendTargetAlert } from "@/lib/alerts";
 import { errorText } from "@/lib/errors";
-import { formatDateTime } from "@/lib/format";
+import { resolveIncident } from "@/lib/jobs/incidents";
+import { formatDateTime, formatDuration } from "@/lib/format";
 import { hostnameFromHostHeader, SSL_STATUS_LABELS, sslCheck } from "@/lib/probes/ssl";
 import type { SslOutcome, SslStatus } from "@/lib/probes/ssl";
 
@@ -15,11 +16,9 @@ const THRESHOLD_BANDS: Array<{ max: number; band: string; label: string }> = [
   { max: 30, band: "d30", label: "证书 30 天内到期" },
 ];
 
-const SSL_INCIDENT_DAYS = 7;
-
 const SSL_GUIDANCE: Record<Exclude<SslStatus, "valid">, string> = {
   expired: "立即续签并部署新证书，再检查对外端点是否已加载新证书。",
-  not_yet_valid: "核对服务器和监控主机 的时间，并换用当前已生效的证书。",
+  not_yet_valid: "核对服务器和监控主机的时间，并换用当前已生效的证书。",
   hostname_mismatch: "确认探测域名和 HTTPS 配置，并部署覆盖该域名的证书。",
   self_signed: "公网服务请换用受信任的证书。内网服务请核对客户端信任配置。",
   untrusted_chain: "检查签发机构与中间证书，在 HTTPS 服务上部署完整证书链。",
@@ -49,23 +48,28 @@ function failOutcome(error: string): SslOutcome {
   };
 }
 
-/** 拉取证书、落库、分级告警、维护证书事件。首检任务仅选择没有证书快照的目标。 */
-export async function runSslCycle(onlyUnchecked = false): Promise<void> {
+/** 快速轮询新目标和有未恢复证书事件的目标。 */
+export async function runSslCycle(onlyNewOrOpen = false): Promise<void> {
   const list = await db
     .select()
     .from(schema.targets)
     .where(and(
       eq(schema.targets.enabled, true),
       eq(schema.targets.sslMonitor, true),
-      onlyUnchecked ? notExists(
-        db.select({ id: schema.sslChecks.id })
+      onlyNewOrOpen ? or(
+        notExists(db.select({ id: schema.sslChecks.id })
           .from(schema.sslChecks)
-          .where(eq(schema.sslChecks.targetId, schema.targets.id)),
+          .where(eq(schema.sslChecks.targetId, schema.targets.id))),
+        exists(db.select({ id: schema.incidents.id })
+          .from(schema.incidents)
+          .where(and(
+            eq(schema.incidents.targetId, schema.targets.id),
+            eq(schema.incidents.kind, "ssl"),
+            isNull(schema.incidents.resolvedAt),
+          ))),
       ) : undefined,
     ));
   if (list.length === 0) return;
-
-  const now = Math.floor(Date.now() / 1000);
 
   for (const target of list) {
     let result: SslOutcome;
@@ -76,6 +80,7 @@ export async function runSslCycle(onlyUnchecked = false): Promise<void> {
       result = failOutcome(errorText(err));
     }
 
+    const now = Math.floor(Date.now() / 1000);
     await db.insert(schema.sslChecks)
       .values({
         targetId: target.id,
@@ -99,12 +104,13 @@ export async function runSslCycle(onlyUnchecked = false): Promise<void> {
       });
 
     const daysLeft = result.daysLeft;
-    const hasValidityIncident = result.status !== "valid" || (daysLeft ?? Infinity) <= SSL_INCIDENT_DAYS;
+    const band = daysLeft === null ? undefined : THRESHOLD_BANDS.find((b) => daysLeft <= b.max);
+    const hasValidityIncident = result.status !== "valid" || band !== undefined;
     const incidentSummary =
       result.status === "valid"
         ? `SSL 证书剩余 ${daysLeft} 天`
         : SSL_STATUS_LABELS[result.status];
-    const [open] = await db
+    const [currentIncident] = await db
       .select()
       .from(schema.incidents)
       .where(
@@ -115,6 +121,37 @@ export async function runSslCycle(onlyUnchecked = false): Promise<void> {
         ),
       )
       .limit(1);
+    let open: typeof currentIncident | undefined = currentIncident;
+    const wasExpiring = open?.summary.startsWith("SSL 证书剩余 ") ?? false;
+    if (open && result.status === "valid" && (!band || !wasExpiring)) {
+      if (await resolveIncident(open.id, now)) {
+        let startedAt = open.startedAt;
+        if (open.summary === SSL_STATUS_LABELS.expired) {
+          const [expired] = await db.select({ notAfter: schema.sslChecks.notAfter })
+            .from(schema.sslChecks)
+            .where(and(
+              eq(schema.sslChecks.targetId, target.id),
+              eq(schema.sslChecks.status, "expired"),
+              gte(schema.sslChecks.ts, open.startedAt),
+            ))
+            .orderBy(desc(schema.sslChecks.ts), desc(schema.sslChecks.id))
+            .limit(1);
+          startedAt = expired?.notAfter ?? startedAt;
+        }
+        const eventName = `${wasExpiring ? "证书临期" : open.summary}告警已恢复`;
+        const durationSec = Math.max(0, now - startedAt);
+        const detail = `证书检查通过，当前证书到期时间为 ${formatDateTime(result.notAfter)}（北京时间）。`;
+        await sendTargetAlert(target, "ssl", {
+          title: `✅ ${target.name} ${eventName}`,
+          body: `${target.host}:${target.port} ${detail}本次异常持续 ${formatDuration(durationSec)}。`,
+          dedupKey: `ssl:resolved:${open.id}`,
+          dedupWindowSec: 3600,
+          event: { kind: "ssl", action: "resolved", incidentId: open.id },
+          feishu: { eventName, durationSec, detail },
+        }, now);
+      }
+      open = undefined;
+    }
     // 通知载荷要带事件 id，新建分支必须回填，否则外部机器人拿不到关联事件。
     let incidentId: number | null = open?.id ?? null;
     if (hasValidityIncident && !open) {
@@ -125,15 +162,13 @@ export async function runSslCycle(onlyUnchecked = false): Promise<void> {
           summary: incidentSummary,
           startedAt: now,
         })
+        .onConflictDoNothing()
         .returning({ id: schema.incidents.id });
+      if (!inserted) continue;
       incidentId = inserted.id;
     } else if (hasValidityIncident && open && open.summary !== incidentSummary) {
       await db.update(schema.incidents)
         .set({ summary: incidentSummary })
-        .where(eq(schema.incidents.id, open.id));
-    } else if (!hasValidityIncident && open) {
-      await db.update(schema.incidents)
-        .set({ resolvedAt: now })
         .where(eq(schema.incidents.id, open.id));
     }
 
@@ -158,9 +193,6 @@ export async function runSslCycle(onlyUnchecked = false): Promise<void> {
       }, now);
       continue;
     }
-    if (daysLeft === null) continue;
-
-    const band = THRESHOLD_BANDS.find((b) => daysLeft <= b.max);
     if (!band) continue;
 
     await sendTargetAlert(target, "ssl", {
@@ -171,7 +203,7 @@ export async function runSslCycle(onlyUnchecked = false): Promise<void> {
       event: { kind: "ssl", action: "open", incidentId, severity: "warning" },
       feishu: {
         eventName: band.label,
-        durationSec: hasValidityIncident ? now - (open?.startedAt ?? now) : null,
+        durationSec: now - (open?.startedAt ?? now),
         detail: `证书剩余 ${daysLeft} 天，到期时间 ${formatDateTime(result.notAfter)}（北京时间）。请在到期前续签并部署新证书，再确认对外端点已更新。`,
       },
     }, now);

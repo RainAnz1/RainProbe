@@ -1,5 +1,7 @@
 import assert from "node:assert/strict";
 import { createHmac } from "node:crypto";
+import { EventEmitter } from "node:events";
+import tls from "node:tls";
 import { mkdtempSync, rmSync, statSync } from "node:fs";
 import { createServer } from "node:net";
 import { tmpdir } from "node:os";
@@ -82,7 +84,9 @@ test("保存后测试发送使用面板凭据，接口只返回状态，清除�
   assert.equal((await cleared.json()).source, "environment");
 });
 
-test("新目标经 SSL 首检识别证书异常并发送飞书告警", async (t) => {
+test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通知", async (t) => {
+  let now = Date.parse("2026-11-20T07:20:30Z");
+  t.mock.method(Date, "now", () => now);
   const { PUT } = await import("@/app/api/admin/alerts/feishu/route");
   const { POST } = await import("@/app/api/targets/route");
   const { runSslCycle } = await import("@/lib/jobs/ssl");
@@ -113,7 +117,6 @@ test("新目标经 SSL 首检识别证书异常并发送飞书告警", async (t)
     return Response.json({ code: 0 });
   });
   await runSslCycle(true);
-  await runSslCycle(true);
 
   assert.equal(messages.length, 1);
   const card = JSON.parse(messages[0]).card;
@@ -127,4 +130,46 @@ test("新目标经 SSL 首检识别证书异常并发送飞书告警", async (t)
   assert.equal(checks.length, 1);
   assert.equal(checks[0].targetId, id);
   assert.equal(checks[0].status, "connection_error");
+
+  let remainingDays = 90;
+  t.mock.method(tls, "connect", () => {
+    const socket = Object.assign(new EventEmitter(), {
+      setTimeout() {},
+      destroy() {},
+      authorized: true,
+      getPeerCertificate: () => ({
+        raw: Buffer.from("certificate-fixture"),
+        valid_from: new Date(now - 86_400_000).toUTCString(),
+        valid_to: new Date(now + remainingDays * 86_400_000).toUTCString(),
+        subject: { CN: "127.0.0.1" },
+        subjectaltname: "IP Address:127.0.0.1",
+        issuer: { CN: "Test CA" },
+      }),
+    });
+    queueMicrotask(() => socket.emit("secureConnect"));
+    return socket;
+  });
+  now += 5 * 60_000;
+  await runSslCycle(true);
+  await runSslCycle(true);
+  assert.equal(messages.length, 2);
+  const recovery = JSON.parse(messages[1]).card;
+  assert.equal(recovery.header.title.content, "【恢复】 · 证书测试目标 TLS 连接失败告警已恢复");
+  assert.equal(recovery.header.template, "green");
+  assert.match(recovery.elements[0].text.content, /持续时间：5 分钟/);
+  assert.match(recovery.elements[0].text.content, /明细：.*证书检查通过/);
+  const [incident] = await db.select().from(schema.incidents);
+  assert.equal(incident.resolvedAt, now / 1000);
+
+  remainingDays = 14;
+  await runSslCycle();
+  assert.equal(JSON.parse(messages[2]).card.header.title.content, "【告警】 · 证书测试目标 证书 14 天内到期");
+  now += 2 * 3600_000;
+  remainingDays = 90;
+  await runSslCycle(true);
+  await runSslCycle(true);
+  assert.equal(messages.length, 4);
+  const renewed = JSON.parse(messages[3]).card;
+  assert.equal(renewed.header.title.content, "【恢复】 · 证书测试目标 证书临期告警已恢复");
+  assert.match(renewed.elements[0].text.content, /持续时间：2 小时/);
 });

@@ -8,19 +8,25 @@ import { getRecentLocalProbes, hasRecoveredFromProbes, isCleanProbe, LOCAL_PROBE
 import { classifyProbeError, PROBE_ERROR_LABELS, type ProbeErrorKind } from "@/lib/probes/probe-error";
 import type { PingOutcome } from "@/lib/probes/tcp";
 import { sendTargetAlert } from "@/lib/alerts";
+import { formatDuration } from "@/lib/format";
+import { resolveIncident } from "@/lib/jobs/incidents";
 import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 
 const PROBE_CONCURRENCY = 8;
 
 const PROBE_GUIDANCE: Record<ProbeErrorKind, string> = {
-  timeout: "检查服务是否在线、目标端口是否放行，并从 监控主机 侧复测连通性。",
-  dns: "检查域名解析记录、DNS 服务和 监控主机 的 DNS 配置。",
+  timeout: "检查服务是否在线、目标端口是否放行，并从监控主机侧复测连通性。",
+  dns: "检查域名解析记录、DNS 服务和监控主机的 DNS 配置。",
   connection_refused: "检查服务进程是否启动，并确认目标端口处于监听状态。",
   tls: "检查 HTTPS 端口的证书有效期、域名匹配和证书链。",
   http_status: "查看应用和反向代理日志，核对健康检查路径与预期状态码。",
-  network: "检查 监控主机 到目标的路由、防火墙和网络连接。",
-  unknown: "检查服务日志和监听端口，并从 监控主机 侧复测。",
+  network: "检查监控主机到目标的路由、防火墙和网络连接。",
+  unknown: "检查服务日志和监听端口，并从监控主机侧复测。",
 };
+
+function probeFailureName(kind: ProbeErrorKind): string {
+  return kind === "unknown" ? "服务不可用" : PROBE_ERROR_LABELS[kind];
+}
 
 /** 仅在真正发出升级通知时调用，避免每轮都多一次统计查询。 */
 async function countFailedProbesSince(targetId: number, startedAt: number): Promise<number> {
@@ -130,7 +136,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       dedupWindowSec: 30 * 86_400,
       event: { kind: "down", action: "open", incidentId, severity: unstable ? "warning" : "critical" },
       feishu: {
-        eventName: unstable || errorKind === "unknown" ? problem : PROBE_ERROR_LABELS[errorKind],
+        eventName: unstable ? "连接不稳定" : probeFailureName(errorKind),
         durationSec: now - startedAt,
         detail: diagnosis,
       },
@@ -139,21 +145,23 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       `事件期间探测失败 ${await countFailedProbesSince(target.id, startedAt)} 次，最近异常：${detail}`,
     );
   } else if (open && hasRecoveredFromProbes(recent, target.recoveryThreshold)) {
-    const [resolved] = await db.update(schema.incidents)
-      .set({ resolvedAt: now })
-      .where(and(eq(schema.incidents.id, open.id), isNull(schema.incidents.resolvedAt)))
-      .returning({ id: schema.incidents.id });
-    if (!resolved) return;
+    if (!(await resolveIncident(open.id, now))) return;
+    const durationSec = Math.max(0, now - open.startedAt);
+    // 已有事件的摘要保存着首轮探测错误，或重试后连通的固定文案。
+    const problem = /^经过 \d+ 次重试后才连接成功$/.test(open.summary)
+      ? "连接不稳定"
+      : probeFailureName(classifyProbeError(open.summary));
+    const eventName = `${problem}告警已恢复`;
     await sendTargetAlert(target, "down", {
-      title: `🟢 ${target.name} 已恢复`,
-      body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次故障持续 ${Math.max(1, Math.round((now - open.startedAt) / 60))} 分钟`,
+      title: `🟢 ${target.name} ${eventName}`,
+      body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次异常持续 ${formatDuration(durationSec)}。`,
       dedupKey: `down:resolved:${open.id}`,
       dedupWindowSec: 3600,
       event: { kind: "down", action: "resolved", incidentId: open.id },
       feishu: {
-        eventName: "服务已恢复",
-        durationSec: now - open.startedAt,
-        detail: `已连续 ${target.recoveryThreshold} 次探测成功，服务恢复可用。若故障反复出现，请查看故障时段的应用或网络日志。`,
+        eventName,
+        durationSec,
+        detail: `已连续 ${target.recoveryThreshold} 次探测直接成功，服务恢复可用。`,
       },
     }, now);
   }

@@ -61,8 +61,8 @@ async function main(): Promise<void> {
   cron.schedule("* * * * *", () => runJob("probe", runProbeCycle), { noOverlap: true });
   // 首检和全量检查串行运行，防止重复开事件，也避免首检跨过 04:00 时跳过全量检查。
   let sslJob = Promise.resolve();
-  function scheduleSslCheck(onlyUnchecked: boolean): Promise<void> {
-    sslJob = sslJob.then(() => runJob(onlyUnchecked ? "ssl-initial" : "ssl", () => runSslCycle(onlyUnchecked)));
+  function scheduleSslCheck(onlyNewOrOpen: boolean): Promise<void> {
+    sslJob = sslJob.then(() => runJob(onlyNewOrOpen ? "ssl-initial" : "ssl", () => runSslCycle(onlyNewOrOpen)));
     return sslJob;
   }
   cron.schedule("0 4 * * *", () => scheduleSslCheck(false), { noOverlap: true });
@@ -82,7 +82,7 @@ async function main(): Promise<void> {
   );
 
   console.log(
-    "[worker] 调度完成：可用性每分钟，SSL 首检每 5 分钟，SSL 全量每日 04:00，被墙辅助检查每 30 分钟，维护每小时",
+    "[worker] 调度完成：可用性每分钟，SSL 首检与复查每 5 分钟，SSL 全量每日 04:00，被墙辅助检查每 30 分钟，维护每小时",
   );
 }
 
