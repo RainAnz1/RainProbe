@@ -159,5 +159,5 @@ const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.fro
 载荷含 `kind`/`action`/`severity`/`target` 等结构化字段和幂等键，完整契约见
 [外部通知机器人对接](integrations.md)。
 
-可用性探测每分钟运行。单轮探测完成时，超时或其他失败立即触发告警，重试后才连通则报告连接不稳定。
+可用性探测默认每 5 分钟运行，间隔可在系统页调整。单轮探测完成时，超时或其他失败立即触发告警，重试后才连通则报告连接不稳定。
 静默窗口、维护窗口与目标告警开关仍适用。达到连续无重试成功阈值后发送恢复通知。

@@ -49,7 +49,7 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
       <footer className="mx-auto max-w-6xl px-4 pb-10 text-xs text-zinc-600">
-        Server SSL · 服务器与 SSL 证书探针 · 延迟数据每分钟更新
+        Server SSL · 服务器与 SSL 证书探针
       </footer>
     </>
   );

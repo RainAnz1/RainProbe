@@ -4,6 +4,7 @@ import { Badge, StatCard } from "@/components/ui";
 import { formatDuration } from "@/lib/format";
 import { getWorkerHealth } from "@/lib/health";
 import { getTargetsWithStatus, summarize } from "@/lib/queries";
+import { readProbeSettings } from "@/lib/probe-settings";
 import { getTagsWithCount } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
@@ -49,7 +50,7 @@ export default async function OverviewPage() {
         <StatCard label="疑似被墙" value={s.gfwSuspected} tone="red" hint="启发式判定" />
       </div>
 
-      <TargetTable targets={rows} tags={tags} />
+      <TargetTable targets={rows} tags={tags} probeIntervalMinutes={readProbeSettings().intervalMinutes} />
     </div>
   );
 }

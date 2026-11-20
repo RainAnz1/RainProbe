@@ -1,7 +1,9 @@
 import type { Metadata } from "next";
+import { ProbeSettingsForm } from "@/components/ProbeSettingsForm";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, StatCard, type Tone } from "@/components/ui";
 import { formatDuration } from "@/lib/format";
+import { MAX_PROBE_INTERVAL_MINUTES, MIN_PROBE_INTERVAL_MINUTES, readProbeSettings } from "@/lib/probe-settings";
 import { getRuntimeSnapshot } from "@/lib/runtime";
 
 export const metadata: Metadata = { title: "系统状态" };
@@ -21,6 +23,7 @@ const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
 
 export default async function SystemPage() {
   const runtime = await getRuntimeSnapshot();
+  const { intervalMinutes } = readProbeSettings();
   return (
     <div className="space-y-6">
       <AutoRefresh seconds={30} />
@@ -41,6 +44,14 @@ export default async function SystemPage() {
           hint={runtime.application.nodeVersion}
         />
       </div>
+
+      <Card title="探测设置">
+        <ProbeSettingsForm
+          intervalMinutes={intervalMinutes}
+          minMinutes={MIN_PROBE_INTERVAL_MINUTES}
+          maxMinutes={MAX_PROBE_INTERVAL_MINUTES}
+        />
+      </Card>
 
       <Card
         title="后台调度任务"

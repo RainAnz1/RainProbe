@@ -7,7 +7,7 @@
 
 - NAS 部署使用 GitHub Actions 构建的单镜像，Web 和 worker 共用持久化目录。NAS 上只加载镜像。
 - 监控由部署机本地发起，支持目标 CRUD、TCP / ICMP / HTTP 探测、SSL 证书监控、标签、事件和告警。
-- 每分钟执行可用性探测，当轮失败或重试后才连通时处理告警。连续无重试成功达到目标阈值时恢复。
+- 可用性探测默认每 5 分钟，在系统页可调整为 1–1440 分钟，Web 和 worker 共用数据目录中的设置文件，当轮失败或重试后才连通时处理告警。连续无重试成功达到目标阈值时恢复。
 - Web 与 worker 共用数据库。SQLite 使用 WAL 与 `busy_timeout`。系统页展示应用版本与后台调度健康。
 - 内网部署默认关闭登录。设置 `AUTH_ENABLED=true` 与 `ADMIN_TOKEN` 可启用签名会话。
 - 飞书群机器人可在 `/alerts` 保存与测试。Web 与 worker 共享 `DATA_DIR/feishu-settings.json`，接口返回脱敏状态。

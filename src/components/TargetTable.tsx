@@ -56,9 +56,11 @@ type StatusFilter = "all" | TargetStatus;
 export function TargetTable({
   targets,
   tags,
+  probeIntervalMinutes,
 }: {
   targets: TargetRow[];
   tags: TagOption[];
+  probeIntervalMinutes: number;
 }) {
   const router = useRouter();
   const [search, setSearch] = useState("");
@@ -222,7 +224,8 @@ export function TargetTable({
           导入
         </button>
         <span className="ml-auto text-xs text-zinc-500">
-          每 5 分钟自动探测 · 页面 60 秒自动刷新
+          <Link href="/system#probe-interval" className="hover:text-zinc-200">每 {probeIntervalMinutes} 分钟探测</Link>
+          {" · 页面 60 秒自动刷新"}
         </span>
       </div>
 

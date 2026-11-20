@@ -1,10 +1,11 @@
 import { eq, gt, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
+import { readProbeSettings } from "@/lib/probe-settings";
 
 export const WORKER_STALE_AFTER_SECONDS = 150;
 
 export const JOB_DEFINITIONS = [
-  { name: "probe", label: "延迟探测", schedule: "每分钟", staleAfterSeconds: 4 * 60 },
+  { name: "probe", label: "延迟探测" },
   { name: "ssl", label: "SSL 检查", schedule: "每日 04:00", staleAfterSeconds: 27 * 60 * 60 },
   { name: "ssl-initial", label: "SSL 首检与复查", schedule: "每 5 分钟", staleAfterSeconds: 15 * 60 },
   { name: "gfw", label: "被墙辅助检查", schedule: "每 30 分钟", staleAfterSeconds: 2 * 60 * 60 },
@@ -149,7 +150,11 @@ export async function getJobHealth(now = nowSec()): Promise<JobHealth[]> {
     .select()
     .from(schema.jobStatuses);
   const rows = new Map(allRows.map((row: JobStatusRow) => [row.name, row] as const));
+  const { intervalMinutes } = readProbeSettings();
   return JOB_DEFINITIONS.map((definition) => {
+    const { schedule, staleAfterSeconds } = definition.name === "probe"
+      ? { schedule: `每 ${intervalMinutes} 分钟`, staleAfterSeconds: (intervalMinutes + 3) * 60 }
+      : definition;
     const row = rows.get(definition.name);
     const values = {
       lastStartedAt: row?.lastStartedAt ?? null,
@@ -162,8 +167,8 @@ export async function getJobHealth(now = nowSec()): Promise<JobHealth[]> {
     return {
       name: definition.name,
       label: definition.label,
-      schedule: definition.schedule,
-      status: classifyJobStatus(values, now, definition.staleAfterSeconds),
+      schedule,
+      status: classifyJobStatus(values, now, staleAfterSeconds),
       ...values,
     };
   });

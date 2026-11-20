@@ -2,6 +2,7 @@ import cron from "node-cron";
 import { dbReady } from "@/lib/db";
 import { runGfwCycle } from "@/lib/jobs/gfw";
 import { runMaintenance } from "@/lib/jobs/maintenance";
+import { createProbeScheduler } from "@/lib/jobs/probe-scheduler";
 import { runProbeCycle } from "@/lib/jobs/probe";
 import { runSslCycle } from "@/lib/jobs/ssl";
 import {
@@ -50,15 +51,15 @@ async function main(): Promise<void> {
 
   await recordServiceHeartbeat("worker", { pid: process.pid, state: "starting" });
   console.log("[worker] 启动，先执行一轮完整探测…");
-  await runJob("probe", runProbeCycle);
+  const checkProbe = createProbeScheduler(() => runJob("probe", runProbeCycle));
+  await checkProbe();
   await runJob("ssl", runSslCycle);
   await runJob("gfw", runGfwCycle);
   await runJob("maintenance", runMaintenance);
   await heartbeat();
 
-  // noOverlap：上一轮任务未结束时跳过本次触发，避免周期重叠导致重复开事件
-  // 延迟探测：每分钟
-  cron.schedule("* * * * *", () => runJob("probe", runProbeCycle), { noOverlap: true });
+  // 每 5 秒读取间隔。调度器只在到期且上一轮结束后开始探测。
+  cron.schedule("*/5 * * * * *", checkProbe);
   // 首检和全量检查串行运行，防止重复开事件，也避免首检跨过 04:00 时跳过全量检查。
   let sslJob = Promise.resolve();
   function scheduleSslCheck(onlyNewOrOpen: boolean): Promise<void> {
@@ -82,7 +83,7 @@ async function main(): Promise<void> {
   );
 
   console.log(
-    "[worker] 调度完成：可用性每分钟，SSL 首检与复查每 5 分钟，SSL 全量每日 04:00，被墙辅助检查每 30 分钟，维护每小时",
+    "[worker] 调度完成：可用性按面板间隔，SSL 首检与复查每 5 分钟，SSL 全量每日 04:00，被墙辅助检查每 30 分钟，维护每小时",
   );
 }
 

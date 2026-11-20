@@ -6,7 +6,7 @@
 
 ## 核心能力
 
-- **延迟监控**：每分钟从部署主机探测一次（TCPing / ICMP / HTTP），支持每目标超时与重试，记录延迟历史与可用率
+- **延迟监控**：从部署主机按可配置间隔探测（默认 5 分钟）（TCPing / ICMP / HTTP），支持每目标超时与重试，记录延迟历史与可用率
 - **HTTP 精细监控**：可显式选择 HTTP/HTTPS，配置路径、GET/HEAD、期望状态码范围和可选 Host 请求头
 - **IPv4/IPv6 双栈**：域名、IPv4 和纯 IPv6 目标均可执行 TCP、ICMP、HTTP 与 SSL 探测
 - **标签管理**：顶部标签管理支持新建、重命名和删除，新增或编辑目标时可直接选择
@@ -37,7 +37,7 @@ GIT_COMMIT=$(git rev-parse --short HEAD) docker compose up -d --build
 - `web` 健康后才启动 `worker` 与 Caddy；总览页会显示后台调度服务的实时心跳状态
 - `/system` 展示版本和后台调度详情；Compose 默认将每个容器日志限制为 3 个、每个 10 MiB
 - `.env` 中把 `DOMAIN` 设为你的域名（如 `probe.example.com`），Caddy 自动签发 HTTPS；留 `:80` 则走 HTTP
-- 数据存储在 `./data/server-ssl.db`（SQLite，WAL 模式），更新镜像时继续挂载该目录
+- SQLite 数据库和探测间隔配置保存在 `./data`，更新镜像时继续挂载该目录
 - 默认不启用登录（`AUTH_ENABLED=false`），任何能访问站点的人都可以新增/删除监控目标。
   适合内网或组织内部使用；公网部署请设置 `AUTH_ENABLED=true` 并配置强随机 `ADMIN_TOKEN`，
   或按[安全配置文档](docs/security.md)启用 Caddy `basic_auth`
@@ -60,7 +60,7 @@ docker compose -p server-ssl-nas -f docker-compose.yml -f deploy/compose.nas.yml
 ```
 
 面板直接监听 `http://NAS_BIND_IP:8765`。面板和探测进程共用一个镜像，局域网与 WireGuard 客户端
-通过 NAS 的内网地址访问。请保持路由器上的 8765 公网端口转发关闭。监控数据和飞书面板配置保存在部署目录的 `data/` 中。更新时保持该目录挂载不变。
+通过 NAS 的内网地址访问。请保持路由器上的 8765 公网端口转发关闭。监控数据、飞书和探测间隔配置保存在部署目录的 `data/` 中。更新时保持该目录挂载不变。
 
 ## 访问控制与告警配置
 
@@ -68,7 +68,7 @@ docker compose -p server-ssl-nas -f docker-compose.yml -f deploy/compose.nas.yml
 添加域名或 IP 和 TLS 端口时，开启「监控 SSL 证书」和「SSL 证书」告警。后台每 5 分钟检查新目标和有未恢复证书告警的目标，每日 04:00 全量检查。
 检查发现证书临期、无效或恢复时发送对应通知。面板设置即时生效，优先于下表中的飞书环境变量。
 
-可用性探测每分钟运行一次。探测超时或失败时，当轮立即发送不可用告警。重试后才连通时，当轮发送连接不稳定告警。
+在「系统 → 探测设置」可填写 1–1440 的整数分钟，默认 5 分钟。后台从最近一轮开始时间按新间隔安排下轮。探测超时或失败时，当轮立即发送不可用告警。重试后才连通时，当轮发送连接不稳定告警。
 同一故障的同类告警按渠道去重，达到目标配置的连续无重试成功次数后发送恢复通知。
 飞书卡片展示事件、域名或 IP、持续时间、北京时间快照和明细。恢复卡片以「【恢复】」开头并显示异常总时长。
 
@@ -137,7 +137,7 @@ npm run typecheck && npm run lint
 
 | 任务 | 周期 | 说明 |
 |---|---|---|
-| 可用性探测 | 每分钟 | TCP / ICMP / HTTP；当轮失败或重试后才连通即处理告警 |
+| 可用性探测 | 默认每 5 分钟，可在系统页设为 1–1440 分钟 | TCP / ICMP / HTTP；当轮失败或重试后才连通即处理告警 |
 | SSL 检查 | 每 5 分钟首检或复查未恢复告警，每日 04:00 全量检查 | 读取证书链，记录签发者/有效期，分级告警 |
 | 被墙检测 | 每 30 分钟 | TCP 80/443 + HTTP + ICMP，全部超时计 1 次，连续 3 次判疑似被墙 |
 
@@ -150,6 +150,8 @@ GET    /api/health/ready                        Web 就绪检查（数据库可�
 GET    /api/auth/session                        当前访问角色与认证配置（不返回秘密）
 POST   /api/auth/login                          管理令牌登录（失败限流）
 DELETE /api/auth/login                          退出管理员会话
+GET    /api/admin/probe-settings                读取探测间隔（需管理授权）
+PUT    /api/admin/probe-settings                更新探测间隔，JSON { intervalMinutes: 5 }（需管理授权）
 GET    /api/admin/security-audit                最近安全审计（需管理授权）
 GET    /api/admin/alerts                        告警渠道状态与发送记录（需管理授权）
 POST   /api/admin/alerts                        向指定渠道发送测试通知（需管理授权）
