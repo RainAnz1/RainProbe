@@ -4,6 +4,7 @@ on:
   push:
     branches: [main]
   pull_request:
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -54,6 +55,27 @@ jobs:
           docker logs smoke
           docker rm -f smoke
           exit 1
+      - name: 打包 NAS 运行镜像
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        shell: bash
+        run: |
+          export GIT_COMMIT="${GITHUB_SHA:0:12}"
+          export NAS_BIND_IP=127.0.0.1
+          docker compose -f docker-compose.yml -f deploy/compose.nas.yml config -q
+          docker pull caddy:2
+          docker tag server-ssl:ci "server-ssl-nas:$GIT_COMMIT"
+          docker tag caddy:2 "server-ssl-nas-caddy:$GIT_COMMIT"
+          cd "$RUNNER_TEMP"
+          docker save "server-ssl-nas:$GIT_COMMIT" "server-ssl-nas-caddy:$GIT_COMMIT" | gzip -1 > server-ssl-nas-linux-amd64.tar.gz
+          sha256sum server-ssl-nas-linux-amd64.tar.gz > server-ssl-nas-linux-amd64.sha256
+      - uses: actions/upload-artifact@v7
+        if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'
+        with:
+          name: server-ssl-nas-linux-amd64
+          path: ${{ runner.temp }}/server-ssl-nas-linux-amd64.*
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
 
   feishu-gateway:
     runs-on: ubuntu-latest

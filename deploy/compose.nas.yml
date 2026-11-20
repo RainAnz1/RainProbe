@@ -1,0 +1,18 @@
+services:
+  web:
+    build: !reset null
+    image: server-ssl-nas:${GIT_COMMIT:?set the image commit}
+    pull_policy: never
+    command: ["npm", "run", "start", "--", "--hostname", "127.0.0.1", "--port", "18765"]
+    healthcheck:
+      test: ["CMD", "node", "-e", "fetch('http://127.0.0.1:18765/api/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+  worker:
+    image: server-ssl-nas:${GIT_COMMIT:?set the image commit}
+    pull_policy: never
+  caddy:
+    image: server-ssl-nas-caddy:${GIT_COMMIT:?set the image commit}
+    pull_policy: never
+    environment:
+      NAS_BIND_IP: ${NAS_BIND_IP:?set the NAS private IPv4 address}
+    volumes:
+      - ./deploy/Caddyfile.nas:/etc/caddy/Caddyfile:ro
