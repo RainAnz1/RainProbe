@@ -138,6 +138,7 @@ describe("对外通知机器人对接", () => {
       dedupKey,
       dedupWindowSec: 3600,
       event: { kind: "down", action: "open", incidentId: 77 },
+      feishu: { eventName: "不可用", durationSec: 0, detail: "飞书卡片明细" },
     });
 
     const { notifications } = await listNotifications(beforeCursor, 10);
@@ -146,6 +147,7 @@ describe("对外通知机器人对接", () => {
     assert.equal(payload.version, 1);
     assert.equal(payload.id, dedupKey);
     assert.equal(payload.kind, "down");
+    assert.ok(!("feishu" in payload));
     assert.equal(payload.action, "open");
     assert.equal(payload.severity, "critical");
     assert.equal(payload.level, null);
@@ -394,6 +396,7 @@ describe("对外通知机器人对接", () => {
       dedupKey: `down:open:contract:${targetId}`,
       dedupWindowSec: 3600,
       event: { kind: "down", action: "open", incidentId: 4242 },
+      feishu: { eventName: "不可用", durationSec: 0, detail: "飞书卡片明细" },
     });
 
     const { notifications } = await listNotifications(beforeCursor, 10);

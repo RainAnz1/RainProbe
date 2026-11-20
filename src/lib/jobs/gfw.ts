@@ -80,14 +80,19 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
         .returning({ id: schema.incidents.id });
       incidentId = inserted.id;
     }
+    const startedAt = open?.startedAt ?? now;
     await sendTargetAlert(target, "gfw", {
       title: `🚫 ${target.name} 疑似被墙`,
       body: `${target.host} 连续 ${GFW_CONFIRM_COUNT} 次探测全部超时。单点判定仅供参考，请用国内网络手动验证。`,
       dedupKey: `gfw:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
-      event: { kind: "gfw", action: "open", incidentId },
+      event: { kind: "gfw", action: "open", incidentId, severity: "warning" },
+      feishu: {
+        eventName: "疑似被墙",
+        durationSec: now - startedAt,
+        detail: `从监控主机发起的 TCP、HTTP 和 ICMP 探测已连续 ${GFW_CONFIRM_COUNT} 轮超时。请从受影响的网络复测，并检查服务状态和防火墙规则。`,
+      },
     }, now);
-    const startedAt = open?.startedAt ?? now;
     await escalateSustainedIncident(target, "gfw", { id: incidentId, startedAt }, now, () =>
       "多轮 TCP/HTTP/ICMP 探测持续全部超时，单点判定仅供参考",
     );
@@ -101,6 +106,11 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       dedupKey: `gfw:resolved:${open.id}`,
       dedupWindowSec: 3600,
       event: { kind: "gfw", action: "resolved", incidentId: open.id },
+      feishu: {
+        eventName: "可达性已恢复",
+        durationSec: now - open.startedAt,
+        detail: "本轮辅助探测已收到正常响应。若用户仍反馈访问异常，请从受影响的网络复测。",
+      },
     }, now);
   }
 }

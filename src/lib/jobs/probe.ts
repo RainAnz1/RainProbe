@@ -5,12 +5,22 @@ import { mapWithConcurrency } from "@/lib/concurrency";
 import { errorText } from "@/lib/errors";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
 import { getRecentLocalProbes, hasRecoveredFromProbes, isCleanProbe, LOCAL_PROBE_NODE_ID } from "@/lib/queries";
-import { classifyProbeError } from "@/lib/probes/probe-error";
+import { classifyProbeError, PROBE_ERROR_LABELS, type ProbeErrorKind } from "@/lib/probes/probe-error";
 import type { PingOutcome } from "@/lib/probes/tcp";
 import { sendTargetAlert } from "@/lib/alerts";
 import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 
 const PROBE_CONCURRENCY = 8;
+
+const PROBE_GUIDANCE: Record<ProbeErrorKind, string> = {
+  timeout: "检查服务是否在线、目标端口是否放行，并从 监控主机 侧复测连通性。",
+  dns: "检查域名解析记录、DNS 服务和 监控主机 的 DNS 配置。",
+  connection_refused: "检查服务进程是否启动，并确认目标端口处于监听状态。",
+  tls: "检查 HTTPS 端口的证书有效期、域名匹配和证书链。",
+  http_status: "查看应用和反向代理日志，核对健康检查路径与预期状态码。",
+  network: "检查 监控主机 到目标的路由、防火墙和网络连接。",
+  unknown: "检查服务日志和监听端口，并从 监控主机 侧复测。",
+};
 
 /** 仅在真正发出升级通知时调用，避免每轮都多一次统计查询。 */
 async function countFailedProbesSince(targetId: number, startedAt: number): Promise<number> {
@@ -88,9 +98,10 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
 
   if (!isCleanProbe(latest)) {
     const unstable = latest.ok;
+    const errorKind = latest.errorKind ?? classifyProbeError(latest.error);
     const problem = unstable
       ? "连接不稳定"
-      : (latest.errorKind ?? classifyProbeError(latest.error)) === "timeout"
+      : errorKind === "timeout"
         ? "连接超时"
         : "不可用";
     const detail = unstable
@@ -107,14 +118,23 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       incidentId = inserted.id;
     }
 
+    const startedAt = open?.startedAt ?? now;
+    const method = target.checkMethod.toUpperCase();
+    const diagnosis = unstable
+      ? `本轮 ${method} 探测经过 ${latest.retryCount} 次重试后才成功。请检查网络丢包、服务负载和代理日志。`
+      : `本轮 ${method} 探测失败（${PROBE_ERROR_LABELS[errorKind]}）：${detail}。请${PROBE_GUIDANCE[errorKind]}`;
     await sendTargetAlert(target, "down", {
       title: `${unstable ? "🟠" : "🔴"} ${target.name} ${problem}`,
       body: `${target.host}:${target.port} 本轮探测：${detail}`,
       dedupKey: unstable ? `down:unstable:${incidentId}` : `down:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
       event: { kind: "down", action: "open", incidentId, severity: unstable ? "warning" : "critical" },
+      feishu: {
+        eventName: unstable || errorKind === "unknown" ? problem : PROBE_ERROR_LABELS[errorKind],
+        durationSec: now - startedAt,
+        detail: diagnosis,
+      },
     }, now);
-    const startedAt = open?.startedAt ?? now;
     await escalateSustainedIncident(target, "down", { id: incidentId, startedAt }, now, async () =>
       `事件期间探测失败 ${await countFailedProbesSince(target.id, startedAt)} 次，最近异常：${detail}`,
     );
@@ -130,6 +150,11 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       dedupKey: `down:resolved:${open.id}`,
       dedupWindowSec: 3600,
       event: { kind: "down", action: "resolved", incidentId: open.id },
+      feishu: {
+        eventName: "服务已恢复",
+        durationSec: now - open.startedAt,
+        detail: `已连续 ${target.recoveryThreshold} 次探测成功，服务恢复可用。若故障反复出现，请查看故障时段的应用或网络日志。`,
+      },
     }, now);
   }
 }

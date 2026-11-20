@@ -109,14 +109,20 @@ test("新目标经 SSL 首检识别证书异常并发送飞书告警", async (t)
 
   const messages: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
-    if (input === url) messages.push(JSON.parse(String(init?.body)).card.header.title.content);
+    if (input === url) messages.push(String(init?.body));
     return Response.json({ code: 0 });
   });
   await runSslCycle(true);
   await runSslCycle(true);
 
   assert.equal(messages.length, 1);
-  assert.match(messages[0], /证书测试目标/);
+  const card = JSON.parse(messages[0]).card;
+  assert.equal(card.header.title.content, "【告警】 · 证书测试目标 TLS 连接失败");
+  const lines = card.elements[0].text.content.split("\n");
+  assert.equal(lines[0], `域名 / IP：127.0.0.1:${address.port}`);
+  assert.equal(lines[1], "持续时间：0 秒");
+  assert.match(lines[2], /^快照时间：.*（北京时间）$/);
+  assert.match(lines[3], /^明细：TLS 连接失败.*HTTPS 服务、TLS 端口监听/);
   const checks = await db.select().from(schema.sslChecks);
   assert.equal(checks.length, 1);
   assert.equal(checks[0].targetId, id);

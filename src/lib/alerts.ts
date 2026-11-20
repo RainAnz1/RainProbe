@@ -6,9 +6,16 @@ import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type NotificationEvent } from "@/lib/notify-bot";
 import { feishuSettingsStatus, readFeishuConfiguration } from "@/lib/feishu-settings";
+import { formatDateTime, formatDuration } from "@/lib/format";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
+
+interface FeishuAlertDetails {
+  eventName: string;
+  durationSec: number | null;
+  detail: string;
+}
 
 export interface AlertMessage {
   title: string;
@@ -16,6 +23,7 @@ export interface AlertMessage {
   dedupKey: string;
   dedupWindowSec: number;
   event?: NotificationEvent;
+  feishu?: FeishuAlertDetails;
 }
 
 export interface AlertChannelStatus {
@@ -209,26 +217,38 @@ async function sendWebhook(title: string, body: string): Promise<void> {
   if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
 }
 
-async function sendFeishu(title: string, body: string, config: ReturnType<typeof readFeishuConfiguration>): Promise<void> {
+async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeishuConfiguration>): Promise<void> {
   if (!config.credentials) throw new Error("飞书 Webhook 未配置");
   const { url, secret } = config.credentials;
-  const timestamp = String(nowSec());
+  const now = nowSec();
+  const timestamp = String(now);
+  const target = msg.event?.target;
+  const host = target?.host ?? "";
+  const address = host.includes(":") ? `[${host}]` : host;
+  const test = msg.event?.action === "test";
+  const subject = msg.feishu ? `${target?.name ?? "Server SSL"} ${msg.feishu.eventName}` : msg.title;
+  const durationSec = msg.feishu?.durationSec;
+  const content = [
+    `域名 / IP：${target ? `${address}:${target.port}` : "—"}`,
+    `持续时间：${durationSec == null ? "—" : formatDuration(Math.max(0, durationSec))}`,
+    `快照时间：${formatDateTime(now, { seconds: true })}（北京时间）`,
+    `明细：${msg.feishu?.detail ?? msg.body}`,
+  ].join("\n");
+  const template = test ? "blue"
+    : msg.event?.action === "resolved" ? "green"
+      : msg.event?.severity === "warning" ? "orange" : "red";
+
   const payload: Record<string, unknown> = {
     msg_type: "interactive",
     card: {
       header: {
-        title: { tag: "plain_text", content: title },
-        template: "red",
+        title: { tag: "plain_text", content: `【${test ? "测试" : "告警"}】 · ${subject}` },
+        template,
       },
       elements: [
-        { tag: "div", text: { tag: "plain_text", content: body } },
-        { tag: "hr" },
-        {
-          tag: "note",
-          elements: [
-            { tag: "plain_text", content: `Server SSL · ${new Date(Number(timestamp) * 1000).toLocaleString("zh-CN", { hour12: false, timeZone: process.env.TZ || "Asia/Shanghai" })}` },
-          ],
-        },
+        { tag: "div", text: { tag: "plain_text", content } },
+        // 继续支持已有机器人的 Server SSL 关键词校验。
+        { tag: "note", elements: [{ tag: "plain_text", content: "Server SSL" }] },
       ],
     },
   };
@@ -283,7 +303,7 @@ const SENDERS: Record<AlertChannel, (
   telegram: sendTelegram,
   email: sendEmail,
   webhook: sendWebhook,
-  feishu: (title, body, _msg, config) => sendFeishu(title, body, config),
+  feishu: (_title, _body, msg, config) => sendFeishu(msg, config),
   bot: sendBot,
 };
 
@@ -335,7 +355,7 @@ export async function sendAlert(
 export async function sendTargetAlert(
   target: Target,
   kind: TargetAlertKind,
-  msg: AlertMessage,
+  msg: AlertMessage & { feishu: FeishuAlertDetails },
   now = Math.floor(Date.now() / 1000),
 ): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
   const decision = targetAlertDecision(target, kind, now);
@@ -354,6 +374,11 @@ export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliver
       dedupKey: `test:${channel}:${randomUUID()}`,
       dedupWindowSec: 0,
       event: { kind: "test", action: "test" },
+      feishu: {
+        eventName: "飞书测试通知",
+        durationSec: null,
+        detail: "收到此卡片表示面板可以向当前飞书群发送告警。",
+      },
     },
     { channels: [channel], bypassDedup: true },
   );

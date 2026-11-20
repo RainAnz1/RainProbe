@@ -91,8 +91,9 @@ test("宕机事件：开启一次、不重复开启、恢复后关闭", async ()
   assert.ok(afterUp[0].resolvedAt !== null);
 });
 
-test("首次探测超时立即尝试发送飞书告警，事件持续期间去重", async () => {
+test("首次探测超时立即发送飞书告警，恢复卡片显示故障持续时间", async (t) => {
   const now = Math.floor(Date.now() / 1000);
+  t.mock.method(Date, "now", () => now * 1000);
   const id = insertTarget(true, "first-timeout");
   insertProbe(id, now - 10, true);
   insertProbe(id, now, false);
@@ -110,7 +111,26 @@ test("首次探测超时立即尝试发送飞书告警，事件持续期间去�
     await reconcile(id);
     assert.equal(openIncidents(id).length, 1);
     assert.equal(deliveries.length, 1);
-    assert.match(deliveries[0], /连接超时/);
+    const card = JSON.parse(deliveries[0]).card;
+    assert.equal(card.header.title.content, "【告警】 · first-timeout 连接超时");
+    const lines = card.elements[0].text.content.split("\n");
+    assert.equal(lines[0], "域名 / IP：example.com:443");
+    assert.match(lines[1], /^持续时间：\d+ 秒$/);
+    assert.match(lines[2], /^快照时间：.*（北京时间）$/);
+    assert.match(lines[3], /^明细：.*TCP.*检查/);
+    assert.equal(card.header.template, "red");
+
+    const [incident] = openIncidents(id);
+    db.update(schema.incidents).set({ startedAt: now - 3660 })
+      .where(eq(schema.incidents.id, incident.id)).run();
+    insertProbe(id, now, true);
+    await reconcile(id);
+
+    assert.equal(deliveries.length, 2);
+    const recovery = JSON.parse(deliveries[1]).card;
+    assert.equal(recovery.header.title.content, "【告警】 · first-timeout 服务已恢复");
+    assert.equal(recovery.header.template, "green");
+    assert.match(recovery.elements[0].text.content, /持续时间：1 小时 1 分钟/);
   } finally {
     globalThis.fetch = oldFetch;
     delete process.env.ALERT_FEISHU_WEBHOOK_URL;

@@ -9,9 +9,15 @@ const DATE_OPTS: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
-export function formatDateTime(tsSec: number | null | undefined): string {
+export function formatDateTime(
+  tsSec: number | null | undefined,
+  { seconds = false }: { seconds?: boolean } = {},
+): string {
   if (!tsSec) return "—";
-  return new Date(tsSec * 1000).toLocaleString("zh-CN", DATE_OPTS);
+  return new Date(tsSec * 1000).toLocaleString(
+    "zh-CN",
+    seconds ? { ...DATE_OPTS, second: "2-digit" } : DATE_OPTS,
+  );
 }
 
 export function formatLatency(ms: number | null | undefined): string {

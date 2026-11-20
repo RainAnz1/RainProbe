@@ -307,7 +307,8 @@ describe("飞书告警渠道", () => {
     }
   });
 
-  test("飞书消息卡片包含标题、正文和时间", async () => {
+  test("飞书测试卡片统一字段顺序，快照时间固定为北京时间", async (t) => {
+    t.mock.method(Date, "now", () => Date.parse("2026-11-20T06:02:03Z"));
     clearAlertEnv();
     const captured: string[] = [];
     globalThis.fetch = async (_input, init) => {
@@ -321,13 +322,15 @@ describe("飞书告警渠道", () => {
       assert.equal(captured.length, 1);
       const parsed = JSON.parse(captured[0]);
       assert.equal(parsed.msg_type, "interactive");
-      assert.ok(parsed.card.header.title.content.includes("Server SSL"));
-      const elements = parsed.card.elements;
-      assert.ok(elements.some((e: Record<string, unknown>) => e.tag === "div"));
-      assert.ok(elements.some((e: Record<string, unknown>) => e.tag === "hr"));
-      assert.ok(elements.some((e: Record<string, unknown>) => e.tag === "note"));
-      const note = elements.find((e: Record<string, unknown>) => e.tag === "note");
-      assert.ok(JSON.stringify(note).includes("Server SSL"));
+      assert.equal(parsed.card.header.title.content, "【测试】 · Server SSL 飞书测试通知");
+      assert.equal(parsed.card.header.template, "blue");
+      assert.deepEqual(parsed.card.elements[1].elements, [{ tag: "plain_text", content: "Server SSL" }]);
+      assert.deepEqual(parsed.card.elements[0].text.content.split("\n"), [
+        "域名 / IP：—",
+        "持续时间：—",
+        "快照时间：2026/11/20 14:02:03（北京时间）",
+        "明细：收到此卡片表示面板可以向当前飞书群发送告警。",
+      ]);
     } finally {
       globalThis.fetch = originalFetch;
     }
