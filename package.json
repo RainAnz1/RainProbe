@@ -22,10 +22,10 @@
   "dependencies": {
     "better-sqlite3": "^13.0.3",
     "drizzle-orm": "^0.45.2",
-    "next": "^16.3.5",
-    "postgres": "^3.4.7",
+    "next": "^16.4.6",
     "node-cron": "^4.6.0",
-    "nodemailer": "^10.0.9",
+    "nodemailer": "^10.6.0",
+    "postgres": "^3.4.7",
     "react": "^19.3.0",
     "react-dom": "^19.3.0",
     "recharts": "^3.10.1",
@@ -38,7 +38,7 @@
     "@types/react-dom": "^19.3.0",
     "autoprefixer": "^10.6.0",
     "eslint": "^9.39.5",
-    "eslint-config-next": "^16.3.5",
+    "eslint-config-next": "^16.4.6",
     "postcss": "^8.5.28",
     "tailwindcss": "^3.4.19",
     "typescript": "^5.9.3"
