@@ -14,14 +14,14 @@ type ProbeModule = typeof import("@/lib/jobs/probe");
 
 let db: DbModule["db"];
 let schema: DbModule["schema"];
-let reconcileDownIncidents: ProbeModule["reconcileDownIncidents"];
+let reconcileDownIncident: ProbeModule["reconcileDownIncident"];
 let statusFromRecentProbes: typeof import("@/lib/queries")["statusFromRecentProbes"];
 
 before(async () => {
   const dbMod = await import("@/lib/db");
   db = dbMod.db;
   schema = dbMod.schema;
-  reconcileDownIncidents = (await import("@/lib/jobs/probe")).reconcileDownIncidents;
+  reconcileDownIncident = (await import("@/lib/jobs/probe")).reconcileDownIncident;
   statusFromRecentProbes = (await import("@/lib/queries")).statusFromRecentProbes;
 });
 
@@ -45,17 +45,23 @@ function insertTarget(enabled: boolean, name: string, recoveryThreshold = 1): nu
   return Number(r.lastInsertRowid);
 }
 
-function insertProbe(targetId: number, ts: number, ok: boolean): void {
+function insertProbe(targetId: number, ts: number, ok: boolean, retryCount = 0): void {
   db.insert(schema.probeResults)
     .values({
       targetId,
       ts,
       method: "tcp",
       ok,
+      retryCount,
       latencyMs: ok ? 10 : null,
       error: ok ? null : "timeout",
     })
     .run();
+}
+
+async function reconcile(targetId: number) {
+  const target = db.select().from(schema.targets).where(eq(schema.targets.id, targetId)).get()!;
+  await reconcileDownIncident(target);
 }
 
 function openIncidents(targetId: number) {
@@ -69,8 +75,8 @@ test("宕机事件：开启一次、不重复开启、恢复后关闭", async ()
   insertProbe(id, now - 20, false);
   insertProbe(id, now - 10, false);
 
-  await reconcileDownIncidents();
-  await reconcileDownIncidents(); // 事件已存在，不应重复开启
+  await reconcile(id);
+  await reconcile(id); // 事件已存在，不应重复开启
 
   const afterDown = openIncidents(id);
   assert.equal(afterDown.length, 1);
@@ -78,22 +84,39 @@ test("宕机事件：开启一次、不重复开启、恢复后关闭", async ()
   assert.equal(afterDown[0].resolvedAt, null);
 
   insertProbe(id, now, true);
-  await reconcileDownIncidents();
+  await reconcile(id);
 
   const afterUp = openIncidents(id);
   assert.equal(afterUp.length, 1);
   assert.ok(afterUp[0].resolvedAt !== null);
 });
 
-test("两次失败不触发宕机（阈值为连续 3 次）", async () => {
+test("首次探测超时立即尝试发送飞书告警，事件持续期间去重", async () => {
   const now = Math.floor(Date.now() / 1000);
-  const id = insertTarget(true, "two-fails");
-  insertProbe(id, now - 20, false);
-  insertProbe(id, now - 10, false);
-
-  await reconcileDownIncidents();
-
-  assert.equal(openIncidents(id).length, 0);
+  const id = insertTarget(true, "first-timeout");
+  insertProbe(id, now - 10, true);
+  insertProbe(id, now, false);
+  const url = "https://open.feishu.cn/open-apis/bot/v2/hook/fake";
+  const deliveries: string[] = [];
+  const oldFetch = globalThis.fetch;
+  globalThis.fetch = async (input, init) => {
+    assert.equal(input, url);
+    deliveries.push(String(init?.body));
+    return Response.json({ code: 0 });
+  };
+  process.env.ALERT_FEISHU_WEBHOOK_URL = url;
+  try {
+    await reconcile(id);
+    await reconcile(id);
+    assert.equal(openIncidents(id).length, 1);
+    assert.equal(deliveries.length, 1);
+    assert.match(deliveries[0], /连接超时/);
+  } finally {
+    globalThis.fetch = oldFetch;
+    delete process.env.ALERT_FEISHU_WEBHOOK_URL;
+    db.delete(schema.targets).where(eq(schema.targets.id, id)).run();
+    db.delete(schema.alertsLog).run();
+  }
 });
 
 test("宕机事件达到目标连续成功阈值后才恢复", async () => {
@@ -102,18 +125,18 @@ test("宕机事件达到目标连续成功阈值后才恢复", async () => {
   insertProbe(id, now - 30, false);
   insertProbe(id, now - 20, false);
   insertProbe(id, now - 10, false);
-  await reconcileDownIncidents();
+  await reconcile(id);
 
   insertProbe(id, now, true);
-  await reconcileDownIncidents();
+  await reconcile(id);
   assert.equal(openIncidents(id)[0].resolvedAt, null);
 
   insertProbe(id, now + 1, true);
-  await reconcileDownIncidents();
+  await reconcile(id);
   assert.equal(openIncidents(id)[0].resolvedAt, null);
 
   insertProbe(id, now + 2, true);
-  await reconcileDownIncidents();
+  await reconcile(id);
   assert.ok(openIncidents(id)[0].resolvedAt !== null);
 });
 
@@ -130,7 +153,7 @@ test("已停用目标不参与事件判定", async () => {
   insertProbe(id, now - 20, false);
   insertProbe(id, now - 10, false);
 
-  await reconcileDownIncidents();
+  await reconcile(id);
 
   assert.equal(openIncidents(id).length, 0);
 });
@@ -148,7 +171,7 @@ test("维护窗口继续生成故障事件，但不会发送告警", async () =>
   process.env.ALERT_WEBHOOK_URL = "http://127.0.0.1:9/hook";
   const before = db.select().from(schema.alertsLog).all().length;
   try {
-    await reconcileDownIncidents();
+    await reconcile(id);
     assert.equal(openIncidents(id).length, 1, "维护期间仍应保留真实故障事件");
     assert.equal(db.select().from(schema.alertsLog).all().length, before, "维护期间不应发送通知");
 
@@ -156,7 +179,7 @@ test("维护窗口继续生成故障事件，但不会发送告警", async () =>
       .set({ maintenanceUntil: now - 1 })
       .where(eq(schema.targets.id, id))
       .run();
-    await reconcileDownIncidents();
+    await reconcile(id);
     assert.ok(db.select().from(schema.alertsLog).all().length > before, "维护结束后仍在持续的故障应发送通知");
   } finally {
     delete process.env.ALERT_WEBHOOK_URL;
@@ -177,20 +200,20 @@ test("告警重试：发送失败后按事件重试，成功后静默", async ()
 
   // 不可达端口：发送失败
   process.env.ALERT_WEBHOOK_URL = "http://127.0.0.1:9/hook";
-  await reconcileDownIncidents();
+  await reconcile(id);
   let logs = db.select().from(schema.alertsLog).all();
   assert.ok(logs.length >= 1, "失败应有发送记录");
   assert.ok(logs.every((l) => !l.ok));
   const key = logs[0].dedupKey;
 
-  await reconcileDownIncidents();
+  await reconcile(id);
   logs = db.select().from(schema.alertsLog).all();
   assert.equal(logs.length, 1, "退避时间内不应立即重试");
   db.update(schema.alertsLog)
     .set({ nextRetryAt: now - 1 })
     .where(eq(schema.alertsLog.dedupKey, key))
     .run();
-  await reconcileDownIncidents();
+  await reconcile(id);
   logs = db.select().from(schema.alertsLog).all();
   assert.ok(logs.length >= 2, "退避结束后应自动重试");
   assert.ok(logs.every((l) => l.dedupKey === key), "同一事件的去重键应稳定");
@@ -208,12 +231,12 @@ test("告警重试：发送失败后按事件重试，成功后静默", async ()
       .set({ nextRetryAt: now - 1 })
       .where(eq(schema.alertsLog.dedupKey, key))
       .run();
-    await reconcileDownIncidents();
+    await reconcile(id);
     logs = db.select().from(schema.alertsLog).all();
     assert.ok(logs.some((l) => l.ok), "应有成功发送记录");
     const countAfterSuccess = logs.length;
 
-    await reconcileDownIncidents();
+    await reconcile(id);
     logs = db.select().from(schema.alertsLog).all();
     assert.equal(logs.length, countAfterSuccess, "成功后同一事件应静默");
   } finally {
@@ -222,51 +245,29 @@ test("告警重试：发送失败后按事件重试，成功后静默", async ()
   }
 });
 
-test("只上报主机指标的节点不能用陈旧探测数据阻塞宕机事件", async () => {
+test("重试后成功报连接不稳定，首次无重试成功后恢复", async () => {
   const now = Math.floor(Date.now() / 1000);
-  const id = insertTarget(true, "stale-node-block");
+  const id = insertTarget(true, "retry-unstable");
+  insertProbe(id, now - 1, true, 1);
+  await reconcile(id);
+  const [incident] = openIncidents(id);
+  assert.equal(incident.resolvedAt, null);
+  assert.match(incident.summary, /重试/);
+  assert.equal(statusFromRecentProbes([{ ok: true, retryCount: 1 }]), "degraded");
 
-  // 两个节点的 last_seen_at 都是新鲜的：metrics-only 节点靠上报主机指标刷新心跳，
-  // 但它的探测数据已经是两小时前的成功记录。修复前这些陈旧成功会让 isDown 恒为 false。
-  db.insert(schema.probeNodes)
-    .values([
-      {
-        id: "prober-fresh",
-        name: "探测节点",
-        tokenHash: "hash-prober",
-        lastSeenAt: now,
-        registeredAt: now,
-      },
-      {
-        id: "metrics-only",
-        name: "只报主机指标的节点",
-        tokenHash: "hash-metrics",
-        lastSeenAt: now,
-        registeredAt: now,
-      },
-    ])
+  insertProbe(id, now, true);
+  await reconcile(id);
+  assert.notEqual(openIncidents(id)[0].resolvedAt, null);
+});
+
+test("历史远程探测不会覆盖本机的告警结果", async () => {
+  const now = Math.floor(Date.now() / 1000);
+  const id = insertTarget(true, "local-only");
+  insertProbe(id, now - 1, false);
+  db.insert(schema.probeResults)
+    .values({ targetId: id, nodeId: "former-agent", ts: now, method: "tcp", ok: true, latencyMs: 10 })
     .run();
 
-  try {
-    for (const ts of [now - 30, now - 20, now - 10]) {
-      db.insert(schema.probeResults)
-        .values({ targetId: id, nodeId: "prober-fresh", ts, method: "tcp", ok: false, error: "timeout" })
-        .run();
-    }
-    for (const ts of [now - 7220, now - 7210, now - 7200]) {
-      db.insert(schema.probeResults)
-        .values({ targetId: id, nodeId: "metrics-only", ts, method: "tcp", ok: true, latencyMs: 10 })
-        .run();
-    }
-
-    await reconcileDownIncidents();
-
-    const open = openIncidents(id);
-    assert.equal(open.length, 1, "陈旧的成功记录不应阻止宕机事件开启");
-    assert.equal(open[0].resolvedAt, null);
-  } finally {
-    db.update(schema.targets).set({ enabled: false }).where(eq(schema.targets.id, id)).run();
-    db.delete(schema.probeNodes).where(eq(schema.probeNodes.id, "prober-fresh")).run();
-    db.delete(schema.probeNodes).where(eq(schema.probeNodes.id, "metrics-only")).run();
-  }
+  await reconcile(id);
+  assert.equal(openIncidents(id).length, 1);
 });

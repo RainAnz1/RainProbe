@@ -339,7 +339,13 @@ const MIGRATIONS: PgMigration[] = [
       await sql.unsafe(SEED_LOCAL_NODE, [Math.floor(Date.now() / 1000)]);
     },
   },
-  // 后续迁移在此追加，SQLite 和 PG 同时维护
+  {
+    version: 16,
+    name: "probe_retry_count",
+    up: async (sql) => {
+      await sql.unsafe("ALTER TABLE probe_results ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0");
+    },
+  },
 ];
 
 export const PG_CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

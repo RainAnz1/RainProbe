@@ -6,12 +6,11 @@ import { test } from "node:test";
 
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-runtime-"));
 
-const GIB = 1024 ** 3;
-
-test("磁盘状态按剩余容量和比例分级", async () => {
-  const { classifyStorageHealth } = await import("@/lib/runtime");
-  assert.equal(classifyStorageHealth(100 * GIB, 40 * GIB), "healthy");
-  assert.equal(classifyStorageHealth(100 * GIB, 10 * GIB), "warning");
-  assert.equal(classifyStorageHealth(100 * GIB, 4 * GIB), "critical");
-  assert.equal(classifyStorageHealth(10 * GIB, 0.5 * GIB), "critical");
+test("运行快照保留应用版本和调度状态", async () => {
+  const { getRuntimeSnapshot } = await import("@/lib/runtime");
+  const runtime = await getRuntimeSnapshot();
+  assert.ok(runtime.application.schemaVersion > 0);
+  assert.equal(runtime.worker.status, "starting");
+  assert.deepEqual(runtime.jobs.map(({ name }) => name), ["probe", "ssl", "ssl-initial", "gfw", "maintenance"]);
+  assert.ok(!("storage" in runtime));
 });

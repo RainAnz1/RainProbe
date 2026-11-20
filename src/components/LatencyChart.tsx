@@ -76,7 +76,7 @@ export function LatencyChart({ targetId }: { targetId: number }) {
           <div className="flex h-full items-center justify-center text-sm text-zinc-500">加载中…</div>
         ) : !hasData && !hasFailures ? (
           <div className="flex h-full items-center justify-center text-sm text-zinc-500">
-            暂无探测数据，等待探测任务运行（每 5 分钟一次）。
+            暂无探测数据，等待探测任务运行（每分钟一次）。
           </div>
         ) : !hasData ? (
           <div className="flex h-full flex-col items-center justify-center text-sm text-red-400">

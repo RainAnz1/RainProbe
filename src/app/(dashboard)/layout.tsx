@@ -2,7 +2,7 @@ import Link from "next/link";
 import { AuthNav } from "@/components/AuthNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
-/** 管理界面布局：顶部导航、内容区和页脚。公开状态页不使用该布局。 */
+/** 管理界面布局：顶部导航、内容区和页脚。 */
 export default function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     <>
@@ -37,18 +37,9 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
             <Link href="/tags" className="hover:text-zinc-100">
               标签管理
             </Link>
-            <Link href="/nodes" className="hover:text-zinc-100">
-              探测节点
-            </Link>
-            <Link href="/backups" className="hover:text-zinc-100">
-              备份
-            </Link>
             <Link href="/system" className="hover:text-zinc-100">
               系统
             </Link>
-            <a href="/status" target="_blank" rel="noopener" className="hover:text-zinc-100">
-              状态页 ↗
-            </a>
           </nav>
           <div className="ml-auto flex items-center gap-2">
             <ThemeToggle />
@@ -58,7 +49,7 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
       <footer className="mx-auto max-w-6xl px-4 pb-10 text-xs text-zinc-600">
-        Server SSL · 服务器与 SSL 证书探针 · 延迟数据每 5 分钟更新
+        Server SSL · 服务器与 SSL 证书探针 · 延迟数据每分钟更新
       </footer>
     </>
   );

@@ -113,7 +113,7 @@ const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.fro
 
 面板接受 `https://open.feishu.cn/open-apis/bot/v2/hook/<token>` 格式的地址。面板设置保存到 Web
 与 worker 共用的 `DATA_DIR/feishu-settings.json`，文件权限为 `0600`，保存后即时生效。
-自定义部署需让两者挂载同一数据目录。数据库下载备份不包含该文件，迁移到新机器时请妥善迁移文件，
+自定义部署需让两者挂载同一数据目录。迁移到新机器时请一并迁移该文件，
 或在新面板重新填入凭据。页面和 API 仅显示是否已配置及签名状态。
 
 未保存面板设置时，读取以下环境变量。点击「清除面板设置」后会回退到这些变量。
@@ -155,3 +155,6 @@ const valid = timingSafeEqual(Buffer.from(signature.slice(7), "hex"), Buffer.fro
 （`ALERT_BOT_URL`）和拉取接口 `GET /api/integrations/notifications`（`ALERT_BOT_PULL_TOKEN`）。
 载荷含 `kind`/`action`/`severity`/`target` 等结构化字段和幂等键，完整契约见
 [外部通知机器人对接](integrations.md)。
+
+可用性探测每分钟运行。单轮探测完成时，超时或其他失败立即触发告警，重试后才连通则报告连接不稳定。
+静默窗口、维护窗口与目标告警开关仍适用。达到连续无重试成功阈值后发送恢复通知。

@@ -5,7 +5,6 @@ import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type NotificationEvent } from "@/lib/notify-bot";
-import { dispatchToSubscribers } from "@/lib/status-subscriptions";
 import { feishuSettingsStatus, readFeishuConfiguration } from "@/lib/feishu-settings";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
@@ -293,17 +292,6 @@ export async function sendAlert(
   options: { channels?: AlertChannel[]; bypassDedup?: boolean } = {},
 ): Promise<AlertDeliveryResult[]> {
   await writeOutbox(msg, { bypassDedup: options.bypassDedup });
-
-  if (msg.event?.kind === "down" && msg.event.target?.publicEnabled) {
-    const severity = msg.event.action === "resolved" ? "recovery" : "critical";
-    dispatchToSubscribers({
-      title: msg.title,
-      body: msg.body,
-      kind: "incident",
-      severity,
-      ts: Math.floor(Date.now() / 1000),
-    }).catch((err) => console.error("[subscribers] dispatch failed:", err));
-  }
 
   const feishu = readFeishuConfiguration();
   const configured = alertChannelsConfigured(feishu);

@@ -4,20 +4,15 @@ import { db, schema } from "@/lib/db";
 export const WORKER_STALE_AFTER_SECONDS = 150;
 
 export const JOB_DEFINITIONS = [
-  { name: "probe", label: "延迟探测", schedule: "每 5 分钟", staleAfterSeconds: 15 * 60 },
+  { name: "probe", label: "延迟探测", schedule: "每分钟", staleAfterSeconds: 4 * 60 },
   { name: "ssl", label: "SSL 检查", schedule: "每日 04:00", staleAfterSeconds: 27 * 60 * 60 },
   { name: "ssl-initial", label: "新目标 SSL 首检", schedule: "每 5 分钟", staleAfterSeconds: 15 * 60 },
   { name: "gfw", label: "被墙辅助检查", schedule: "每 30 分钟", staleAfterSeconds: 2 * 60 * 60 },
-  { name: "routes", label: "亚太节点延迟", schedule: "每 6 小时", staleAfterSeconds: 14 * 60 * 60 },
   { name: "maintenance", label: "数据维护", schedule: "每小时", staleAfterSeconds: 3 * 60 * 60 },
-  { name: "backup", label: "SQLite 备份", schedule: "每日 03:00", staleAfterSeconds: 27 * 60 * 60 },
-  { name: "host", label: "主机指标", schedule: "每分钟", staleAfterSeconds: 5 * 60 },
-  { name: "host-alert", label: "主机告警", schedule: "每分钟", staleAfterSeconds: 5 * 60 },
 ] as const;
 
 export type JobName = (typeof JOB_DEFINITIONS)[number]["name"];
 export type JobHealthStatus =
-  | "disabled"
   | "pending"
   | "running"
   | "healthy"
@@ -168,10 +163,7 @@ export async function getJobHealth(now = nowSec()): Promise<JobHealth[]> {
       name: definition.name,
       label: definition.label,
       schedule: definition.schedule,
-      status:
-        definition.name === "backup" && process.env.BACKUP_ENABLED === "false"
-          ? "disabled"
-          : classifyJobStatus(values, now, definition.staleAfterSeconds),
+      status: classifyJobStatus(values, now, definition.staleAfterSeconds),
       ...values,
     };
   });
@@ -191,8 +183,7 @@ export async function getWorkerHealth(now = nowSec()): Promise<WorkerHealth> {
     })
     .from(schema.jobStatuses)
     .where(gt(schema.jobStatuses.consecutiveFailures, 0));
-  const failures = failureRows
-    .filter((item: FailRow) => item.name !== "backup" || process.env.BACKUP_ENABLED !== "false");
+  const failures = failureRows.filter((item) => JOB_DEFINITIONS.some((job) => job.name === item.name));
   const failureSummary = {
     failingJobs: failures.length,
     consecutiveFailures: failures.reduce(

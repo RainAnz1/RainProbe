@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { classifyGfw, classifyGfwCrossRegion, parseIcmpLatencyMs } from "@/lib/probes/classify";
+import { classifyGfw, parseIcmpLatencyMs } from "@/lib/probes/classify";
 import { classifyProbeError } from "@/lib/probes/probe-error";
 
 test("classifyGfw: 任一探测成功即 ok", () => {
@@ -47,66 +47,6 @@ test("classifyGfw: 混合未知错误回退 unknown", () => {
 
 test("classifyGfw: 空列表 unknown", () => {
   assert.equal(classifyGfw([]), "unknown");
-});
-
-test("classifyGfwCrossRegion: 国内全阻断 + 海外可达 → confirmed_blocked", () => {
-  assert.equal(
-    classifyGfwCrossRegion([
-      { nodeId: "cn-1", region: "cn", verdict: "suspected_blocked" },
-      { nodeId: "cn-2", region: "cn", verdict: "suspected_blocked" },
-      { nodeId: "os-1", region: "overseas", verdict: "ok" },
-    ]),
-    "confirmed_blocked",
-  );
-});
-
-test("classifyGfwCrossRegion: 国内与海外均不可达 → server_down", () => {
-  assert.equal(
-    classifyGfwCrossRegion([
-      { nodeId: "cn-1", region: "cn", verdict: "suspected_blocked" },
-      { nodeId: "os-1", region: "overseas", verdict: "server_down" },
-    ]),
-    "server_down",
-  );
-});
-
-test("classifyGfwCrossRegion: 全部节点正常 → ok", () => {
-  assert.equal(
-    classifyGfwCrossRegion([
-      { nodeId: "cn-1", region: "cn", verdict: "ok" },
-      { nodeId: "os-1", region: "overseas", verdict: "ok" },
-    ]),
-    "ok",
-  );
-});
-
-test("classifyGfwCrossRegion: 国内部分阻断 → suspected_blocked", () => {
-  assert.equal(
-    classifyGfwCrossRegion([
-      { nodeId: "cn-1", region: "cn", verdict: "suspected_blocked" },
-      { nodeId: "cn-2", region: "cn", verdict: "ok" },
-      { nodeId: "os-1", region: "overseas", verdict: "ok" },
-    ]),
-    "suspected_blocked",
-  );
-});
-
-test("classifyGfwCrossRegion: 仅单区域节点时回退为该区域共识", () => {
-  assert.equal(
-    classifyGfwCrossRegion([
-      { nodeId: "os-1", region: "overseas", verdict: "suspected_blocked" },
-      { nodeId: "os-2", region: "overseas", verdict: "suspected_blocked" },
-    ]),
-    "suspected_blocked",
-  );
-  assert.equal(
-    classifyGfwCrossRegion([{ nodeId: "__local__", region: "", verdict: "ok" }]),
-    "ok",
-  );
-});
-
-test("classifyGfwCrossRegion: 空列表 unknown", () => {
-  assert.equal(classifyGfwCrossRegion([]), "unknown");
 });
 
 test("parseIcmpLatencyMs: linux iputils 格式", () => {  assert.equal(

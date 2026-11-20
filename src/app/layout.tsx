@@ -4,7 +4,7 @@ import "./globals.css";
 
 export const metadata: Metadata = {
   title: { default: "Server SSL 探针", template: "%s · Server SSL" },
-  description: "服务器可用性、SSL 证书有效期、被墙状态与三网延迟监控",
+  description: "服务器可用性、SSL 证书有效期、被墙辅助检查",
 };
 
 // 服务端不知道访问者选了哪套主题，所以按系统偏好给两个候选值；用户手动切换后，
@@ -16,12 +16,6 @@ export const viewport: Viewport = {
   ],
 };
 
-/**
- * 根布局只提供文档骨架和全局样式。
- *
- * 管理界面的导航栏在 `(dashboard)` 分组布局里，公开状态页 `/status` 不在该分组内，
- * 因此不会渲染备份、安全等管理入口。
- */
 export default function RootLayout({ children }: Readonly<{ children: React.ReactNode }>) {
   return (
     // suppressHydrationWarning：下面的脚本会在水合前改写 `data-theme`，

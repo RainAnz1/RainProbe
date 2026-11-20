@@ -4,6 +4,7 @@ import { classifyProbeError, type ProbeErrorKind } from "./probe-error";
 export interface PingOutcome {
   ok: boolean;
   latencyMs: number | null;
+  retryCount?: number;
   error?: string;
   errorKind?: ProbeErrorKind;
 }

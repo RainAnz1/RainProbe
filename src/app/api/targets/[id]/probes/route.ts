@@ -1,6 +1,6 @@
 import { and, asc, eq, gte } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
-import { getTargetById } from "@/lib/queries";
+import { getTargetById, LOCAL_PROBE_NODE_ID } from "@/lib/queries";
 import {
   bucketProbeSeries,
   bucketSecondsFor,
@@ -32,7 +32,7 @@ export async function GET(req: Request, { params }: Ctx) {
   const rows = await db
     .select({ ts: schema.probeResults.ts, ok: schema.probeResults.ok, latencyMs: schema.probeResults.latencyMs })
     .from(schema.probeResults)
-    .where(and(eq(schema.probeResults.targetId, id), gte(schema.probeResults.ts, since)))
+    .where(and(eq(schema.probeResults.targetId, id), eq(schema.probeResults.nodeId, LOCAL_PROBE_NODE_ID), gte(schema.probeResults.ts, since)))
     .orderBy(asc(schema.probeResults.ts));
 
   const points: ProbePoint[] = rows.map((r) => ({

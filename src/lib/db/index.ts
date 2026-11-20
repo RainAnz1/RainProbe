@@ -13,7 +13,6 @@ export const dbConfig = getDatabaseConfig();
 export const dbType: DatabaseType = dbConfig.type;
 
 export let sqlite: Database.Database | null = null;
-export let databasePath = "";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _db: any;
@@ -63,8 +62,7 @@ function initSqlite() {
   const dataDir = getDataDir();
   mkdirSync(dataDir, { recursive: true });
 
-  databasePath = getDatabasePath();
-  const sqliteDb = new Database(databasePath);
+  const sqliteDb = new Database(getDatabasePath());
   sqliteDb.pragma("busy_timeout = 5000");
   sqliteDb.pragma("journal_mode = WAL");
   sqliteDb.pragma("foreign_keys = ON");
@@ -107,5 +105,4 @@ export const schema: typeof sqliteSchema = _schema;
 
 export type Target = typeof sqliteSchema.targets.$inferSelect;
 export type NewTarget = typeof sqliteSchema.targets.$inferInsert;
-export type ProbeNode = typeof sqliteSchema.probeNodes.$inferSelect;
 export type TargetTag = typeof sqliteSchema.targetTags.$inferSelect;

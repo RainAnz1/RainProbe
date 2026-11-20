@@ -11,7 +11,6 @@ const GFW_VERDICT_LABEL: Record<string, string> = {
   ok: "正常",
   server_down: "服务无响应",
   suspected_blocked: "疑似被墙",
-  confirmed_blocked: "确认被墙",
   unknown: "未知",
 };
 
@@ -482,8 +481,7 @@ export function TargetTable({
                         tone={
                           r.gfwVerdict === "ok"
                             ? "emerald"
-                            : r.gfwVerdict === "suspected_blocked" ||
-                                r.gfwVerdict === "confirmed_blocked"
+                            : r.gfwVerdict === "suspected_blocked"
                               ? "red"
                               : "zinc"
                         }

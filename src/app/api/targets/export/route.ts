@@ -49,8 +49,6 @@ export async function GET(req: Request) {
     maintenanceUntil: t.maintenanceUntil,
     alertEscalationEnabled: t.alertEscalationEnabled,
     alertEscalationSteps: t.alertEscalationSteps,
-    publicEnabled: t.publicEnabled,
-    publicName: t.publicName,
     enabled: t.enabled,
     sslMonitor: t.sslMonitor,
   }));

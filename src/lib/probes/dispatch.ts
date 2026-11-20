@@ -27,13 +27,13 @@ export async function retryProbe(
   let outcome: PingOutcome = { ok: false, latencyMs: null, error: "探测未执行" };
   for (let attempt = 0; attempt <= retries; attempt += 1) {
     outcome = await probe();
-    if (outcome.ok) return outcome;
+    if (outcome.ok) return { ...outcome, retryCount: attempt };
     if (attempt < retries) {
       await new Promise((resolve) => setTimeout(resolve, 200));
     }
   }
   return retries > 0
-    ? { ...outcome, error: `${outcome.error ?? "探测失败"}（已重试 ${retries} 次）` }
+    ? { ...outcome, retryCount: retries, error: `${outcome.error ?? "探测失败"}（已重试 ${retries} 次）` }
     : outcome;
 }
 

@@ -8,8 +8,8 @@ import { Badge, Card, StatusBadge } from "@/components/ui";
 import { db, schema } from "@/lib/db";
 import { formatDateTime, formatLatency } from "@/lib/format";
 import {
-  DOWN_THRESHOLD,
-  getNodeProbeComparison,
+  getRecentLocalProbes,
+  LOCAL_PROBE_NODE_ID,
   getTargetById,
   statusFromRecentProbes,
 } from "@/lib/queries";
@@ -64,16 +64,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
   const targetTags = await getTargetTags(id);
   // eslint-disable-next-line react-hooks/purity -- Server Component, Date.now() is safe
   const now = Math.floor(Date.now() / 1000);
-  const nodeComparison = await getNodeProbeComparison(id);
-  const gfwNodeRows = nodeComparison.filter((c) => c.gfwVerdict !== null);
-
-  const recent = await db
-    .select()
-    .from(schema.probeResults)
-    .where(eq(schema.probeResults.targetId, id))
-    .orderBy(desc(schema.probeResults.ts))
-    .limit(Math.max(10, target.recoveryThreshold, DOWN_THRESHOLD));
-
+  const recent = await getRecentLocalProbes(id, Math.max(10, target.recoveryThreshold));
   const [lastSsl] = await db
     .select()
     .from(schema.sslChecks)
@@ -83,15 +74,9 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
   const [lastGfw] = await db
     .select()
     .from(schema.gfwChecks)
-    .where(eq(schema.gfwChecks.targetId, id))
+    .where(and(eq(schema.gfwChecks.targetId, id), eq(schema.gfwChecks.nodeId, LOCAL_PROBE_NODE_ID)))
     .orderBy(desc(schema.gfwChecks.ts))
     .limit(1);
-  const routeRows = await db
-    .select()
-    .from(schema.routeChecks)
-    .where(eq(schema.routeChecks.targetId, id))
-    .orderBy(desc(schema.routeChecks.ts))
-    .limit(30);
   const incidentRows = await db
     .select()
     .from(schema.incidents)
@@ -115,14 +100,6 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
     target.recoveryThreshold,
     hasOpenDownIncident,
   );
-
-  // 每个节点只保留最新一条
-  const seenNodes = new Set<string>();
-  const latestRouteRows = routeRows.filter((r) => {
-    if (seenNodes.has(r.node)) return false;
-    seenNodes.add(r.node);
-    return true;
-  });
 
   const sslDaysLeft = lastSsl?.daysLeft ?? null;
   const sslStatus = (lastSsl?.status ?? "unknown") as SslStatus;
@@ -192,7 +169,9 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                     ) : null}
                   </span>
                   {probe.ok ? (
-                    <Badge tone="emerald">正常 · {formatLatency(probe.latencyMs)}</Badge>
+                    <Badge tone={probe.retryCount ? "amber" : "emerald"}>
+                      {probe.retryCount ? `重试 ${probe.retryCount} 次后连通` : "正常"} · {formatLatency(probe.latencyMs)}
+                    </Badge>
                   ) : (
                     <Badge tone="red">{PROBE_ERROR_LABELS[errorKind ?? "unknown"]}</Badge>
                   )}
@@ -326,65 +305,6 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         </Card>
 
         <Card
-          title="探测节点对比"
-          extra={
-            <span className="text-xs text-zinc-500">
-              {nodeComparison.length} 个活跃节点 · 最近 10 次
-            </span>
-          }
-        >
-          {nodeComparison.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              暂无节点数据。内置节点会随 worker 自动上报；如需多地域对比，请前往{" "}
-              <Link className="text-sky-400" href="/nodes">
-                探测节点
-              </Link>{" "}
-              注册远程节点。
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {nodeComparison.map((c) => (
-                <li key={c.node.id} className="flex items-center justify-between gap-4 text-sm">
-                  <span className="min-w-0">
-                    <Badge tone={c.node.region === "cn" ? "amber" : c.node.region === "overseas" ? "sky" : "zinc"}>
-                      {c.node.region === "cn" ? "国内" : c.node.region === "overseas" ? "海外" : "未分类"}
-                    </Badge>
-                    <span className="ml-2 text-zinc-200">{c.node.name}</span>
-                    {c.node.isp ? (
-                      <span className="ml-2 text-xs text-zinc-600">{c.node.isp}</span>
-                    ) : null}
-                  </span>
-                  <span className="flex shrink-0 items-center gap-3">
-                    <span
-                      className={`font-mono ${
-                        c.successRate !== null && c.successRate >= 99
-                          ? "text-emerald-400"
-                          : c.successRate !== null && c.successRate >= 90
-                            ? "text-amber-400"
-                            : "text-red-400"
-                      }`}
-                    >
-                      {c.successRate}%
-                    </span>
-                    <span className={`font-mono ${c.lastOk ? "text-zinc-200" : "text-red-400"}`}>
-                      {c.avgLatencyMs !== null ? formatLatency(c.avgLatencyMs) : "—"}
-                    </span>
-                    <span className="text-xs text-zinc-600">
-                      {c.lastTs !== null ? formatDateTime(c.lastTs) : "—"}
-                    </span>
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-          {nodeComparison.length > 1 ? (
-            <p className="mt-3 text-xs leading-relaxed text-zinc-500">
-              宕机事件需所有活跃节点同时判定失败才会开启，任一节点恢复即可关闭，避免单点网络抖动误报。
-            </p>
-          ) : null}
-        </Card>
-
-        <Card
           title="被墙检测（实验）"
           extra={
             lastGfw ? (
@@ -403,7 +323,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                   tone={
                     gfwVerdict === "ok"
                       ? "emerald"
-                      : gfwVerdict === "suspected_blocked" || gfwVerdict === "confirmed_blocked"
+                      : gfwVerdict === "suspected_blocked"
                         ? "red"
                         : "amber"
                   }
@@ -411,36 +331,8 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                   {GFW_VERDICT_LABEL[gfwVerdict] ?? gfwVerdict}
                 </Badge>
               </div>
-              {gfwNodeRows.length > 1 ? (
-                <ul className="mb-3 space-y-1 text-xs">
-                  {gfwNodeRows.map((c) => (
-                    <li key={c.node.id} className="flex items-center justify-between gap-4">
-                      <span className="text-zinc-400">
-                        {c.node.region === "cn" ? "国内" : c.node.region === "overseas" ? "海外" : "未分类"}
-                        <span className="ml-2 text-zinc-300">{c.node.name}</span>
-                      </span>
-                      <span
-                        className={
-                          c.gfwVerdict === "ok"
-                            ? "text-emerald-400"
-                            : c.gfwVerdict === "suspected_blocked" ||
-                                c.gfwVerdict === "confirmed_blocked"
-                              ? "text-red-400"
-                              : "text-amber-400"
-                        }
-                      >
-                        {GFW_VERDICT_LABEL[c.gfwVerdict as GfwVerdict] ?? c.gfwVerdict}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : null}
               <p className="text-xs leading-relaxed text-zinc-500">
-                {gfwNodeRows.length > 1
-                  ? "跨区域判定：国内节点全部超时且海外节点可达时判为「确认被墙」；两端都不可达则判为「服务无响应」。"
-                  : "单探测点启发式判定：「疑似被墙」也可能是服务器宕机，注册国内探测节点后可自动确认。"}
-                {" "}
-                本检测固定探测 80/443 与 ICMP，不使用目标配置的端口；若对端以 RST 方式阻断，会被判为「服务无响应」。
+                疑似被墙也可能是服务器不可达。本检测固定探测 80/443 与 ICMP，不使用目标配置的端口；若对端以 RST 方式阻断，会被判为「服务无响应」。
               </p>
               {evidence.length > 0 ? (
                 <ul className="mt-3 space-y-1 font-mono text-xs text-zinc-400">
@@ -455,32 +347,6 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                 </ul>
               ) : null}
             </>
-          )}
-        </Card>
-
-        <Card title="亚太节点延迟（实验）" extra={<Badge tone="sky">第三方参考 · 非大陆视角</Badge>}>
-          {latestRouteRows.length === 0 ? (
-            <p className="text-sm text-zinc-500">
-              暂无第三方节点数据（每 6 小时更新，依赖第三方接口可用性）。check-host.net
-              无中国大陆节点，此处为香港/新加坡/东京等最接近的观察点。
-            </p>
-          ) : (
-            <ul className="space-y-2">
-              {latestRouteRows.map((r) => (
-                <li key={r.id} className="flex items-center justify-between gap-4 text-sm">
-                  <span className="min-w-0">
-                    <Badge tone="sky">{r.isp}</Badge>
-                    <span className="ml-2 font-mono text-xs text-zinc-500">{r.node}</span>
-                  </span>
-                  <span className="flex shrink-0 items-center gap-3">
-                    <span className={`font-mono ${r.ok ? "text-zinc-200" : "text-red-400"}`}>
-                      {r.ok ? formatLatency(r.avgLatencyMs) : "失败"}
-                    </span>
-                    <span className="text-xs text-zinc-600">{formatDateTime(r.ts)}</span>
-                  </span>
-                </li>
-              ))}
-            </ul>
           )}
         </Card>
 

@@ -1,4 +1,4 @@
-import { bigint, boolean, doublePrecision, index, integer, pgTable, primaryKey, serial, text, uniqueIndex } from "drizzle-orm/pg-core";
+import { boolean, index, integer, pgTable, primaryKey, serial, text } from "drizzle-orm/pg-core";
 
 /** 可复用的目标标签。 */
 export const tags = pgTable("tags", {
@@ -55,16 +55,12 @@ export const targets = pgTable("targets", {
   alertEscalationEnabled: boolean("alert_escalation_enabled").notNull().default(true),
   /** 升级阶梯：逗号分隔的分钟数（如 `30,120,360`）；为空表示使用全局 ALERT_ESCALATION_STEPS。 */
   alertEscalationSteps: text("alert_escalation_steps"),
-  /** 是否在对外公开状态页展示；默认关闭，必须逐个显式公开。 */
-  publicEnabled: boolean("public_enabled").notNull().default(false),
-  /** 公开状态页上的对外名称；为空时回退到 `name`。用于隐藏内部命名。 */
-  publicName: text("public_name").notNull().default(""),
   enabled: boolean("enabled").notNull().default(true),
   sslMonitor: boolean("ssl_monitor").notNull().default(true),
   createdAt: integer("created_at").notNull(),
 });
 
-/** 定时延迟探测结果（默认每 5 分钟） */
+/** 定时延迟探测结果 */
 export const probeResults = pgTable(
   "probe_results",
   {
@@ -77,6 +73,7 @@ export const probeResults = pgTable(
     method: text("method").notNull(),
     ok: boolean("ok").notNull(),
     latencyMs: integer("latency_ms"),
+    retryCount: integer("retry_count").notNull().default(0),
     error: text("error"),
     errorKind: text("error_kind"),
     nodeId: text("node_id").notNull().default("__local__"),
@@ -141,7 +138,7 @@ export const gfwChecks = pgTable(
       .notNull()
       .references(() => targets.id, { onDelete: "cascade" }),
     ts: integer("ts").notNull(),
-    /** ok | server_down | suspected_blocked | confirmed_blocked | unknown */
+    /** ok | server_down | suspected_blocked | unknown */
     verdict: text("verdict").notNull(),
     evidence: text("evidence"),
     nodeId: text("node_id").notNull().default("__local__"),
@@ -150,26 +147,6 @@ export const gfwChecks = pgTable(
     index("idx_gfw_target_ts").on(t.targetId, t.ts),
     index("idx_gfw_target_node_ts").on(t.targetId, t.nodeId, t.ts),
   ],
-);
-
-/** 三网/第三方节点延迟记录（实验性，数据来自第三方公共接口） */
-export const routeChecks = pgTable(
-  "route_checks",
-  {
-    id: serial("id").primaryKey(),
-    targetId: integer("target_id")
-      .notNull()
-      .references(() => targets.id, { onDelete: "cascade" }),
-    ts: integer("ts").notNull(),
-    isp: text("isp").notNull(),
-    node: text("node").notNull().default(""),
-    /** ping | traceroute */
-    method: text("method").notNull().default("ping"),
-    ok: boolean("ok").notNull(),
-    avgLatencyMs: integer("avg_latency_ms"),
-    resultJson: text("result_json"),
-  },
-  (t) => [index("idx_route_target_ts").on(t.targetId, t.ts)],
 );
 
 /** 告警发送日志（用于去重，防止重复通知） */
@@ -245,144 +222,6 @@ export const jobStatuses = pgTable("job_statuses", {
   consecutiveFailures: integer("consecutive_failures").notNull().default(0),
   lastError: text("last_error"),
 });
-
-/**
- * 对外公开状态页的维护公告与事件说明。
- *
- * 内容由管理员手写，会原样展示给公开访问者，不要写入主机名、内网地址或凭据。
- */
-export const announcements = pgTable(
-  "announcements",
-  {
-    id: serial("id").primaryKey(),
-    title: text("title").notNull(),
-    body: text("body").notNull().default(""),
-    /** info | maintenance | incident */
-    severity: text("severity").notNull().default("info"),
-    /** 生效时间（Unix 秒）；早于该时间不展示。 */
-    startsAt: integer("starts_at").notNull(),
-    /** 结束时间（Unix 秒）；为空表示长期有效，直到手动下线。 */
-    endsAt: integer("ends_at"),
-    /** 草稿开关：为 false 时任何时间都不对外展示。 */
-    published: boolean("published").notNull().default(true),
-    createdAt: integer("created_at").notNull(),
-    updatedAt: integer("updated_at").notNull(),
-  },
-  (t) => [index("idx_announcements_starts").on(t.startsAt)],
-);
-
-/** 探测节点注册表。内置 worker 为 `__local__`，远程 Agent 通过 API 注册。 */
-export const probeNodes = pgTable("probe_nodes", {
-  id: text("id").primaryKey(),
-  name: text("name").notNull(),
-  /** cn | overseas | 空（管理员在注册时指定） */
-  region: text("region").notNull().default(""),
-  isp: text("isp").notNull().default(""),
-  tokenHash: text("token_hash").notNull(),
-  isBuiltin: boolean("is_builtin").notNull().default(false),
-  enabled: boolean("enabled").notNull().default(true),
-  lastSeenAt: integer("last_seen_at"),
-  registeredAt: integer("registered_at").notNull(),
-  ipAddress: text("ip_address").notNull().default(""),
-  version: text("version").notNull().default(""),
-});
-
-/**
- * 主机资源指标时间序列。
- *
- * 所有数值列都可空：CPU 使用率和网速是两次采样的增量，首次采样、计数器回绕和
- * 长时间挂起都必须留 `null`。写 `0` 会让「没有数据」在图上长得和「机器很闲」一样。
- * `ts` 永远是服务端时间，不采用 Agent 上报的时钟。
- * `topProcsJson` 只含进程名（`/proc/<pid>/comm`），绝不含命令行参数或环境变量。
- */
-export const hostMetrics = pgTable(
-  "host_metrics",
-  {
-    id: serial("id").primaryKey(),
-    nodeId: text("node_id").notNull().default("__local__"),
-    ts: integer("ts").notNull(),
-    /** linux | win32 | darwin | …，用于解释某些列为何为空 */
-    platform: text("platform").notNull().default(""),
-    /** 本次增量实际跨越的秒数；首份样本为空 */
-    intervalSec: integer("interval_sec"),
-    cpuPct: doublePrecision("cpu_pct"),
-    cpuIowaitPct: doublePrecision("cpu_iowait_pct"),
-    cpuCount: integer("cpu_count"),
-    load1: doublePrecision("load1"),
-    load5: doublePrecision("load5"),
-    load15: doublePrecision("load15"),
-    memTotalBytes: bigint("mem_total_bytes", { mode: "number" }),
-    memAvailableBytes: bigint("mem_available_bytes", { mode: "number" }),
-    memUsedPct: doublePrecision("mem_used_pct"),
-    swapTotalBytes: bigint("swap_total_bytes", { mode: "number" }),
-    swapUsedBytes: bigint("swap_used_bytes", { mode: "number" }),
-    /** 所有挂载点中的最高使用率，由服务端从净化后的 disksJson 重算 */
-    diskMaxUsedPct: doublePrecision("disk_max_used_pct"),
-    /** [{ mount, fsType, totalBytes, freeBytes, usedPct }] */
-    disksJson: text("disks_json"),
-    netRxBytesPerSec: doublePrecision("net_rx_bytes_per_sec"),
-    netTxBytesPerSec: doublePrecision("net_tx_bytes_per_sec"),
-    /** [{ iface, rxBytesPerSec, txBytesPerSec }] */
-    netJson: text("net_json"),
-    procsTotal: integer("procs_total"),
-    procsRunning: integer("procs_running"),
-    /** [{ pid, name, cpuPct, rssBytes }]，仅进程名 */
-    topProcsJson: text("top_procs_json"),
-    uptimeSec: integer("uptime_sec"),
-  },
-  (t) => [index("idx_host_metrics_node_ts").on(t.nodeId, t.ts)],
-);
-
-/**
- * 主机指标阈值告警状态表。
- *
- * 与 `incidents`（target-scoped）互不干扰，本表是 node-scoped。
- * 每条记录跟踪一个节点上一种指标的一次持续超限事件。
- */
-export const hostAlerts = pgTable(
-  "host_alerts",
-  {
-    id: serial("id").primaryKey(),
-    nodeId: text("node_id").notNull(),
-    metricKind: text("metric_kind").notNull(),
-    threshold: doublePrecision("threshold").notNull(),
-    currentValue: doublePrecision("current_value").notNull(),
-    consecutiveCount: integer("consecutive_count").notNull().default(1),
-    startedAt: integer("started_at").notNull(),
-    resolvedAt: integer("resolved_at"),
-    summary: text("summary").notNull(),
-  },
-  (t) => [
-    index("idx_host_alerts_node_kind").on(t.nodeId, t.metricKind),
-  ],
-);
-
-/**
- * 状态页订阅者。
- *
- * 邮箱订阅需要双重确认（confirm via token），Webhook 由管理员添加时自动确认。
- * `verify_token` 用于确认，`unsubscribe_token` 用于退订，均为不可猜测的 UUID。
- */
-export const statusSubscribers = pgTable(
-  "status_subscribers",
-  {
-    id: serial("id").primaryKey(),
-    /** email | webhook */
-    type: text("type").notNull(),
-    /** 邮箱地址或 Webhook URL */
-    endpoint: text("endpoint").notNull(),
-    /** Webhook 订阅者的 HMAC 签名密钥 */
-    webhookSecret: text("webhook_secret"),
-    verifyToken: text("verify_token").notNull(),
-    unsubscribeToken: text("unsubscribe_token").notNull(),
-    confirmed: boolean("confirmed").notNull().default(false),
-    createdAt: integer("created_at").notNull(),
-    confirmedAt: integer("confirmed_at"),
-  },
-  (t) => [
-    uniqueIndex("idx_status_subscribers_endpoint").on(t.type, t.endpoint),
-  ],
-);
 
 /** 管理登录和越权访问审计；不得记录令牌、Cookie 或请求体。 */
 export const securityAuditLog = pgTable(

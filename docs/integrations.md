@@ -37,7 +37,7 @@ server-ssl 内置的 Telegram / 邮件 / Webhook / 飞书四个发送渠道仍�
   "level": null,
   "severity": "critical",
   "title": "🔴 生产 API 不可用",
-  "body": "api.example.com:443 连续 3 次探测失败：connect ETIMEDOUT",
+  "body": "api.example.com:443 本轮探测失败：connect ETIMEDOUT",
   "target": {
     "id": 6,
     "name": "生产 API",
@@ -52,7 +52,7 @@ server-ssl 内置的 Telegram / 邮件 / Webhook / 飞书四个发送渠道仍�
 }
 ```
 
-`kind=host`（主机资源告警）的载荷形态不同：`target` 为 `null`，改由 `node` 承载上下文，
+历史 `kind=host`（主机资源告警）的载荷形态不同：`target` 为 `null`，改由 `node` 承载上下文，
 关联 id 在 `hostAlertId` 而不是 `incidentId`：
 
 ```json

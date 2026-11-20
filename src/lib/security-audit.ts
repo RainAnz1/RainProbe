@@ -6,8 +6,7 @@ export type SecurityEventType =
   | "login_failure"
   | "login_rate_limited"
   | "logout"
-  | "authorization_denied"
-  | "status_subscribe";
+  | "authorization_denied";
 
 export interface LoginRateLimit {
   allowed: boolean;
@@ -27,13 +26,6 @@ export function loginRateLimitConfig() {
   return {
     limit: boundedInteger(process.env.LOGIN_RATE_LIMIT_MAX, 5, 1, 100),
     windowSeconds: boundedInteger(process.env.LOGIN_RATE_LIMIT_WINDOW_SECONDS, 900, 60, 86_400),
-  };
-}
-
-export function statusSubscribeRateLimitConfig() {
-  return {
-    limit: boundedInteger(process.env.STATUS_SUBSCRIBE_RATE_LIMIT_MAX, 5, 1, 100),
-    windowSeconds: boundedInteger(process.env.STATUS_SUBSCRIBE_RATE_LIMIT_WINDOW_SECONDS, 3600, 60, 86_400),
   };
 }
 
@@ -108,46 +100,6 @@ export async function getLoginRateLimit(req: Request, now = Math.floor(Date.now(
     .where(
       and(
         eq(schema.securityAuditLog.eventType, "login_failure"),
-        eq(schema.securityAuditLog.clientIp, clientIp),
-        gte(schema.securityAuditLog.ts, since),
-      ),
-    )
-    .limit(1);
-  const attempts = Number(summary?.attempts ?? 0);
-  const retryAfterSeconds =
-    attempts >= limit && summary?.firstAt
-      ? Math.max(1, summary.firstAt + windowSeconds - now)
-      : 0;
-  return {
-    allowed: attempts < limit,
-    attempts,
-    remaining: Math.max(0, limit - attempts),
-    retryAfterSeconds,
-    limit,
-    windowSeconds,
-  };
-}
-
-/**
- * 公开状态页订阅按来源 IP 限流。该接口无需鉴权却会驱动服务端向任意地址发信，
- * 不限流等于把运维方的 SMTP 账号借给任何人群发。
- */
-export async function getStatusSubscribeRateLimit(
-  req: Request,
-  now = Math.floor(Date.now() / 1000),
-): Promise<LoginRateLimit> {
-  const { limit, windowSeconds } = statusSubscribeRateLimitConfig();
-  const clientIp = getClientIp(req);
-  const since = now - windowSeconds;
-  const [summary] = await db
-    .select({
-      attempts: sql<number>`count(*)`,
-      firstAt: sql<number | null>`min(${schema.securityAuditLog.ts})`,
-    })
-    .from(schema.securityAuditLog)
-    .where(
-      and(
-        eq(schema.securityAuditLog.eventType, "status_subscribe"),
         eq(schema.securityAuditLog.clientIp, clientIp),
         gte(schema.securityAuditLog.ts, since),
       ),

@@ -72,11 +72,7 @@ const BOOL_COLUMNS: Record<string, string[]> = {
     "self_signed",
     "valid",
   ],
-  route_checks: ["ok"],
   alerts_log: ["ok"],
-  announcements: ["published"],
-  probe_nodes: ["is_builtin", "enabled"],
-  status_subscribers: ["confirmed"],
   security_audit_log: ["ok"],
 };
 
@@ -88,13 +84,8 @@ const SERIAL_COLUMNS: Record<string, string> = {
   ssl_checks: "id",
   incidents: "id",
   gfw_checks: "id",
-  route_checks: "id",
   alerts_log: "id",
   notification_outbox: "id",
-  announcements: "id",
-  host_metrics: "id",
-  host_alerts: "id",
-  status_subscribers: "id",
   security_audit_log: "id",
 };
 
@@ -110,16 +101,10 @@ const TABLES_IN_ORDER = [
   "ssl_checks",
   "incidents",
   "gfw_checks",
-  "route_checks",
   "alerts_log",
   "notification_outbox",
   "service_heartbeats",
   "job_statuses",
-  "announcements",
-  "probe_nodes",
-  "host_metrics",
-  "host_alerts",
-  "status_subscribers",
   "security_audit_log",
 ];
 

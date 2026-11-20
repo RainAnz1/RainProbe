@@ -10,14 +10,8 @@ export async function GET() {
   try {
     await assertDatabaseHealthy();
     const runtime = await getRuntimeSnapshot(ts);
-    const unhealthy =
-      runtime.worker.status === "stale" ||
-      runtime.storage.status === "critical" ||
-      runtime.storage.status === "unavailable";
-    const degraded =
-      runtime.worker.failingJobs > 0 ||
-      runtime.storage.status === "warning" ||
-      runtime.jobs.some((job) => job.status === "overdue");
+    const unhealthy = runtime.worker.status === "stale";
+    const degraded = runtime.worker.failingJobs > 0 || runtime.jobs.some((job) => job.status === "overdue");
     return Response.json(
       {
         ok: !unhealthy,

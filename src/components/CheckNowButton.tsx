@@ -13,16 +13,18 @@ export function CheckNowButton({ targetId }: { targetId: number }) {
     setResult(null);
     try {
       const res = await fetch(`/api/targets/${targetId}/check`, { method: "POST" });
-      const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string };
+      const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string; retryCount?: number };
       if (res.status === 401) {
         setResult("需要管理授权（/login）");
         return;
       }
       setResult(
         res.ok && data.ok
-          ? data.latencyMs !== null && data.latencyMs !== undefined
-            ? `延迟 ${data.latencyMs} ms`
-            : "可达"
+          ? data.retryCount
+            ? `连接不稳定（重试 ${data.retryCount} 次后连通）`
+            : data.latencyMs !== null && data.latencyMs !== undefined
+              ? `延迟 ${data.latencyMs} ms`
+              : "可达"
           : `失败：${data.error ?? "未知错误"}`,
       );
       router.refresh();

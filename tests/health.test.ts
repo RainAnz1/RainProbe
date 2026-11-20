@@ -74,20 +74,6 @@ test("任务超过允许周期未成功会标为逾期", () => {
   );
 });
 
-test("已停用的备份任务不会保留历史失败告警", async () => {
-  await health.recordJobFailed("backup", 100, new Error("disabled failure"), 101);
-  await health.recordJobFailed("backup", 102, new Error("disabled failure"), 103);
-  await health.recordJobFailed("backup", 104, new Error("disabled failure"), 105);
-  process.env.BACKUP_ENABLED = "false";
-  try {
-    assert.equal((await health.getJobHealth(106)).find((job) => job.name === "backup")?.status, "disabled");
-    assert.equal((await health.getWorkerHealth()).failingJobs, 0);
-  } finally {
-    delete process.env.BACKUP_ENABLED;
-    await health.recordJobSucceeded("backup", 106, 107);
-  }
-});
-
 test("停用目标关闭全部进行中事件", async () => {
   const now = Math.floor(Date.now() / 1000);
   const [row] = await db
@@ -118,34 +104,9 @@ test("停用目标关闭全部进行中事件", async () => {
   assert.ok((await db.select().from(schema.incidents)).every((r) => r.resolvedAt === now));
 });
 
-test("关闭 SSL 监控只关闭 SSL 事件", async () => {
-  const now = Math.floor(Date.now() / 1000);
-  const [row] = await db
-    .insert(schema.targets)
-    .values({
-      name: "ssl-off",
-      host: "example.net",
-      port: 443,
-      kind: "domain",
-      groupName: "",
-      checkMethod: "tcp",
-      enabled: true,
-      sslMonitor: true,
-      createdAt: now,
-    })
-    .returning({ id: schema.targets.id });
-  const targetId = row.id;
-  await db.insert(schema.incidents)
-    .values([
-      { targetId, kind: "down", summary: "down", startedAt: now - 30 },
-      { targetId, kind: "ssl", summary: "ssl", startedAt: now - 20 },
-    ]);
-
-  assert.equal(
-    await resolveIncidentsForTargetSettings(targetId, { enabled: true, sslMonitor: false }, now),
-    1,
-  );
-  const rows = (await db.select().from(schema.incidents)).filter((r) => r.targetId === targetId);
-  assert.equal(rows.find((r) => r.kind === "down")?.resolvedAt, null);
-  assert.equal(rows.find((r) => r.kind === "ssl")?.resolvedAt, now);
+test("历史任务失败不再影响系统健康", async () => {
+  const before = await health.getWorkerHealth();
+  await db.insert(schema.jobStatuses).values({ name: "backup", consecutiveFailures: 3 });
+  assert.equal((await health.getWorkerHealth()).failingJobs, before.failingJobs);
+  assert.ok(!(await health.getJobHealth()).some((job) => String(job.name) === "backup"));
 });

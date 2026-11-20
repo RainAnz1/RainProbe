@@ -506,6 +506,13 @@ const MIGRATIONS: Migration[] = [
       `);
     },
   },
+  {
+    version: 16,
+    name: "probe_retry_count",
+    up(sqlite) {
+      addMissingColumns(sqlite, "probe_results", [["retry_count", "INTEGER NOT NULL DEFAULT 0"]]);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

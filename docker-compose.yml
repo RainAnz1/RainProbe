@@ -15,9 +15,6 @@ services:
       - DATABASE_URL=${DATABASE_URL:-}
       - POSTGRES_MAX_CONNECTIONS=${POSTGRES_MAX_CONNECTIONS:-20}
       - POSTGRES_IDLE_TIMEOUT_MS=${POSTGRES_IDLE_TIMEOUT_MS:-30000}
-      - BACKUP_DIR=/app/data/backups
-      - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
-      - BACKUP_RETENTION=${BACKUP_RETENTION:-14}
       - TZ=${TZ:-Asia/Shanghai}
       # 鉴权总开关，默认关闭。设为 true 并配置 ADMIN_TOKEN 即可恢复登录，无需改动代码。
       - AUTH_ENABLED=${AUTH_ENABLED:-false}
@@ -27,10 +24,6 @@ services:
       - LOGIN_RATE_LIMIT_MAX=${LOGIN_RATE_LIMIT_MAX:-5}
       - LOGIN_RATE_LIMIT_WINDOW_SECONDS=${LOGIN_RATE_LIMIT_WINDOW_SECONDS:-900}
       - ALLOW_UNAUTHENTICATED_MUTATIONS=${ALLOW_UNAUTHENTICATED_MUTATIONS:-false}
-      # 公开状态页只由 web 渲染，worker 不需要这些变量。
-      - STATUS_PAGE_ENABLED=${STATUS_PAGE_ENABLED:-true}
-      - STATUS_PAGE_TITLE=${STATUS_PAGE_TITLE:-服务状态}
-      - STATUS_PAGE_DESCRIPTION=${STATUS_PAGE_DESCRIPTION:-}
       - ALERT_TELEGRAM_BOT_TOKEN=${ALERT_TELEGRAM_BOT_TOKEN:-}
       - ALERT_TELEGRAM_CHAT_ID=${ALERT_TELEGRAM_CHAT_ID:-}
       - ALERT_SMTP_HOST=${ALERT_SMTP_HOST:-}
@@ -83,10 +76,6 @@ services:
       - DATABASE_URL=${DATABASE_URL:-}
       - POSTGRES_MAX_CONNECTIONS=${POSTGRES_MAX_CONNECTIONS:-20}
       - POSTGRES_IDLE_TIMEOUT_MS=${POSTGRES_IDLE_TIMEOUT_MS:-30000}
-      - BACKUP_DIR=/app/data/backups
-      - BACKUP_ENABLED=${BACKUP_ENABLED:-true}
-      - BACKUP_CRON=${BACKUP_CRON:-0 3 * * *}
-      - BACKUP_RETENTION=${BACKUP_RETENTION:-14}
       - TZ=${TZ:-Asia/Shanghai}
       - ALERT_TELEGRAM_BOT_TOKEN=${ALERT_TELEGRAM_BOT_TOKEN:-}
       - ALERT_TELEGRAM_CHAT_ID=${ALERT_TELEGRAM_CHAT_ID:-}
@@ -104,27 +93,8 @@ services:
       - ALERT_BOT_SECRET=${ALERT_BOT_SECRET:-}
       - ALERT_BOT_PULL_TOKEN=${ALERT_BOT_PULL_TOKEN:-}
       - ALERT_ESCALATION_STEPS=${ALERT_ESCALATION_STEPS:-30,120,360}
-      # 主机资源监控（详见 docs/host-metrics.md）。采集在 worker 里做，web 只负责读。
-      - HOST_METRICS_PROC_ROOT=${HOST_METRICS_PROC_ROOT:-/proc}
-      - HOST_METRICS_ROOT_FS=${HOST_METRICS_ROOT_FS:-/}
-      - HOST_METRICS_DISK_MOUNTS=${HOST_METRICS_DISK_MOUNTS:-}
-      - HOST_METRICS_NET_IFACES=${HOST_METRICS_NET_IFACES:-}
-      - HOST_METRICS_TOP_PROCESSES=${HOST_METRICS_TOP_PROCESSES:-5}
-      # 主机指标阈值告警（详见 docs/host-metrics.md）。设 HOST_ALERT_ENABLED=false 可只采集不告警。
-      - HOST_ALERT_ENABLED=${HOST_ALERT_ENABLED:-true}
-      - HOST_ALERT_DISK_PCT=${HOST_ALERT_DISK_PCT:-90}
-      - HOST_ALERT_MEM_PCT=${HOST_ALERT_MEM_PCT:-90}
-      - HOST_ALERT_LOAD_RATIO=${HOST_ALERT_LOAD_RATIO:-2}
-      - HOST_ALERT_SUSTAINED_MIN=${HOST_ALERT_SUSTAINED_MIN:-5}
     volumes:
       - ./data:/app/data
-      # host 网络 + Docker 不虚拟化 procfs，所以 CPU、内存、负载、网络开箱即用就是宿主机数值。
-      # 但 statfs("/") 看到的是容器 overlay 层，readdir("/proc") 受 PID 命名空间约束——
-      # 磁盘卡片会显示镜像层大小，进程 Top 只有一个 node。想看宿主机真实数值就解开下面两行，
-      # 并把 HOST_METRICS_PROC_ROOT=/hostproc、HOST_METRICS_ROOT_FS=/hostfs 写进 .env。
-      # 权衡：/:/hostfs:ro 把整个宿主机文件系统只读暴露给容器，攻击面实打实变大，默认不开。
-      # - /proc:/hostproc:ro
-      # - /:/hostfs:ro
     healthcheck:
       test: ["CMD", "npm", "run", "worker:health"]
       interval: 30s
