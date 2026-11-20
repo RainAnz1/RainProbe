@@ -1,0 +1,490 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "server-reminder-feishu API",
+    "version": "1.4.0",
+    "description": "Signed alert gateway that delivers Feishu bot cards. Webhook signatures must be calculated from the exact raw request body. Deployments may accept one temporary previous signing secret during rotation and protect each Feishu route with a bounded circuit breaker without changing the wire contract."
+  },
+  "servers": [
+    { "url": "/" }
+  ],
+  "paths": {
+    "/health/live": {
+      "get": {
+        "summary": "Get process liveness",
+        "operationId": "getLiveness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Process is alive",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Liveness" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/health/ready": {
+      "get": {
+        "summary": "Get gateway readiness",
+        "operationId": "getReadiness",
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Gateway accepts new alerts",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Readiness" }
+              }
+            }
+          },
+          "503": {
+            "description": "Gateway is draining",
+            "headers": {
+              "Retry-After": { "schema": { "type": "string" } }
+            },
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/Draining" }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "summary": "Get protected Prometheus metrics",
+        "operationId": "getMetrics",
+        "security": [
+          { "MetricsBearer": [] }
+        ],
+        "responses": {
+          "200": {
+            "description": "Prometheus text exposition",
+            "content": {
+              "text/plain": { "schema": { "type": "string" } }
+            }
+          },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/v1/admin/deliveries": {
+      "get": {
+        "summary": "List redacted delivery history",
+        "operationId": "listDeliveries",
+        "security": [
+          { "AdminBearer": [] }
+        ],
+        "parameters": [
+          { "name": "limit", "in": "query", "schema": { "type": "integer", "minimum": 1, "maximum": 100, "default": 50 } },
+          { "name": "before", "in": "query", "schema": { "type": "integer", "minimum": 1 } },
+          { "name": "source", "in": "query", "schema": { "$ref": "#/components/schemas/SafeId" } },
+          { "name": "status", "in": "query", "schema": { "$ref": "#/components/schemas/DeliveryStatus" } }
+        ],
+        "responses": {
+          "200": {
+            "description": "Redacted delivery history",
+            "content": {
+              "application/json": {
+                "schema": { "$ref": "#/components/schemas/DeliveryHistoryPage" }
+              }
+            }
+          },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" }
+        }
+      }
+    },
+    "/api/v1/admin/test-delivery": {
+      "post": {
+        "summary": "Send a fixed-content Feishu route test",
+        "operationId": "sendTestDelivery",
+        "security": [
+          { "TestBearer": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/TestDeliveryRequest" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Delivered" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    },
+    "/api/v1/alerts/server-ssl": {
+      "post": {
+        "summary": "Receive a server-ssl alert",
+        "operationId": "receiveServerSslAlert",
+        "security": [
+          { "ServerSslTimestamp": [], "ServerSslSignature": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/ServerSslAlert" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/Delivered" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    },
+    "/api/v1/alerts": {
+      "post": {
+        "summary": "Receive an alert using the shared generic secret",
+        "operationId": "receiveGenericAlert",
+        "security": [
+          { "AlertTimestamp": [], "AlertSignature": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GenericAlert" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/DeliveredOrDuplicate" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    },
+    "/api/v1/alerts/{source}": {
+      "post": {
+        "summary": "Receive an alert using a source-specific secret",
+        "operationId": "receiveSourceAlert",
+        "parameters": [
+          { "$ref": "#/components/parameters/Source" }
+        ],
+        "security": [
+          { "AlertTimestamp": [], "AlertSignature": [] }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": { "$ref": "#/components/schemas/GenericAlert" }
+            }
+          }
+        },
+        "responses": {
+          "200": { "$ref": "#/components/responses/DeliveredOrDuplicate" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    },
+    "/api/v1/adapters/alertmanager/{source}": {
+      "post": {
+        "summary": "Receive an Alertmanager webhook",
+        "operationId": "receiveAlertmanagerWebhook",
+        "parameters": [
+          { "$ref": "#/components/parameters/Source" }
+        ],
+        "security": [
+          { "SourceBearer": [] }
+        ],
+        "requestBody": { "$ref": "#/components/requestBodies/AdapterPayload" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/DeliveredOrDuplicate" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    },
+    "/api/v1/adapters/grafana/{source}": {
+      "post": {
+        "summary": "Receive a Grafana Alerting webhook",
+        "operationId": "receiveGrafanaWebhook",
+        "parameters": [
+          { "$ref": "#/components/parameters/Source" }
+        ],
+        "security": [
+          { "GrafanaTimestamp": [], "GrafanaSignature": [] }
+        ],
+        "requestBody": { "$ref": "#/components/requestBodies/AdapterPayload" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/DeliveredOrDuplicate" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    },
+    "/api/v1/adapters/sentry/{source}": {
+      "post": {
+        "summary": "Receive a Sentry webhook",
+        "operationId": "receiveSentryWebhook",
+        "parameters": [
+          { "$ref": "#/components/parameters/Source" }
+        ],
+        "security": [
+          { "SentrySignature": [], "SentryResource": [] }
+        ],
+        "requestBody": { "$ref": "#/components/requestBodies/AdapterPayload" },
+        "responses": {
+          "200": { "$ref": "#/components/responses/DeliveredOrDuplicate" },
+          "400": { "$ref": "#/components/responses/BadRequest" },
+          "401": { "$ref": "#/components/responses/Unauthorized" },
+          "404": { "$ref": "#/components/responses/NotFound" },
+          "413": { "$ref": "#/components/responses/RequestTooLarge" },
+          "415": { "$ref": "#/components/responses/UnsupportedMediaType" },
+          "429": { "$ref": "#/components/responses/RateLimited" },
+          "502": { "$ref": "#/components/responses/DeliveryFailed" },
+          "503": { "$ref": "#/components/responses/Draining" }
+        }
+      }
+    }
+  },
+  "components": {
+    "parameters": {
+      "Source": {
+        "name": "source",
+        "in": "path",
+        "required": true,
+        "schema": { "$ref": "#/components/schemas/SafeId" }
+      }
+    },
+    "securitySchemes": {
+      "ServerSslTimestamp": { "type": "apiKey", "in": "header", "name": "X-Server-SSL-Timestamp" },
+      "ServerSslSignature": { "type": "apiKey", "in": "header", "name": "X-Server-SSL-Signature" },
+      "AlertTimestamp": { "type": "apiKey", "in": "header", "name": "X-Alert-Timestamp" },
+      "AlertSignature": { "type": "apiKey", "in": "header", "name": "X-Alert-Signature" },
+      "GrafanaTimestamp": { "type": "apiKey", "in": "header", "name": "X-Grafana-Alerting-Signature-Timestamp" },
+      "GrafanaSignature": { "type": "apiKey", "in": "header", "name": "X-Grafana-Alerting-Signature" },
+      "SentrySignature": { "type": "apiKey", "in": "header", "name": "Sentry-Hook-Signature" },
+      "SentryResource": { "type": "apiKey", "in": "header", "name": "Sentry-Hook-Resource" },
+      "SourceBearer": { "type": "http", "scheme": "bearer" },
+      "AdminBearer": { "type": "http", "scheme": "bearer" },
+      "MetricsBearer": { "type": "http", "scheme": "bearer" },
+      "TestBearer": { "type": "http", "scheme": "bearer" }
+    },
+    "requestBodies": {
+      "AdapterPayload": {
+        "required": true,
+        "content": {
+          "application/json": {
+            "schema": { "type": "object" }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "SafeId": {
+        "type": "string",
+        "pattern": "^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$"
+      },
+      "ServerSslAlert": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["title", "body", "ts"],
+        "properties": {
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "body": { "type": "string", "minLength": 1, "maxLength": 10000 },
+          "ts": { "type": "integer" }
+        }
+      },
+      "GenericAlert": {
+        "type": "object",
+        "additionalProperties": true,
+        "required": ["id", "source", "severity", "title", "body", "ts"],
+        "properties": {
+          "id": { "$ref": "#/components/schemas/SafeId" },
+          "source": { "$ref": "#/components/schemas/SafeId" },
+          "severity": { "type": "string", "enum": ["info", "success", "warning", "critical"] },
+          "title": { "type": "string", "minLength": 1, "maxLength": 200 },
+          "body": { "type": "string", "minLength": 1, "maxLength": 10000 },
+          "ts": { "type": "integer" }
+        }
+      },
+      "TestDeliveryRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "route": {
+            "$ref": "#/components/schemas/SafeId",
+            "default": "default"
+          }
+        }
+      },
+      "Success": {
+        "type": "object",
+        "required": ["ok", "requestId"],
+        "properties": {
+          "ok": { "const": true },
+          "duplicate": { "type": "boolean" },
+          "requestId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "Error": {
+        "type": "object",
+        "required": ["error"],
+        "properties": {
+          "error": { "type": "string" },
+          "message": { "type": "string" },
+          "requestId": { "type": "string", "format": "uuid" }
+        }
+      },
+      "Liveness": {
+        "type": "object",
+        "required": ["status", "version"],
+        "properties": {
+          "status": { "const": "ok" },
+          "version": { "const": "1.4.0" }
+        }
+      },
+      "Readiness": {
+        "type": "object",
+        "required": ["status", "version", "feishu", "feishuCircuitBreaker", "sourceRoutes", "feishuRoutes"],
+        "properties": {
+          "status": { "const": "ready" },
+          "version": { "const": "1.4.0" },
+          "feishu": { "const": "configured" },
+          "genericEndpoint": { "type": "string", "enum": ["enabled", "disabled"] },
+          "alertmanagerAdapter": { "type": "string", "enum": ["enabled", "disabled"] },
+          "grafanaAdapter": { "type": "string", "enum": ["enabled", "disabled"] },
+          "sentryAdapter": { "type": "string", "enum": ["enabled", "disabled"] },
+          "deliveryHistoryApi": { "type": "string", "enum": ["enabled", "disabled"] },
+          "metricsApi": { "type": "string", "enum": ["enabled", "disabled"] },
+          "testDeliveryApi": { "type": "string", "enum": ["enabled", "disabled"] },
+          "rateLimit": { "type": "string", "enum": ["enabled", "disabled"] },
+          "feishuCircuitBreaker": { "type": "string", "enum": ["enabled", "disabled"] },
+          "sourceRoutes": { "type": "integer", "minimum": 0 },
+          "feishuRoutes": { "type": "integer", "minimum": 1 }
+        }
+      },
+      "Draining": {
+        "type": "object",
+        "required": ["status"],
+        "properties": {
+          "status": { "const": "draining" }
+        }
+      },
+      "DeliveryStatus": {
+        "type": "string",
+        "enum": ["delivered", "duplicate", "failed", "rate_limited"]
+      },
+      "DeliveryHistoryItem": {
+        "type": "object",
+        "required": ["sequence", "requestId", "source", "adapter", "status", "eventHash", "occurredAt"],
+        "properties": {
+          "sequence": { "type": "integer", "minimum": 1 },
+          "requestId": { "type": "string", "format": "uuid" },
+          "source": { "$ref": "#/components/schemas/SafeId" },
+          "adapter": { "type": "string", "enum": ["server-ssl", "generic", "alertmanager", "grafana", "sentry", "test"] },
+          "status": { "$ref": "#/components/schemas/DeliveryStatus" },
+          "eventHash": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+          "occurredAt": { "type": "integer" }
+        }
+      },
+      "DeliveryHistoryPage": {
+        "type": "object",
+        "required": ["items"],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": { "$ref": "#/components/schemas/DeliveryHistoryItem" }
+          },
+          "nextCursor": { "type": "integer", "minimum": 1 }
+        }
+      }
+    },
+    "responses": {
+      "Delivered": {
+        "description": "Feishu confirmed delivery",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Success" } } }
+      },
+      "DeliveredOrDuplicate": {
+        "description": "Feishu confirmed delivery or event was already delivered",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Success" } } }
+      },
+      "BadRequest": {
+        "description": "Invalid payload",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Unauthorized": {
+        "description": "Missing or invalid authentication",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "NotFound": {
+        "description": "Route is absent or disabled",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "RequestTooLarge": {
+        "description": "Request body exceeds 64 KiB",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "UnsupportedMediaType": {
+        "description": "Content-Type must be application/json",
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "RateLimited": {
+        "description": "Source delivery rate exceeded",
+        "headers": { "Retry-After": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "DeliveryFailed": {
+        "description": "Feishu transport or business response failed, or the selected route circuit is open",
+        "headers": { "Retry-After": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      },
+      "Draining": {
+        "description": "Gateway is draining",
+        "headers": { "Retry-After": { "schema": { "type": "string" } } },
+        "content": { "application/json": { "schema": { "$ref": "#/components/schemas/Error" } } }
+      }
+    }
+  }
+}
