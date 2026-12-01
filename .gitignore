@@ -1,23 +1,56 @@
-# dependencies
-node_modules/
+# ==============================================================================
+# RainProbe .gitignore — 严格安全与构建产物边界
+# ==============================================================================
 
-# next.js
+# ---- 1. 依赖与包管理器缓存 ----
+node_modules/
+.pnp
+.pnp.*
+.npm/
+.pnpm-store/
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+pnpm-debug.log*
+
+# ---- 2. 构建、编译与框架缓存 ----
 .next/
 out/
-
-# build
 build/
 dist/
+.turbo/
+.vercel/
+*.tsbuildinfo
+next-env.d.ts.bak
 
-# env & secrets
+# ---- 3. 环境变量、密钥、证书与运行时敏感配置（严禁入库） ----
 .env
 .env.*
 !.env.example
+*.pem
+*.key
+*.crt
+*.csr
+*.p12
+*.pfx
+*.jks
+*.der
+.secrets/
+secrets/
+feishu-settings.json
+probe-settings.json
+*credentials*.json
+*service-account*.json
 
-# local data (sqlite 等)
-# 注意：只匹配数据库文件本身，不要用 *.sqlite* 这类宽泛规则——
-# 它会把 src/lib/db/schema.sqlite.ts 这样的源码文件一并吞掉。
+# ---- 4. 本地持久化数据、数据库文件与备份（严禁入库） ----
+# 注意：只精确匹配数据库扩展名，切勿使用 *.sqlite* 宽泛通配符，
+# 否则会误伤 src/lib/db/schema.sqlite.ts 等源码文件。
 data/
+!services/feishu-gateway/data/
+services/feishu-gateway/data/*
+!services/feishu-gateway/data/.gitkeep
+backups/
+backup/
 *.db
 *.db-journal
 *.db-wal
@@ -27,16 +60,41 @@ data/
 *.sqlite-journal
 *.sqlite-wal
 *.sqlite-shm
+*.dump
+*.sql.gz
+*.bak
 
-# logs
-*.log
+# ---- 5. 离线镜像包、归档产物与校验文件 ----
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.7z
+*.sha256
+
+# ---- 6. 日志、测试覆盖率与临时目录 ----
 logs/
-
-# test coverage
+*.log
 coverage/
+.nyc_output/
+tmp/
+temp/
 
-# misc
+# ---- 7. 操作系统、IDE 与本地 AI 辅助工具配置 ----
 .DS_Store
-.vercel
-.turbo
-*.tsbuildinfo
+.AppleDouble
+.LSOverride
+._*
+Thumbs.db
+Desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.example.json
+*.swp
+*.swo
+*~
+.claude/
+.cursor/
+.codex/
+.aider*

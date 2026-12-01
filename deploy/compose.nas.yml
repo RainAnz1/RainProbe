@@ -1,14 +1,16 @@
+# 离线镜像 / 局域网直连覆盖编排（不启动 Caddy，Web 直接绑定指定内网地址与端口）
 services:
   web:
     build: !reset null
-    image: server-ssl-nas:${GIT_COMMIT:?set the image commit}
+    image: rainprobe-offline:${GIT_COMMIT:?set the image commit}
     pull_policy: never
-    command: ["npm", "run", "start", "--", "--hostname", "${NAS_BIND_IP:?set the NAS private IPv4 address}", "--port", "8765"]
+    command: ["npm", "run", "start", "--", "--hostname", "${NAS_BIND_IP:?set the LAN private IPv4 address}", "--port", "${NAS_BIND_PORT:-8765}"]
     environment:
-      NAS_BIND_IP: ${NAS_BIND_IP:?set the NAS private IPv4 address}
+      NAS_BIND_IP: ${NAS_BIND_IP:?set the LAN private IPv4 address}
+      NAS_BIND_PORT: ${NAS_BIND_PORT:-8765}
     healthcheck:
-      test: ["CMD", "node", "-e", "fetch('http://'+process.env.NAS_BIND_IP+':8765/api/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
+      test: ["CMD", "node", "-e", "fetch('http://'+process.env.NAS_BIND_IP+':'+(process.env.NAS_BIND_PORT||'8765')+'/api/health/ready').then(r=>{if(!r.ok)process.exit(1)}).catch(()=>process.exit(1))"]
   worker:
-    image: server-ssl-nas:${GIT_COMMIT:?set the image commit}
+    image: rainprobe-offline:${GIT_COMMIT:?set the image commit}
     pull_policy: never
   caddy: !reset null

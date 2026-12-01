@@ -1,15 +1,15 @@
-# server-ssl Agent 开发说明
+# RainProbe Agent 开发说明
 
-本文件供后续在其他设备上参与开发的 Agent/开发者阅读。开始修改前，请同时阅读
+本文件供参与 RainProbe（原内部代号 `server-ssl`）开发的 Agent 与贡献者阅读。开始修改前，请同时阅读
 `README.md`、`docs/development-plan.md` 和 `docs/roadmap.md`。
 
 ## 当前状态
 
-- NAS 部署使用 GitHub Actions 构建的单镜像，Web 和 worker 共用持久化目录。NAS 上只加载镜像。
+- 离线 / 局域网部署支持使用 GitHub Actions 构建的单镜像，Web 和 worker 共用持久化目录（`DATA_DIR/server-ssl.db` 保持原文件名以向后兼容存量数据卷）。
 - 监控由部署机本地发起，支持目标 CRUD、TCP / ICMP / HTTP 探测、SSL 证书监控、标签、事件和告警。
 - 可用性探测默认每 5 分钟，在系统页可调整为 1–1440 分钟，Web 和 worker 共用数据目录中的设置文件，当轮失败或重试后才连通时处理告警。连续无重试成功达到目标阈值时恢复。
 - Web 与 worker 共用数据库。SQLite 使用 WAL 与 `busy_timeout`。系统页展示应用版本与后台调度健康。
-- 内网部署默认关闭登录。设置 `AUTH_ENABLED=true` 与 `ADMIN_TOKEN` 可启用签名会话。
+- 访问控制由 `AUTH_ENABLED` 控制：`.env.example` 面向开源公网部署默认设为 `true`（搭配 `ADMIN_TOKEN` 启用签名会话，未填令牌时保持安全只读）；受信任内网环境可设为 `false` 免登录运行。
 - 飞书群机器人可在 `/alerts` 保存与测试。Web 与 worker 共享 `DATA_DIR/feishu-settings.json`，接口返回脱敏状态。
 - 可选飞书网关位于 `services/feishu-gateway`。修改该目录时遵循其中的 `AGENTS.md`。
 

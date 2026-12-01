@@ -1,7 +1,7 @@
 services:
   web:
     build: .
-    image: server-ssl:latest
+    image: rainprobe:latest
     restart: unless-stopped
     # 使用 Linux 主机网络，继承宿主机的 IPv4/IPv6 双栈路由；仅监听回环地址，避免绕过 Caddy。
     network_mode: host
@@ -59,7 +59,7 @@ services:
         max-file: ${LOG_MAX_FILES:-3}
 
   worker:
-    image: server-ssl:latest
+    image: rainprobe:latest
     restart: unless-stopped
     # Docker 默认 bridge 通常没有 IPv6 出口，host 网络使纯 IPv6 目标可被探测。
     network_mode: host

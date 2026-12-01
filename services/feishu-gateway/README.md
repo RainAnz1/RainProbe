@@ -1,9 +1,9 @@
-# server-reminder-feishu
+# RainProbe 飞书告警网关（server-reminder-feishu）
 
-一个轻量的告警网关，接收 [`server-ssl`](../../README.md)
-及其他服务器程序发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的消息卡片。
+一个轻量的告警网关，接收 [`RainProbe`](../../README.md)（完全兼容原 `server-ssl` V1 签名协议）
+及其他服务器监控程序（Alertmanager、Grafana、Sentry、通用脚本）发出的 HMAC 签名 Webhook，将告警转换为飞书群自定义机器人的交互式消息卡片。
 
-网关随 `server-ssl` 仓库分发。以下安装、测试和 Docker Compose 命令都在
+网关随 `RainProbe` 仓库分发。以下安装、测试和 Docker Compose 命令都在
 `services/feishu-gateway` 目录执行。
 
 当前稳定版本为 `v1.4.0`。机器可读接口定义见 [`docs/openapi.json`](docs/openapi.json)，1.x

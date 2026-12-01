@@ -1,0 +1,8 @@
+blank_issues_enabled: true
+contact_links:
+  - name: 🔐 私密报告安全漏洞（Security Advisory）
+    url: https://github.com/xiaoyu-rainy-studio/RainProbe/security/advisories/new
+    about: 如发现鉴权绕过、信息泄露等安全问题，请通过私密安全通告提交，切勿公开创建 Issue。
+  - name: 📖 部署与集成文档（Documentation）
+    url: https://github.com/xiaoyu-rainy-studio/RainProbe/tree/main/docs
+    about: 查阅安全配置、飞书与多渠道告警、外部机器人契约及 PostgreSQL 迁移指南。

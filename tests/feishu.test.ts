@@ -322,9 +322,9 @@ describe("飞书告警渠道", () => {
       assert.equal(captured.length, 1);
       const parsed = JSON.parse(captured[0]);
       assert.equal(parsed.msg_type, "interactive");
-      assert.equal(parsed.card.header.title.content, "【测试】 · Server SSL 飞书测试通知");
+      assert.equal(parsed.card.header.title.content, "【测试】 · RainProbe 飞书测试通知");
       assert.equal(parsed.card.header.template, "blue");
-      assert.deepEqual(parsed.card.elements[1].elements, [{ tag: "plain_text", content: "Server SSL" }]);
+      assert.deepEqual(parsed.card.elements[1].elements, [{ tag: "plain_text", content: "RainProbe · Server SSL" }]);
       assert.deepEqual(parsed.card.elements[0].text.content.split("\n"), [
         "域名 / IP：—",
         "持续时间：—",

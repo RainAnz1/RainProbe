@@ -1,7 +1,29 @@
 {
-  "name": "server-ssl",
+  "name": "rainprobe",
   "version": "0.3.2",
   "private": true,
+  "description": "Self-hosted multi-protocol server availability, latency, and SSL/TLS certificate monitoring dashboard with multi-channel alerting.",
+  "license": "MIT",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/xiaoyu-rainy-studio/RainProbe.git"
+  },
+  "bugs": {
+    "url": "https://github.com/xiaoyu-rainy-studio/RainProbe/issues"
+  },
+  "homepage": "https://github.com/xiaoyu-rainy-studio/RainProbe#readme",
+  "keywords": [
+    "monitoring",
+    "uptime",
+    "ssl-certificate",
+    "tls",
+    "probe",
+    "tcping",
+    "icmp",
+    "ipv6",
+    "feishu",
+    "self-hosted"
+  ],
   "engines": {
     "node": ">=22"
   },

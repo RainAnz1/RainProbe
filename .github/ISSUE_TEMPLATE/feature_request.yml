@@ -1,0 +1,34 @@
+name: ✨ 功能建议（Feature Request）
+description: 提出新探测能力、告警渠道集成或交互体验改进建议
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: 背景与痛点（你想解决什么问题？）
+      description: 描述你在实际运维或监控过程中遇到的具体场景
+      placeholder: "例如：希望支持将告警直接推送到企业微信群机器人..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: solution
+    attributes:
+      label: 期望的解决方案
+      description: 你希望这个功能如何工作、在哪里配置、具有怎样的默认行为？
+    validations:
+      required: true
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: 备选方案或现有变通做法
+      description: 目前是否可以通过通用 Webhook、外部通知机器人或飞书网关实现？
+
+  - type: checkboxes
+    id: contribution
+    attributes:
+      label: 参与意愿
+      options:
+        - label: 我愿意在方案确认后协助提交 Pull Request 实现该功能

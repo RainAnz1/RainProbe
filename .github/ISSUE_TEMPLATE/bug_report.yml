@@ -1,0 +1,72 @@
+name: 🐛 Bug 反馈（Bug Report）
+description: 报告探测异常、面板故障、告警投递失败或部署问题
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        感谢你反馈问题！
+        > ⚠️ **敏感信息脱敏提醒**：粘贴配置或日志前，**请务必打码或移除**真实的 `ADMIN_TOKEN`、飞书/Telegram Webhook URL、签名密钥（`*_SECRET`）、SMTP 密码以及你不希望公开的真实服务器域名或 IP！
+
+  - type: dropdown
+    id: component
+    attributes:
+      label: 涉及模块
+      options:
+        - Web 监控面板 / 前端交互
+        - 后台探测调度（Worker / TCP / ICMP / HTTP / IPv6）
+        - SSL/TLS 证书校验
+        - 告警通知与升级策略（Telegram / 邮件 / Webhook / 飞书 / Bot）
+        - 飞书告警网关子服务（services/feishu-gateway）
+        - Docker 部署 / 数据库（SQLite / PostgreSQL）
+    validations:
+      required: true
+
+  - type: dropdown
+    id: deployment
+    attributes:
+      label: 部署方式与数据库
+      options:
+        - Docker Compose + Caddy（SQLite 默认）
+        - Docker Compose + PostgreSQL
+        - 离线镜像 / 局域网直连部署
+        - 源码本地运行（Node.js >= 22）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: 版本号或 Git Commit
+      description: 可在面板「系统（/system）」页面查看版本与提交号
+      placeholder: "例如：v0.3.2 (e74a251)"
+    validations:
+      required: true
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      description: 请清晰列出触发该问题的最小操作步骤
+      placeholder: |
+        1. 新建 HTTP 监控目标，协议选 HTTPS，端口填 8443...
+        2. 点击「立即探测」...
+        3. 查看详情页报错...
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望行为 vs 实际行为
+      placeholder: "期望：证书域名校验通过；实际：提示 TLS 握手异常..."
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 相关日志或截图（请先脱敏）
+      description: 可贴出 `docker compose logs --tail=100 web worker` 中的相关片段
+      render: shell

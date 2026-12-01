@@ -190,7 +190,7 @@ async function sendEmail(title: string, body: string): Promise<void> {
     socketTimeout: 20_000,
   });
   await transport.sendMail({
-    from: process.env.ALERT_SMTP_FROM ?? user ?? "server-ssl",
+    from: process.env.ALERT_SMTP_FROM ?? user ?? "rainprobe",
     to,
     subject: title,
     text: body,
@@ -227,7 +227,7 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
   const address = host.includes(":") ? `[${host}]` : host;
   const test = msg.event?.action === "test";
   const recovered = msg.event?.action === "resolved";
-  const subject = msg.feishu ? `${target?.name ?? "Server SSL"} ${msg.feishu.eventName}` : msg.title;
+  const subject = msg.feishu ? `${target?.name ?? "RainProbe"} ${msg.feishu.eventName}` : msg.title;
   const durationSec = msg.feishu?.durationSec;
   const content = [
     `域名 / IP：${target ? `${address}:${target.port}` : "—"}`,
@@ -248,8 +248,8 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
       },
       elements: [
         { tag: "div", text: { tag: "plain_text", content } },
-        // 继续支持已有机器人的 Server SSL 关键词校验。
-        { tag: "note", elements: [{ tag: "plain_text", content: "Server SSL" }] },
+        // 同时携带 RainProbe 与旧版 Server SSL 字样，兼容自定义关键词校验的存量飞书机器人。
+        { tag: "note", elements: [{ tag: "plain_text", content: "RainProbe · Server SSL" }] },
       ],
     },
   };
@@ -370,7 +370,7 @@ export async function sendTargetAlert(
 export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliveryResult> {
   const result = await sendAlert(
     {
-      title: "Server SSL 测试通知",
+      title: "RainProbe 测试通知",
       body: "告警渠道测试成功。此消息由管理员手动触发。",
       dedupKey: `test:${channel}:${randomUUID()}`,
       dedupWindowSec: 0,

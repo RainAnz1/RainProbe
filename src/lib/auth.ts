@@ -34,11 +34,11 @@ function insecureCompatibilityEnabled(): boolean {
 }
 
 /**
- * 鉴权总开关，默认关闭。
+ * 鉴权总开关，运行时未显式设置时为 `false`（`.env.example` 推荐公网默认 `true`）。
  *
- * 本实例面向组织内部展示，不需要登录。关闭时所有访问者都拥有管理权限，登录入口在界面隐藏，
- * 登录接口直接拒绝签发会话。登录页、签名会话、失败限流和安全审计的实现全部原样保留，
- * 只要在 `.env` 设置 `AUTH_ENABLED=true` 并配置 `ADMIN_TOKEN` 即可恢复，无需改动代码。
+ * 关闭时适用于受信任内网免登录运行：所有访问者均拥有管理权限，界面隐藏登录入口，登录接口拒绝签发会话。
+ * 公网或共享网络部署应在 `.env` 设置 `AUTH_ENABLED=true` 并配置强随机 `ADMIN_TOKEN`，
+ * 即可完整启用登录页、HMAC 签名会话、失败限流、令牌轮换和安全审计，无需改动任何源码。
  */
 export function authEnabled(): boolean {
   return process.env.AUTH_ENABLED === "true";

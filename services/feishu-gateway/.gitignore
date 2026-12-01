@@ -1,7 +1,48 @@
+# Dependencies & build
 node_modules/
 dist/
+*.tsbuildinfo
+
+# Environment & secrets
 .env
-*.log
-.DS_Store
+.env.*
+!.env.example
+*.pem
+*.key
+*.crt
+*.p12
+*.pfx
+.secrets/
+secrets/
+
+# Local SQLite data & backups
 data/*
 !data/.gitkeep
+backups/
+backup/
+*.db
+*.db-journal
+*.db-wal
+*.db-shm
+*.sqlite
+*.sqlite3
+*.dump
+*.bak
+
+# Archives & logs
+*.tar
+*.tar.gz
+*.tgz
+*.zip
+*.sha256
+logs/
+*.log
+coverage/
+
+# OS & editors
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+*.swp
+*~

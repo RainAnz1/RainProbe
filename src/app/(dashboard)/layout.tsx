@@ -22,7 +22,7 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
                 strokeLinejoin="round"
               />
             </svg>
-            Server SSL
+            RainProbe
           </Link>
           <nav className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-400">
             <Link href="/" className="hover:text-zinc-100">
@@ -49,7 +49,7 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
       </header>
       <main className="mx-auto max-w-6xl px-4 py-6">{children}</main>
       <footer className="mx-auto max-w-6xl px-4 pb-10 text-xs text-zinc-600">
-        Server SSL · 服务器与 SSL 证书探针
+        RainProbe · 自托管服务器可用性与 SSL 证书监控面板
       </footer>
     </>
   );

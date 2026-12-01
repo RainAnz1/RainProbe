@@ -3,8 +3,8 @@ import { THEME_INIT_SCRIPT } from "@/lib/theme";
 import "./globals.css";
 
 export const metadata: Metadata = {
-  title: { default: "Server SSL 探针", template: "%s · Server SSL" },
-  description: "服务器可用性、SSL 证书有效期、被墙辅助检查",
+  title: { default: "RainProbe · 服务器与证书监控", template: "%s · RainProbe" },
+  description: "自托管的多协议服务器可用性、延迟与 SSL/TLS 证书实时监控面板",
 };
 
 // 服务端不知道访问者选了哪套主题，所以按系统偏好给两个候选值；用户手动切换后，
