@@ -9,7 +9,8 @@
 - 监控由部署机本地发起，支持目标 CRUD、TCP / ICMP / HTTP 探测、SSL 证书监控、标签、事件和告警。
 - 可用性探测默认每 5 分钟，在系统页可调整为 1–1440 分钟，Web 和 worker 共用数据目录中的设置文件，当轮失败或重试后才连通时处理告警。连续无重试成功达到目标阈值时恢复。
 - Web 与 worker 共用数据库。SQLite 使用 WAL 与 `busy_timeout`。系统页展示应用版本与后台调度健康。
-- 访问控制由 `AUTH_ENABLED` 控制：`.env.example` 面向开源公网部署默认设为 `true`（搭配 `ADMIN_TOKEN` 启用签名会话，未填令牌时保持安全只读）；受信任内网环境可设为 `false` 免登录运行。
+- 访问控制由 `AUTH_ENABLED` 控制：`.env.example` 面向开源公网部署默认设为 `true`（搭配 `ADMIN_TOKEN` 启用签名会话，未填令牌时锁定后台）；受信任内网环境可设为 `false` 免登录运行。
+- `/show` 默认关闭，公开字段仅来自管理员逐项选择的别名及本机探测汇总。
 - 飞书群机器人可在 `/alerts` 保存与测试。Web 与 worker 共享 `DATA_DIR/feishu-settings.json`，接口返回脱敏状态。
 - 可选飞书网关位于 `services/feishu-gateway`。修改该目录时遵循其中的 `AGENTS.md`。
 

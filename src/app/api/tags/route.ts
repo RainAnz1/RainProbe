@@ -1,10 +1,12 @@
+import { authEnabled, getAuthState } from "@/lib/admin-session";
 import { db, schema } from "@/lib/db";
 import { isAuthorizedMutation } from "@/lib/auth";
 import { getTagsWithCount, validateTagName } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
+  if (authEnabled() && !getAuthState(req).authenticated) return Response.json({ error: "请先登录" }, { status: 401 });
   return Response.json({ tags: await getTagsWithCount() });
 }
 

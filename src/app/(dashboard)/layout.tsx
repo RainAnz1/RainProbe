@@ -1,9 +1,16 @@
+import { DashboardNav } from "@/components/DashboardNav";
+import { headers } from "next/headers";
+import { redirect } from "next/navigation";
+import { authEnabled, getAuthState } from "@/lib/admin-session";
 import Link from "next/link";
 import { AuthNav } from "@/components/AuthNav";
 import { ThemeToggle } from "@/components/ThemeToggle";
 
+export const dynamic = "force-dynamic";
+
 /** 管理界面布局：顶部导航、内容区和页脚。 */
-export default function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+export default async function DashboardLayout({ children }: Readonly<{ children: React.ReactNode }>) {
+  if (authEnabled() && !getAuthState(new Request("http://localhost", { headers: await headers() })).authenticated) redirect("/login");
   return (
     <>
       <header className="sticky top-0 z-10 border-b border-zinc-800/80 bg-zinc-950/80 backdrop-blur">
@@ -24,26 +31,10 @@ export default function DashboardLayout({ children }: Readonly<{ children: React
             </svg>
             RainProbe
           </Link>
-          <nav className="flex flex-wrap items-center gap-x-4 gap-y-2 text-sm text-zinc-400">
-            <Link href="/" className="hover:text-zinc-100">
-              总览
-            </Link>
-            <Link href="/incidents" className="hover:text-zinc-100">
-              事件
-            </Link>
-            <Link href="/alerts" className="hover:text-zinc-100">
-              告警设置
-            </Link>
-            <Link href="/tags" className="hover:text-zinc-100">
-              标签管理
-            </Link>
-            <Link href="/system" className="hover:text-zinc-100">
-              系统
-            </Link>
-          </nav>
+          <DashboardNav />
           <div className="ml-auto flex items-center gap-2">
             <ThemeToggle />
-            <AuthNav />
+            <AuthNav signedIn={authEnabled()} />
           </div>
         </div>
       </header>

@@ -1,10 +1,11 @@
+import { authEnabled, getAuthState } from "@/lib/admin-session";
 import { dbReady } from "@/lib/db";
 import { assertDatabaseHealthy } from "@/lib/health";
 import { getRuntimeSnapshot } from "@/lib/runtime";
 
 export const dynamic = "force-dynamic";
 
-export async function GET() {
+export async function GET(req: Request) {
   await dbReady;
   const ts = Math.floor(Date.now() / 1000);
   try {
@@ -18,7 +19,7 @@ export async function GET() {
         status: unhealthy ? "unhealthy" : degraded ? "degraded" : "healthy",
         ts,
         database: "healthy",
-        ...runtime,
+        ...(!authEnabled() || getAuthState(req).authenticated ? runtime : {}),
       },
       { status: unhealthy ? 503 : 200 },
     );

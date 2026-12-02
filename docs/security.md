@@ -1,14 +1,10 @@
 # 访问控制、登录限流与令牌轮换
 
-# 访问控制、登录限流与令牌轮换
-
 ## 鉴权开关与两种运行模式
 
 RainProbe 的访问控制由环境变量 `AUTH_ENABLED` 控制，兼顾**公网安全暴露**与**受信任内网免登录运行**两种场景：
 
-- **公网 / 共享网络模式（`.env.example` 默认：`AUTH_ENABLED=true`）**：
-  - 所有人可只读查看监控状态、事件与延迟图表；新增、编辑、删除、立即检测、标签与告警设置等变更操作必须通过管理员鉴权。
-  - 若启用 `AUTH_ENABLED=true` 但尚未填写 `ADMIN_TOKEN`，实例自动处于**安全只读模式**（所有变更请求返回 `401`），不会因漏配密码而裸奔。
+- **公网 / 共享网络模式（`AUTH_ENABLED=true`）**：后台页面和数据 API 要求有效管理员会话或 API 凭据。未填写密码时锁定后台。`/show` 仅在管理员选定服务并开启发布后供访客查看；开启后名单为空时显示空状态。
 - **受信任内网免登录模式（`AUTH_ENABLED=false`，未设置环境变量时的运行时回退值）**：
   - 界面隐藏登录入口，`/login` 提示「登录未启用」，登录接口返回 `409` 且不签发会话。
   - 所有访问者均拥有管理权限，可直接管理监控目标与标签。
@@ -32,10 +28,10 @@ docker compose up -d --force-recreate web
 
 ## 启用鉴权后的默认权限
 
-- 所有人可以读取监控状态、事件和图表。
-- 新增、编辑、删除、立即检测、标签管理等操作必须具有管理员权限。
-- 未设置 `ADMIN_TOKEN` 时，管理操作默认返回 `401`，实例保持只读。
-- `ALLOW_UNAUTHENTICATED_MUTATIONS=true` 仅用于旧内网部署临时迁移；公网严禁启用。
+- 浏览器访问管理页时转到 `/login`，账号默认 `admin`，密码为 `ADMIN_TOKEN`。可用 `ADMIN_USERNAME` 更改账号。
+- 脚本可继续用 Bearer、`x-admin-token` 或原有令牌登录接口。启用鉴权后，读取目标、事件及图表的脚本也需要凭据。旧 `ALLOW_UNAUTHENTICATED_MUTATIONS` 配置不再授予管理权限。
+- `/api/health/live` 和 `/api/health/ready` 供探针读取。`/api/health` 匿名响应仅提供健康摘要。外部通知流继续使用其独立拉取令牌。
+- `PUT /api/admin/show` 接受 `{"enabled":true}` 或 `{"targetId":1,"alias":"官网"}`。空别名撤下目标。发布名单独立存储，升级后从空名单开始，停用目标自动从公开页隐藏。
 
 登录成功后浏览器保存的是由管理员令牌签名的 HttpOnly Cookie，不包含原始令牌。退出登录会
 删除新旧 Cookie。令牌被替换后，由旧令牌签发的会话也会失效。
@@ -55,10 +51,9 @@ ADMIN_TOKEN_PREVIOUS=
 ADMIN_SESSION_DAYS=30
 LOGIN_RATE_LIMIT_MAX=5
 LOGIN_RATE_LIMIT_WINDOW_SECONDS=900
-ALLOW_UNAUTHENTICATED_MUTATIONS=false
 ```
 
-重建 Web 容器后，在 `/login` 输入令牌。每个来源 IP 在默认 15 分钟窗口内最多失败 5 次；
+重建 Web 容器后，在 `/login` 输入管理员账号和密码。每个来源 IP 在默认 15 分钟窗口内最多失败 5 次；
 达到阈值后接口返回 `429` 和 `Retry-After`。计数与安全审计保存在 SQLite，重启后仍然有效。
 
 ## 无中断轮换
@@ -73,7 +68,7 @@ ALLOW_UNAUTHENTICATED_MUTATIONS=false
 ## Caddy Basic Auth（未启用登录时的推荐防护）
 
 未启用 `AUTH_ENABLED` 时，应用层不做任何拦截，Caddy Basic Auth 是唯一防线；启用登录后
-它仍可作为第二层，让监控数据本身也不公开。
+它仍可作为第二层。启用整站 Basic Auth 会要求访客访问 `/show` 时也通过代理鉴权。
 
 先生成密码哈希：
 

@@ -56,7 +56,7 @@ flowchart LR
 ## 🚀 快速部署（Docker Compose）
 
 > [!IMPORTANT]
-> **公网部署安全必读**：`.env.example` 默认开启管理鉴权（`AUTH_ENABLED=true`）。首次部署在公网 VPS 时，请务必生成并填写强随机 `ADMIN_TOKEN`（若留空，系统将保持安全的**只读模式**）。仅在家庭/企业内网或 VPN 环境下，才建议将 `AUTH_ENABLED` 设为 `false`。详见 [安全配置指南](docs/security.md)。
+> **公网部署安全必读**：`.env.example` 默认开启管理鉴权（`AUTH_ENABLED=true`）。首次部署在公网 VPS 时，请务必生成并填写强随机 `ADMIN_TOKEN`（若留空，管理面板锁定）。仅在家庭/企业内网或 VPN 环境下，才建议将 `AUTH_ENABLED` 设为 `false`。详见 [安全配置指南](docs/security.md)。
 
 ### 1. 标准 VPS 一键部署（含 Caddy 自动 HTTPS）
 
@@ -103,6 +103,14 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 - **飞书直发卡片**：进入面板「告警设置（`/alerts`）」，粘贴飞书群自定义机器人 Webhook URL（可选填写签名校验密钥），保存后点击「发送测试通知」即可即时生效（面板配置优先级高于环境变量，并以 `0600` 权限脱敏持久化于 `DATA_DIR`）。
 - **自定义探测频率**：进入「系统（`/system`）→ 探测设置」，可在 `1–1440` 分钟之间动态调整可用性探测周期。当轮探测失败立即触发不可用告警，重试后才连通则触发连接不稳定告警，连续无重试成功达到目标阈值后自动发送带故障总时长的【恢复】通知。
 
+### 公开服务状态
+
+后台 `/system` 的「公开状态页」默认关闭。使用 `AUTH_ENABLED=true` 和已配置的管理员密码登录，为要展示的目标保存对外名称并开启公开页，即可分享 `/show`。清空名称可撤下单项目标。关闭公开页后访问返回 404。页面展示本机探测的服务状态与近 30 天探测成功率。
+
+### 在飞书处理故障
+
+群卡片展示故障诊断、处理建议、目标地址、北京时间与事件编号。升级会标明级别，恢复会给出持续时间及恢复依据。可选配置 `ALERT_PANEL_URL` 为群成员能访问的面板地址，卡片会提供「查看目标诊断」；面板开启鉴权时需登录。`/alerts` 可测试渠道并查看最近投递结果。
+
 ### 核心环境变量速查
 
 | 变量名 | 默认值 | 说明 |
@@ -111,7 +119,7 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 | `DATABASE_URL` | 空 | `DATABASE_TYPE=postgres` 时的连接串 |
 | `DATA_DIR` | `./data` | SQLite 数据与运行时配置文件目录 |
 | `AUTH_ENABLED` | `.env.example` 为 `true` | 管理鉴权总开关；设为 `false` 时关闭登录，所有访问者均可执行管理操作（仅限内网） |
-| `ADMIN_TOKEN` | 空 | 管理员登录令牌（建议 `>= 32` 字节随机串）；`AUTH_ENABLED=true` 但未填时系统保持安全只读 |
+| `ADMIN_USERNAME` / `ADMIN_TOKEN` | `admin` / 空 | 管理员账号和密码，API 也接受令牌。启用鉴权但密码留空时锁定后台 |
 | `ADMIN_TOKEN_PREVIOUS` | 空 | 无中断轮换令牌期间临时接受的旧令牌，切换完成后请立即清空 |
 | `ADMIN_SESSION_DAYS` | `30` | 管理员签名会话有效天数（`1–30`） |
 | `LOGIN_RATE_LIMIT_MAX` / `LOGIN_RATE_LIMIT_WINDOW_SECONDS` | `5` / `900` | 单来源 IP 登录失败限流阈值与时间窗口（秒） |
@@ -173,6 +181,8 @@ DELETE /api/tags/:id                            删除标签（仅解除关联�
 # 系统管理与外部集成
 GET    /api/admin/probe-settings                读取可用性探测间隔（需管理授权）
 PUT    /api/admin/probe-settings                更新可用性探测间隔（需管理授权）
+PUT    /api/admin/show                          设置公开页开关或单个目标的公开名称
+GET    /api/admin/alerts?channel=feishu          查询飞书最近 100 条投递记录
 GET    /api/admin/alerts                        查询告警渠道就绪状态与最近 100 条投递记录（需管理授权）
 POST   /api/admin/alerts                        向指定渠道发送测试通知（需管理授权）
 GET    /api/admin/alerts/feishu                 读取面板飞书配置脱敏状态（需管理授权）

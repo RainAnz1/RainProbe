@@ -32,7 +32,7 @@ export async function POST(req: Request) {
   }
   if (!adminTokenConfigured()) {
     return Response.json(
-      { error: "服务端未设置 ADMIN_TOKEN，当前实例仅允许只读访问" },
+      { error: "服务端未设置 ADMIN_TOKEN，请在部署环境配置管理员密码" },
       { status: 503 },
     );
   }
@@ -45,13 +45,19 @@ export async function POST(req: Request) {
       { status: 429, headers: { "Retry-After": String(limit.retryAfterSeconds) } },
     );
   }
-  const body = (await req.json().catch(() => null)) as { token?: string } | null;
-  const token = typeof body?.token === "string" ? body.token.trim() : "";
+  const body = (await req.json().catch(() => null)) as { token?: string; username?: string; password?: string } | null;
+  const accountMatches = typeof body?.username === "string" && body.username === (process.env.ADMIN_USERNAME?.trim() || "admin");
+  let token = "";
+  if (typeof body?.password === "string") {
+    if (accountMatches) token = body.password;
+  } else if (typeof body?.token === "string") {
+    token = body.token.trim();
+  }
   const session = createAdminSession(token, now);
   if (!session) {
     await recordSecurityAudit(req, "login_failure", false, { remaining: Math.max(0, limit.remaining - 1) }, now);
     return Response.json(
-      { error: "令牌错误", remainingAttempts: Math.max(0, limit.remaining - 1) },
+      { error: "账号或密码错误", remainingAttempts: Math.max(0, limit.remaining - 1) },
       { status: 401 },
     );
   }

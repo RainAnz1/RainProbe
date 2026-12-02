@@ -1,3 +1,4 @@
+import { authEnabled, getAuthState } from "@/lib/admin-session";
 import { and, asc, eq, gte } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import { getTargetById, LOCAL_PROBE_NODE_ID } from "@/lib/queries";
@@ -15,6 +16,7 @@ export const dynamic = "force-dynamic";
 type Ctx = { params: Promise<{ id: string }> };
 
 export async function GET(req: Request, { params }: Ctx) {
+  if (authEnabled() && !getAuthState(req).authenticated) return Response.json({ error: "请先登录" }, { status: 401 });
   const { id: idRaw } = await params;
   const id = Number(idRaw);
   if (!Number.isInteger(id)) {

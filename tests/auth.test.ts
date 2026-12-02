@@ -74,14 +74,14 @@ test("未启用鉴权时登录接口拒绝签发会话", async () => {
   assert.equal(response.headers.get("set-cookie"), null);
 });
 
-test("启用鉴权后未配置管理员令牌时管理操作默认拒绝，仅显式兼容开关可放行", async () => {
+test("启用鉴权后未配置管理员令牌时管理操作默认拒绝，旧兼容开关也不能公开后台", async () => {
   assert.equal(auth.getAuthState(request()).mode, "read_only");
   assert.equal(await auth.isAuthorizedMutation(request()), false);
   assert.equal((await db.select().from(schema.securityAuditLog)).length, 1);
 
   process.env.ALLOW_UNAUTHENTICATED_MUTATIONS = "true";
-  assert.equal(auth.getAuthState(request()).mode, "insecure_compat");
-  assert.equal(await auth.isAuthorizedMutation(request()), true);
+  assert.equal(auth.getAuthState(request()).mode, "read_only");
+  assert.equal(await auth.isAuthorizedMutation(request()), false);
 });
 
 test("签名会话不包含原始令牌，并随当前或旧令牌轮换失效", () => {
@@ -163,4 +163,21 @@ test("登录接口签发安全会话并在达到失败阈值后返回 429", asyn
   assert.match(setCookie, /HttpOnly/);
   assert.match(setCookie, /Secure/);
   assert.equal(setCookie.includes("route-secret-token"), false);
+});
+
+test("浏览器账号密码签发管理员会话，错误账号计入登录失败", async () => {
+  process.env.ADMIN_TOKEN = "scoped-password";
+  process.env.ADMIN_USERNAME = "operator";
+  const { POST } = await import("@/app/api/auth/login/route");
+  const login = (username: string) => request("203.0.113.23", {
+    method: "POST", body: JSON.stringify({ username, password: "scoped-password" }),
+  });
+  try {
+    assert.equal((await POST(login("wrong-account"))).status, 401);
+    const result = await POST(login("operator"));
+    assert.equal(result.status, 200);
+    assert.match(result.headers.get("set-cookie") ?? "", /admin_session=/);
+  } finally {
+    delete process.env.ADMIN_USERNAME;
+  }
 });

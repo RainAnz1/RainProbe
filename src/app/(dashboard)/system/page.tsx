@@ -1,3 +1,8 @@
+import { eq } from "drizzle-orm";
+import { db, schema } from "@/lib/db";
+import { authEnabled, adminTokenConfigured } from "@/lib/admin-session";
+import { savedShowEnabled } from "@/lib/show-page";
+import { ShowSettings } from "@/components/ShowSettings";
 import type { Metadata } from "next";
 import { ProbeSettingsForm } from "@/components/ProbeSettingsForm";
 import { AutoRefresh } from "@/components/AutoRefresh";
@@ -22,6 +27,8 @@ const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
 };
 
 export default async function SystemPage() {
+  const published = await savedShowEnabled();
+  const choices = await db.select({ id: schema.targets.id, name: schema.targets.name, alias: schema.showTargets.alias }).from(schema.targets).leftJoin(schema.showTargets, eq(schema.targets.id, schema.showTargets.targetId)).orderBy(schema.targets.name);
   const runtime = await getRuntimeSnapshot();
   const { intervalMinutes } = readProbeSettings();
   return (
@@ -45,6 +52,7 @@ export default async function SystemPage() {
         />
       </div>
 
+      <Card title="公开状态页"><ShowSettings enabled={published} canPublish={authEnabled() && adminTokenConfigured()} rows={choices} /></Card>
       <Card title="探测设置">
         <ProbeSettingsForm
           intervalMinutes={intervalMinutes}

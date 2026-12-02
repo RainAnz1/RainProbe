@@ -31,7 +31,7 @@
 
 在公网或生产环境部署 RainProbe 时，请务必核对以下安全配置（详见 [访问控制与令牌轮换文档](docs/security.md)）：
 
-1. **公网必须开启管理鉴权**：确保 `.env` 中设置 `AUTH_ENABLED=true`，并使用 `openssl rand -hex 32` 生成高强度随机 `ADMIN_TOKEN`。切勿在无外层防护的公网环境设置 `AUTH_ENABLED=false` 或 `ALLOW_UNAUTHENTICATED_MUTATIONS=true`。
-2. **隐藏只读监控拓扑（可选）**：若不希望公网访客查看监控目标列表与延迟图表，请在 `deploy/Caddyfile` 启用 Caddy `basic_auth` 或置于 VPN / Zero Trust 网关之后。
+1. **公网必须开启管理鉴权**：确保 `.env` 中设置 `AUTH_ENABLED=true`，并使用 `openssl rand -hex 32` 生成高强度随机 `ADMIN_TOKEN`。切勿在无外层防护的公网环境设置 `AUTH_ENABLED=false`。
+2. **控制公开范围**：在系统页开启 `/show` 并指定对外名称后，访客可查看选定服务的状态。管理页面和目标数据 API 要求管理凭据。
 3. **保护独立通知拉取令牌**：`/api/integrations/notifications` 接口返回目标主机名、端口及错误原文，请为其配置高强度独立的 `ALERT_BOT_PULL_TOKEN`（未配置时默认返回 `404`）。
 4. **妥善保管 Webhook 凭据**：飞书群机器人 Webhook URL、Telegram Bot Token、SMTP 密码及各类 `*_SECRET` 均属于敏感凭据，切勿提交至代码仓库或粘贴到公开 Issue 日志中。
