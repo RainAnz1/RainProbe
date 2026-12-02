@@ -6,7 +6,7 @@ import { CheckNowButton } from "@/components/CheckNowButton";
 import { LatencyChart } from "@/components/LatencyChart";
 import { Badge, Card, StatusBadge } from "@/components/ui";
 import { db, schema } from "@/lib/db";
-import { formatDateTime, formatLatency } from "@/lib/format";
+import { formatDateTime, formatDuration, formatLatency } from "@/lib/format";
 import {
   getRecentLocalProbes,
   LOCAL_PROBE_NODE_ID,
@@ -84,7 +84,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
     .orderBy(desc(schema.incidents.startedAt))
     .limit(10);
   const [openDownIncidentRow] = await db
-    .select({ id: schema.incidents.id })
+    .select({ id: schema.incidents.id, startedAt: schema.incidents.startedAt, summary: schema.incidents.summary })
     .from(schema.incidents)
     .where(
       and(
@@ -141,6 +141,13 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         {httpDescription} · 超时 {target.timeoutMs}ms · 重试 {target.retries} 次 · 恢复阈值{" "}
         {target.recoveryThreshold} 次
       </div>
+
+      {openDownIncidentRow && <section className="rounded-lg border border-amber-800/50 bg-amber-950/30 p-4">
+        <h2 className="font-semibold">当前连接异常</h2>
+        <p className="mt-1 break-words text-sm">{recent[0]?.error || openDownIncidentRow.summary}</p>
+        <p className="mt-2 text-xs text-zinc-400">#{openDownIncidentRow.id} · 已持续 {formatDuration(now - openDownIncidentRow.startedAt)} · 最近探测 {formatDateTime(recent[0]?.ts)}</p>
+      </section>}
+      {target.sslMonitor && lastSsl && (sslStatus !== "valid" || (sslDaysLeft !== null && sslDaysLeft <= 30)) && <section className="rounded-lg border border-amber-800/50 p-4"><strong>证书需要关注</strong><p className="mt-1 text-sm">{SSL_STATUS_LABELS[sslStatus]} · 到期 {formatDateTime(lastSsl.notAfter)}</p></section>}
 
       <LatencyChart targetId={target.id} />
 
@@ -274,7 +281,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                   <dd className="mt-1 truncate">{lastSsl.subject ?? "—"}</dd>
                 </div>
               </dl>
-              <div>
+              <details className="space-y-3"><summary className="cursor-pointer text-sm">证书技术详情</summary><div>
                 <div className="text-xs text-zinc-500">SAN</div>
                 <div className="mt-1 flex flex-wrap gap-1">
                   {sslSans.length ? sslSans.map((san) => <Badge key={san}>{san}</Badge>) : "—"}
@@ -299,7 +306,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                 ) : (
                   <div className="mt-1 text-sm text-zinc-500">—</div>
                 )}
-              </div>
+              </div></details>
             </div>
           )}
         </Card>

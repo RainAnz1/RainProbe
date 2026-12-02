@@ -71,6 +71,7 @@ export function TargetTable({
   const [batchTagMode, setBatchTagMode] = useState(false);
   const [batchTagIds, setBatchTagIds] = useState<Set<number>>(new Set());
   const [confirmDelete, setConfirmDelete] = useState(false);
+  const [operationError, setOperationError] = useState("");
   const [importResult, setImportResult] = useState<{ created: number; failed: number } | null>(null);
 
   const filtered = useMemo(() => {
@@ -127,6 +128,7 @@ export function TargetTable({
 
   async function batchAction(action: string, extra?: Record<string, unknown>) {
     if (activeIds.length === 0) return;
+    setOperationError("");
     setBatchLoading(true);
     try {
       const res = await fetch("/api/targets/batch", {
@@ -139,7 +141,11 @@ export function TargetTable({
         setBatchTagMode(false);
         setConfirmDelete(false);
         router.refresh();
+      } else {
+        setOperationError((await res.json()).error || "批量操作失败");
       }
+    } catch {
+      setOperationError("批量操作请求失败，请重试");
     } finally {
       setBatchLoading(false);
     }
@@ -168,6 +174,8 @@ export function TargetTable({
     input.onchange = async () => {
       const file = input.files?.[0];
       if (!file) return;
+      setOperationError("");
+      setImportResult(null);
       try {
         const text = await file.text();
         const data = JSON.parse(text);
@@ -176,11 +184,12 @@ export function TargetTable({
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify(data),
         });
-        const result = (await res.json()) as { created?: number; failed?: number };
+        const result = await res.json();
+        if (!res.ok) { setOperationError(result.error || "导入失败"); return; }
         setImportResult({ created: result.created ?? 0, failed: result.failed ?? 0 });
         router.refresh();
-      } catch {
-        setImportResult({ created: 0, failed: -1 });
+      } catch (err) {
+        setOperationError(err instanceof SyntaxError ? "无法解析 JSON 文件或服务器响应" : "导入请求失败，请重试");
       }
     };
     input.click();
@@ -193,6 +202,7 @@ export function TargetTable({
         <h2 className="text-sm font-semibold">监控目标</h2>
         <input
           type="text"
+          aria-label="搜索目标"
           className="input ml-2 max-w-xs !py-1.5 text-sm"
           placeholder="搜索名称、主机、标签…"
           value={search}
@@ -200,6 +210,7 @@ export function TargetTable({
         />
         <select
           className="input !w-auto !py-1.5 text-sm"
+          aria-label="按状态筛选"
           value={statusFilter}
           onChange={(e) => { setStatusFilter(e.target.value as StatusFilter); setSelected(new Set()); }}
         >
@@ -229,17 +240,13 @@ export function TargetTable({
         </span>
       </div>
 
-      {/* import result banner */}
+      {operationError && <p role="alert" className="px-4 py-2 text-sm text-red-400">{operationError}</p>}
       {importResult && (
         <div className="flex items-center justify-between border-b border-zinc-800 bg-zinc-900/60 px-4 py-2 text-xs">
-          {importResult.failed === -1 ? (
-            <span className="text-red-400">导入失败：文件格式不正确</span>
-          ) : (
-            <span className="text-zinc-300">
-              导入完成：成功 {importResult.created} 个
-              {importResult.failed > 0 && <span className="text-amber-400">，失败 {importResult.failed} 个</span>}
-            </span>
-          )}
+          <span className="text-zinc-300">
+            导入完成：成功 {importResult.created} 个
+            {importResult.failed > 0 && <span className="text-amber-400">，失败 {importResult.failed} 个</span>}
+          </span>
           <button
             type="button"
             onClick={() => setImportResult(null)}
@@ -384,13 +391,22 @@ export function TargetTable({
             : "没有匹配的监控目标。"}
         </div>
       ) : (
-        <div className="overflow-x-auto">
+        <>
+          <ul className="divide-y divide-zinc-800 sm:hidden">{filtered.map((r) => (
+            <li key={r.target.id} className="flex items-center gap-3 px-4 py-3">
+              <input type="checkbox" aria-label={`选择 ${r.target.name}`} checked={selected.has(r.target.id)} onChange={() => toggle(r.target.id)} />
+              <Link href={`/targets/${r.target.id}`} className="min-w-0 flex-1"><strong className="break-all">{r.target.name}</strong><span className="mt-1 block text-xs text-zinc-400">{formatLatency(r.lastLatencyMs)} · 24h 可用率 {formatUptime(r.uptime24h)}</span></Link>
+              {r.target.enabled ? <StatusBadge status={r.status} /> : <Badge>已停用</Badge>}
+            </li>
+          ))}</ul>
+          <div className="hidden overflow-x-auto sm:block">
           <table className="w-full min-w-[800px]">
             <thead className="border-b border-zinc-800">
               <tr>
                 <th className="table-th w-10">
                   <input
                     type="checkbox"
+                    aria-label="选择全部筛选结果"
                     checked={allSelected}
                     onChange={toggleAll}
                     className="size-3.5 accent-emerald-500"
@@ -417,6 +433,7 @@ export function TargetTable({
                   <td className="table-td">
                     <input
                       type="checkbox"
+                      aria-label={`选择 ${r.target.name}`}
                       checked={selected.has(r.target.id)}
                       onChange={() => toggle(r.target.id)}
                       className="size-3.5 accent-emerald-500"
@@ -497,7 +514,7 @@ export function TargetTable({
               ))}
             </tbody>
           </table>
-        </div>
+        </div></>
       )}
     </div>
   );

@@ -1,55 +1,68 @@
+import Link from "next/link";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { TargetTable } from "@/components/TargetTable";
-import { Badge, StatCard } from "@/components/ui";
-import { formatDuration } from "@/lib/format";
+import { Badge } from "@/components/ui";
 import { getWorkerHealth } from "@/lib/health";
-import { getTargetsWithStatus, summarize } from "@/lib/queries";
+import { getTargetsWithStatus } from "@/lib/queries";
 import { readProbeSettings } from "@/lib/probe-settings";
 import { getTagsWithCount } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
 export default async function OverviewPage() {
-  const rows = await getTargetsWithStatus();
-  const s = summarize(rows);
-  const worker = await getWorkerHealth();
-  const tags = await getTagsWithCount();
-
+  const [rows, worker, tags] = await Promise.all([
+    getTargetsWithStatus(),
+    getWorkerHealth(),
+    getTagsWithCount(),
+  ]);
+  const active = rows.filter((r) => r.target.enabled);
+  const issues = active
+    .map((r) => {
+      const reasons = [];
+      if (r.status === "down") reasons.push("无法连接");
+      if (r.status === "degraded") reasons.push("连接不稳定");
+      if (r.target.sslMonitor && r.sslStatus && r.sslStatus !== "valid") reasons.push("证书异常");
+      else if (r.target.sslMonitor && r.sslDaysLeft !== null && r.sslDaysLeft <= 30)
+        reasons.push(`证书剩余 ${r.sslDaysLeft} 天`);
+      if (r.gfwVerdict === "suspected_blocked") reasons.push("疑似被墙");
+      return { target: r.target, status: r.status, reasons };
+    })
+    .filter((r) => r.reasons.length)
+    .sort((a, b) => Number(b.status === "down") - Number(a.status === "down"));
   return (
     <div className="space-y-6">
       <AutoRefresh seconds={60} />
-
-      <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-zinc-800 bg-zinc-900/50 px-4 py-3 text-sm">
-        <span className="text-zinc-400">后台调度服务</span>
-        <span className="flex items-center gap-2">
-          <Badge tone={worker.status === "healthy" ? "emerald" : worker.status === "stale" ? "red" : "zinc"}>
-            {worker.status === "healthy" ? "运行正常" : worker.status === "stale" ? "心跳异常" : "等待启动"}
-          </Badge>
-          {worker.failingJobs > 0 ? (
-            <Badge tone="red">
-              {worker.failingJobs} 项任务失败 · 最多连续 {worker.consecutiveFailures} 次
-            </Badge>
-          ) : null}
-          {worker.lastSeenAt ? (
-            <span className="text-xs text-zinc-500">
-              最后心跳{" "}
-              {worker.ageSeconds !== null && worker.ageSeconds < 60
-                ? "刚刚"
-                : `${formatDuration(worker.ageSeconds ?? 0)}前`}
-            </span>
-          ) : null}
-        </span>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-        <StatCard label="监控目标" value={s.total} />
-        <StatCard label="正常" value={s.up} tone="emerald" />
-        <StatCard label="宕机" value={s.down} tone="red" />
-        <StatCard label="不稳定" value={s.degraded} tone="amber" />
-        <StatCard label="证书临期" value={s.sslExpiring} tone="amber" hint="≤ 30 天" />
-        <StatCard label="疑似被墙" value={s.gfwSuspected} tone="red" hint="启发式判定" />
-      </div>
-
+      <section className="border-b border-zinc-800 pb-6 pt-3">
+        <p className="text-sm text-zinc-400">监控总览</p>
+        <h1 className="mt-2 text-3xl font-semibold tracking-tight">
+          {issues.length
+            ? `${issues.length} 个目标需要关注`
+            : active.length
+              ? "暂无已知异常"
+              : "尚无启用的监控目标"}
+        </h1>
+        <p className="mt-2 text-sm text-zinc-400">
+          {active.length} 个目标正在监控 · {active.filter((r) => r.status === "pending").length}{" "}
+          个等待首次探测
+        </p>
+        {issues.length > 0 && (
+          <ul className="mt-5 divide-y divide-zinc-800">
+            {issues.map(({ target, reasons, status }) => (
+              <li key={target.id} className="flex flex-wrap items-center gap-3 py-2">
+                <Link href={`/targets/${target.id}`} className="font-medium hover:text-emerald-400">
+                  {target.name} ↗
+                </Link>
+                <Badge tone={status === "down" ? "red" : "amber"}>{reasons.join(" · ")}</Badge>
+              </li>
+            ))}
+          </ul>
+        )}
+        {(worker.status !== "healthy" || worker.failingJobs > 0) && (
+          <Link href="/system" className="mt-4 inline-block text-sm text-amber-400">
+            后台调度{worker.status === "starting" ? "等待启动" : "需要检查"} · 查看系统状态 ↗
+          </Link>
+        )}
+      </section>
       <TargetTable targets={rows} tags={tags} probeIntervalMinutes={readProbeSettings().intervalMinutes} />
     </div>
   );

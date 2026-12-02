@@ -18,6 +18,8 @@ export function LatencyChart({ targetId }: { targetId: number }) {
   const [range, setRange] = useState("24h");
   const [data, setData] = useState<ApiData | null>(null);
   const [loading, setLoading] = useState(true);
+  const [failed, setFailed] = useState(false);
+  const [reload, setReload] = useState(0);
   const chart = useChartTheme();
 
   useEffect(() => {
@@ -25,15 +27,16 @@ export function LatencyChart({ targetId }: { targetId: number }) {
     const load = (showLoading: boolean) => {
       if (showLoading) setLoading(true);
       fetch(`/api/targets/${targetId}/probes?range=${range}`)
-        .then((res) => res.json())
+        .then((res) => { if (!res.ok) throw new Error(); return res.json(); })
         .then((d: ApiData) => {
           if (active) {
+            setFailed(false);
             setData(d);
             setLoading(false);
           }
         })
         .catch(() => {
-          if (active) setLoading(false);
+          if (active) { setFailed(true); setLoading(false); }
         });
     };
     load(true);
@@ -43,7 +46,7 @@ export function LatencyChart({ targetId }: { targetId: number }) {
       active = false;
       clearInterval(timer);
     };
-  }, [targetId, range]);
+  }, [targetId, range, reload]);
 
   const series = data?.series ?? [];
   const hasData = series.some((p) => p.latencyMs !== null);
@@ -54,13 +57,14 @@ export function LatencyChart({ targetId }: { targetId: number }) {
       <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-semibold text-zinc-200">延迟趋势</h2>
-          <p className="mt-0.5 text-xs text-zinc-500">区间可用率 {formatUptime(data?.uptime ?? null)}</p>
+          <p className="mt-0.5 text-xs text-zinc-500">区间可用率 {formatUptime(!failed && data?.range === range ? data.uptime : null)}</p>
         </div>
         <div className="flex gap-1 rounded-lg border border-zinc-800 p-1">
           {RANGES.map((r) => (
             <button
               key={r.value}
               type="button"
+              aria-pressed={range === r.value}
               onClick={() => setRange(r.value)}
               className={`rounded-md px-2.5 py-1 text-xs transition-colors ${
                 range === r.value ? "bg-emerald-500/15 text-emerald-300" : "text-zinc-400 hover:text-zinc-200"
@@ -74,6 +78,8 @@ export function LatencyChart({ targetId }: { targetId: number }) {
       <div className="h-64">
         {loading ? (
           <div className="flex h-full items-center justify-center text-sm text-zinc-500">加载中…</div>
+        ) : failed ? (
+          <div role="alert" className="flex h-full items-center justify-center gap-3 text-sm">无法读取探测数据 <button type="button" className="btn btn-ghost" onClick={() => setReload((v) => v + 1)}>重试</button></div>
         ) : !hasData && !hasFailures ? (
           <div className="flex h-full items-center justify-center text-sm text-zinc-500">
             暂无探测数据，等待下一轮自动探测。
@@ -100,7 +106,7 @@ export function LatencyChart({ targetId }: { targetId: number }) {
                 type="number"
                 domain={["dataMin", "dataMax"]}
                 tickFormatter={(ts: number) =>
-                  new Date(ts * 1000).toLocaleTimeString("zh-CN", {
+                  range !== "24h" ? new Date(ts * 1000).toLocaleDateString("zh-CN", { timeZone: "Asia/Shanghai", month: "2-digit", day: "2-digit" }) : new Date(ts * 1000).toLocaleTimeString("zh-CN", {
                     timeZone: "Asia/Shanghai",
                     hour: "2-digit",
                     minute: "2-digit",

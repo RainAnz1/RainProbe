@@ -1,5 +1,6 @@
 import type { Metadata } from "next";
-import { desc } from "drizzle-orm";
+import Link from "next/link";
+import { desc, eq, isNotNull, isNull } from "drizzle-orm";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge } from "@/components/ui";
 import { db, schema } from "@/lib/db";
@@ -8,82 +9,64 @@ import { formatDateTime, formatDuration } from "@/lib/format";
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "事件" };
 
-const KIND_META: Record<string, { label: string; tone: "red" | "amber" | "sky" }> = {
-  down: { label: "宕机", tone: "red" },
-  ssl: { label: "证书", tone: "amber" },
-  gfw: { label: "被墙", tone: "sky" },
-};
-
-/** 计算事件持续时长文案（resolvedAt 为空表示进行中，取当前时间） */
-function durationText(startedAt: number, resolvedAt: number | null): string {
-  const end = resolvedAt ?? Math.floor(Date.now() / 1000);
-  return formatDuration(Math.max(1, end - startedAt));
-}
-
 export default async function IncidentsPage() {
-  type Incident = typeof schema.incidents.$inferSelect;
-  const rows: Incident[] = await db
-    .select()
-    .from(schema.incidents)
-    .orderBy(desc(schema.incidents.startedAt))
-    .limit(100);
-  const names = new Map<number, string>();
-  for (const t of await db.select().from(schema.targets) as { id: number; name: string }[]) {
-    names.set(t.id, t.name);
-  }
-
+  const { incidents, targets } = schema;
+  const query = () =>
+    db
+      .select({
+        id: incidents.id,
+        name: targets.name,
+        targetId: targets.id,
+        summary: incidents.summary,
+        kind: incidents.kind,
+        start: incidents.startedAt,
+        end: incidents.resolvedAt,
+      })
+      .from(incidents)
+      .innerJoin(targets, eq(incidents.targetId, targets.id));
+  const [active, recent] = await Promise.all([
+    query().where(isNull(incidents.resolvedAt)).orderBy(desc(incidents.startedAt)),
+    query().where(isNotNull(incidents.resolvedAt)).orderBy(desc(incidents.resolvedAt)).limit(100),
+  ]);
+  // eslint-disable-next-line react-hooks/purity -- server-rendered snapshot
+  const now = Math.floor(Date.now() / 1000);
   return (
-    <div className="space-y-6">
+    <div className="mx-auto max-w-4xl space-y-8">
       <AutoRefresh seconds={60} />
-      <h1 className="text-lg font-semibold">事件</h1>
-      <div className="card overflow-hidden !p-0">
-        {rows.length === 0 ? (
-          <div className="px-5 py-16 text-center text-sm text-zinc-500">暂无事件。</div>
-        ) : (
-          <div className="overflow-x-auto">
-            <table className="w-full min-w-[640px]">
-              <thead className="border-b border-zinc-800">
-                <tr>
-                  <th className="table-th">开始时间</th>
-                  <th className="table-th">目标</th>
-                  <th className="table-th">类型</th>
-                  <th className="table-th">摘要</th>
-                  <th className="table-th">状态</th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows.map((i) => {
-                  const kind = KIND_META[i.kind] ?? { label: i.kind, tone: "sky" as const };
-                  return (
-                    <tr
-                      key={i.id}
-                      className="border-b border-zinc-800/60 last:border-0 hover:bg-zinc-800/30"
-                    >
-                      <td className="table-td font-mono text-xs">{formatDateTime(i.startedAt)}</td>
-                      <td className="table-td">{names.get(i.targetId) ?? `#${i.targetId}`}</td>
-                      <td className="table-td">
-                        <Badge tone={kind.tone}>{kind.label}</Badge>
-                      </td>
-                      <td className="table-td max-w-[320px] truncate text-zinc-400">{i.summary}</td>
-                      <td className="table-td">
-                        {i.resolvedAt ? (
-                          <span className="text-zinc-500">
-                            已恢复 · 持续 {durationText(i.startedAt, i.resolvedAt)}
-                          </span>
-                        ) : (
-                          <span className="text-red-400">
-                            进行中 · 已持续 {durationText(i.startedAt, null)}
-                          </span>
-                        )}
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </div>
+      <h1 className="text-2xl font-semibold">监控事件</h1>
+      {[
+        { label: "进行中", rows: active },
+        { label: "最近恢复", rows: recent },
+      ].map(({ label, rows }) => (
+        <section key={label}>
+          <h2 className="mb-2 text-sm font-semibold text-zinc-400">
+            {label} · {rows.length}
+          </h2>
+          {rows.length === 0 && (
+            <p className="border-t border-zinc-800 py-4 text-sm text-zinc-400">暂无{label}事件</p>
+          )}
+          <ul className="divide-y divide-zinc-800 border-y border-zinc-800">
+            {rows.map((r) => (
+              <li key={r.id} className="py-3">
+                <div className="flex flex-wrap items-center gap-2">
+                  <Link href={`/targets/${r.targetId}`} className="font-semibold hover:text-emerald-400">
+                    {r.name} ↗
+                  </Link>
+                  <Badge tone={r.end ? "zinc" : r.kind === "down" ? "red" : "amber"}>
+                    {r.kind === "ssl" ? "证书" : r.kind === "down" ? "连接异常" : "可达性异常"}
+                  </Badge>
+                </div>
+                <p className="my-1 break-words text-sm text-zinc-300">{r.summary}</p>
+                <p className="text-xs text-zinc-400">
+                  #{r.id} · {formatDateTime(r.start)} 开始 ·{" "}
+                  {r.end ? `${formatDateTime(r.end)} 恢复` : "进行中"} · 持续{" "}
+                  {formatDuration(Math.max(0, (r.end ?? now) - r.start))}
+                </p>
+              </li>
+            ))}
+          </ul>
+        </section>
+      ))}
     </div>
   );
 }

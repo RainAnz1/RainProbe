@@ -381,7 +381,9 @@ export function TargetForm({
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+      <details className="rounded-lg border border-zinc-800 p-4">
+        <summary className="cursor-pointer font-medium">探测参数 <span className="text-xs text-zinc-400">{timeoutMs} ms · 重试 {retries} 次 · 恢复阈值 {recoveryThreshold} 次</span></summary>
+      <div className="mt-4 grid grid-cols-1 gap-4 sm:grid-cols-3">
         <div>
           <label className="label" htmlFor="tf-timeout">
             单次超时（毫秒）
@@ -431,10 +433,13 @@ export function TargetForm({
         </div>
       </div>
 
-      <div className="space-y-4 rounded-lg border border-zinc-800 bg-zinc-950/40 p-4">
+      </details>
+      <details className="rounded-lg border border-zinc-800 p-4">
+        <summary className="cursor-pointer font-medium">告警规则 <span className="text-xs text-zinc-400">{alertsEnabled ? [alertDownEnabled && "连接", alertSslEnabled && "证书", alertGfwEnabled && "可达性", quietStart && quietEnd && `静默 ${quietStart}–${quietEnd}`, maintenanceUntil && `维护至 ${maintenanceUntil.replace("T", " ")}`, alertEscalationEnabled && alertEscalationSteps && `升级 ${alertEscalationSteps} 分钟`].filter(Boolean).join(" · ") || "无启用类型" : "已关闭"}</span></summary>
+      <div className="mt-4 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div>
-            <h2 className="text-sm font-medium text-zinc-200">目标告警规则</h2>
+
             <p className="mt-1 text-xs text-zinc-500">维护和静默期间仍执行探测、保存结果并生成事件，只抑制通知。</p>
           </div>
           <label className="flex items-center gap-2 text-sm text-zinc-300">
@@ -511,6 +516,7 @@ export function TargetForm({
         </div>
       </div>
 
+      </details>
       <div className="space-y-2.5">
         <label className="flex items-center gap-2.5 text-sm text-zinc-300">
           <input
