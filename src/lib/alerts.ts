@@ -15,6 +15,8 @@ interface FeishuAlertDetails {
   eventName: string;
   durationSec: number | null;
   detail: string;
+  advice?: string;
+  observedAt?: number;
 }
 
 export interface AlertMessage {
@@ -229,27 +231,45 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
   const recovered = msg.event?.action === "resolved";
   const subject = msg.feishu ? `${target?.name ?? "RainProbe"} ${msg.feishu.eventName}` : msg.title;
   const durationSec = msg.feishu?.durationSec;
-  const content = [
-    `域名 / IP：${target ? `${address}:${target.port}` : "—"}`,
-    `持续时间：${durationSec == null ? "—" : formatDuration(Math.max(0, durationSec))}`,
-    `快照时间：${formatDateTime(now, { seconds: true })}（北京时间）`,
-    `明细：${msg.feishu?.detail ?? msg.body}`,
-  ].join("\n");
+  const phase = test ? "测试" : recovered ? "恢复" : msg.event?.action === "escalate" ? "升级" : "告警";
+  const observedAt = msg.feishu?.observedAt ?? now;
+  const snapshot = formatDateTime(observedAt, { seconds: true });
+  const textBlock = (content: string) => ({ tag: "div", text: { tag: "plain_text", content } });
+  const facts = [];
+  if (target) facts.push(`域名 / IP：${address}:${target.port}`);
+  if (durationSec != null) {
+    facts.push(`持续时间：${formatDuration(Math.max(0, durationSec))}`);
+    facts.push(`起始时间：${formatDateTime(observedAt - durationSec, { seconds: true })}（北京时间）`);
+  }
+  facts.push(`快照时间：${snapshot}（北京时间）`);
+  const elements = [textBlock(msg.feishu?.detail ?? msg.body)];
+  if (msg.feishu?.advice) elements.push(textBlock(`处理建议：${msg.feishu.advice}`));
   const template = test ? "blue"
     : recovered ? "green"
       : msg.event?.severity === "warning" ? "orange" : "red";
+
+  const panelUrl = process.env.ALERT_PANEL_URL?.trim();
+  const panel = panelUrl && URL.canParse(panelUrl) ? new URL(panelUrl) : null;
+  const canLink = panel && ["https:", "http:"].includes(panel.protocol) && !panel.username && !panel.password && !panel.search && !panel.hash;
+  const detailAction = target && canLink ? [{
+    tag: "action", actions: [{ tag: "button", text: { tag: "plain_text", content: "查看目标诊断" },
+      url: `${panel.href.replace(/\/$/, "")}/targets/${target.id}`, type: "default" }],
+  }] : [];
 
   const payload: Record<string, unknown> = {
     msg_type: "interactive",
     card: {
       header: {
-        title: { tag: "plain_text", content: `【${test ? "测试" : recovered ? "恢复" : "告警"}】 · ${subject}` },
+        title: { tag: "plain_text", content: `【${phase}】 · ${subject}` },
         template,
       },
       elements: [
-        { tag: "div", text: { tag: "plain_text", content } },
+        ...elements,
+        { tag: "hr" },
+        textBlock(facts.join("\n")),
+        ...detailAction,
         // 同时携带 RainProbe 与旧版 Server SSL 字样，兼容自定义关键词校验的存量飞书机器人。
-        { tag: "note", elements: [{ tag: "plain_text", content: "RainProbe · Server SSL" }] },
+        { tag: "note", elements: [{ tag: "plain_text", content: msg.event?.incidentId ? `RainProbe · Server SSL · 事件 #${msg.event.incidentId}` : "RainProbe · Server SSL" }] },
       ],
     },
   };
@@ -341,7 +361,7 @@ export async function sendAlert(
     }
     const nextRetryAt = error ? ts + retryDelay(attempt) : null;
     await db.insert(schema.alertsLog)
-      .values({ dedupKey: msg.dedupKey, channel, ok: error === null, error, attempt, nextRetryAt, ts });
+      .values({ dedupKey: msg.dedupKey, title: msg.title, channel, ok: error === null, error, attempt, nextRetryAt, ts });
     results.push({
       channel,
       status: error === null ? "sent" : "failed",
@@ -360,7 +380,7 @@ export async function sendTargetAlert(
   now = Math.floor(Date.now() / 1000),
 ): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
   const decision = targetAlertDecision(target, kind, now);
-  const enriched: AlertMessage = msg.event ? { ...msg, event: { ...msg.event, target } } : msg;
+  const enriched: AlertMessage = msg.event ? { ...msg, feishu: { ...msg.feishu, observedAt: now }, event: { ...msg.event, target } } : msg;
   return {
     decision,
     deliveries: decision.allowed ? await sendAlert(enriched) : [],
@@ -392,10 +412,11 @@ export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliver
   };
 }
 
-export async function listAlertDeliveries(limit = 100) {
+export async function listAlertDeliveries(limit = 100, channel?: AlertChannel) {
   return db
     .select()
     .from(schema.alertsLog)
+    .where(channel ? eq(schema.alertsLog.channel, channel) : undefined)
     .orderBy(desc(schema.alertsLog.ts), desc(schema.alertsLog.id))
     .limit(Math.min(Math.max(limit, 1), 500));
 }

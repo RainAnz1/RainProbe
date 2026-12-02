@@ -324,13 +324,9 @@ describe("飞书告警渠道", () => {
       assert.equal(parsed.msg_type, "interactive");
       assert.equal(parsed.card.header.title.content, "【测试】 · RainProbe 飞书测试通知");
       assert.equal(parsed.card.header.template, "blue");
-      assert.deepEqual(parsed.card.elements[1].elements, [{ tag: "plain_text", content: "RainProbe · Server SSL" }]);
-      assert.deepEqual(parsed.card.elements[0].text.content.split("\n"), [
-        "域名 / IP：—",
-        "持续时间：—",
-        "快照时间：2026/11/20 14:02:03（北京时间）",
-        "明细：收到此卡片表示面板可以向当前飞书群发送告警。",
-      ]);
+      assert.deepEqual(parsed.card.elements[3].elements, [{ tag: "plain_text", content: "RainProbe · Server SSL" }]);
+      assert.match(parsed.card.elements[0].text.content, /面板可以向当前飞书群发送告警/);
+      assert.equal(parsed.card.elements[2].text.content, "快照时间：2026/11/20 14:02:03（北京时间）");
     } finally {
       globalThis.fetch = originalFetch;
     }

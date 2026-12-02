@@ -513,6 +513,15 @@ const MIGRATIONS: Migration[] = [
       addMissingColumns(sqlite, "probe_results", [["retry_count", "INTEGER NOT NULL DEFAULT 0"]]);
     },
   },
+  {
+    version: 17,
+    name: "show_page_and_delivery_titles",
+    up(sqlite) {
+      addMissingColumns(sqlite, "alerts_log", [["title", "TEXT"]]);
+      sqlite.exec(`CREATE TABLE IF NOT EXISTS show_settings (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT FALSE);
+        CREATE TABLE IF NOT EXISTS show_targets (target_id INTEGER PRIMARY KEY REFERENCES targets(id) ON DELETE CASCADE, alias TEXT NOT NULL);`);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

@@ -92,7 +92,8 @@ async function reconcileGfwIncident(target: Target, now: number): Promise<void> 
       feishu: {
         eventName: "疑似被墙",
         durationSec: now - startedAt,
-        detail: `从监控主机发起的 TCP、HTTP 和 ICMP 探测已连续 ${GFW_CONFIRM_COUNT} 轮超时。请从受影响的网络复测，并检查服务状态和防火墙规则。`,
+        detail: `从监控主机发起的 TCP、HTTP 和 ICMP 探测已连续 ${GFW_CONFIRM_COUNT} 轮超时。单点判定仅供参考。`,
+        advice: "从受影响的网络复测，并检查服务状态和防火墙规则。",
       },
     }, now);
     await escalateSustainedIncident(target, "gfw", { id: incidentId, startedAt }, now, () =>

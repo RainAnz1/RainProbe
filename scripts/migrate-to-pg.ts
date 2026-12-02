@@ -64,6 +64,7 @@ const BOOL_COLUMNS: Record<string, string[]> = {
     "enabled",
     "ssl_monitor",
   ],
+  show_settings: ["enabled"],
   probe_results: ["ok"],
   ssl_checks: [
     "retrieved",
@@ -97,6 +98,7 @@ const TABLES_IN_ORDER = [
   "tags",
   "targets",
   "target_tags",
+  "show_targets",
   "probe_results",
   "ssl_checks",
   "incidents",
@@ -106,7 +108,11 @@ const TABLES_IN_ORDER = [
   "service_heartbeats",
   "job_statuses",
   "security_audit_log",
-];
+  "show_settings",
+].filter((table) => {
+  if (table !== "show_settings" && table !== "show_targets") return true;
+  return Boolean(sqlite.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?").get(table));
+});
 
 // ---------------------------------------------------------------------------
 // 执行 PG 迁移（建表）
@@ -193,10 +199,10 @@ async function resetSequences(): Promise<void> {
   console.log("✅ 序列已重置");
 }
 
-async function verify(): Promise<boolean> {
+async function verify(tables: string[]): Promise<boolean> {
   console.log("\n🔍 校验行数…");
   let allOk = true;
-  for (const table of TABLES_IN_ORDER) {
+  for (const table of tables) {
     const sqliteCount = (
       sqlite.prepare(`SELECT COUNT(*) AS c FROM ${table}`).get() as {
         c: number;
@@ -225,13 +231,19 @@ async function main(): Promise<void> {
   console.log("═══════════════════════════════════════════════");
 
   await ensurePgSchema();
+  // 合并到已有实例时，两库相同的目标 id 可能代表不同服务。
+  const [existing] = await sql`SELECT EXISTS (SELECT 1 FROM targets) OR EXISTS (SELECT 1 FROM show_settings) AS populated`;
+  const tables = existing.populated
+    ? TABLES_IN_ORDER.filter((name) => name !== "show_targets" && name !== "show_settings")
+    : TABLES_IN_ORDER;
+  if (existing.populated) console.log("合并到已有实例，公开名单及发布开关沿用目标库设置。");
 
   console.log("\n📤 开始迁移数据…");
   // 禁用外键约束检查，导入完成后恢复
   await sql.unsafe("SET session_replication_role = 'replica'");
 
   try {
-    for (const table of TABLES_IN_ORDER) {
+    for (const table of tables) {
       await migrateTable(table);
     }
   } finally {
@@ -240,7 +252,7 @@ async function main(): Promise<void> {
 
   await resetSequences();
 
-  const ok = await verify();
+  const ok = await verify(tables);
 
   sqlite.close();
   await sql.end();

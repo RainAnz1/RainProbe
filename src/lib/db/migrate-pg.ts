@@ -346,6 +346,15 @@ const MIGRATIONS: PgMigration[] = [
       await sql.unsafe("ALTER TABLE probe_results ADD COLUMN IF NOT EXISTS retry_count INTEGER NOT NULL DEFAULT 0");
     },
   },
+  {
+    version: 17,
+    name: "show_page_and_delivery_titles",
+    up: async (sql) => {
+      await sql.unsafe("ALTER TABLE alerts_log ADD COLUMN IF NOT EXISTS title TEXT");
+      await sql.unsafe(`CREATE TABLE IF NOT EXISTS show_settings (id INTEGER PRIMARY KEY, enabled BOOLEAN NOT NULL DEFAULT FALSE);
+        CREATE TABLE IF NOT EXISTS show_targets (target_id INTEGER PRIMARY KEY REFERENCES targets(id) ON DELETE CASCADE, alias TEXT NOT NULL);`);
+    },
+  },
 ];
 
 export const PG_CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

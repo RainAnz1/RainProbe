@@ -121,11 +121,13 @@ test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通�
   assert.equal(messages.length, 1);
   const card = JSON.parse(messages[0]).card;
   assert.equal(card.header.title.content, "【告警】 · 证书测试目标 TLS 连接失败");
-  const lines = card.elements[0].text.content.split("\n");
+  const lines = card.elements[3].text.content.split("\n");
   assert.equal(lines[0], `域名 / IP：127.0.0.1:${address.port}`);
   assert.equal(lines[1], "持续时间：0 秒");
-  assert.match(lines[2], /^快照时间：.*（北京时间）$/);
-  assert.match(lines[3], /^明细：TLS 连接失败.*HTTPS 服务、TLS 端口监听/);
+  assert.match(lines[2], /^起始时间：.*（北京时间）$/);
+    assert.match(lines[3], /^快照时间：.*（北京时间）$/);
+  assert.match(card.elements[0].text.content, /TLS 连接失败/);
+  assert.match(card.elements[1].text.content, /处理建议：.*HTTPS 服务、TLS 端口监听/);
   const checks = await db.select().from(schema.sslChecks);
   assert.equal(checks.length, 1);
   assert.equal(checks[0].targetId, id);
@@ -156,8 +158,8 @@ test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通�
   const recovery = JSON.parse(messages[1]).card;
   assert.equal(recovery.header.title.content, "【恢复】 · 证书测试目标 TLS 连接失败告警已恢复");
   assert.equal(recovery.header.template, "green");
-  assert.match(recovery.elements[0].text.content, /持续时间：5 分钟/);
-  assert.match(recovery.elements[0].text.content, /明细：.*证书检查通过/);
+  assert.match(recovery.elements[2].text.content, /持续时间：5 分钟/);
+  assert.match(recovery.elements[0].text.content, /证书检查通过/);
   const [incident] = await db.select().from(schema.incidents);
   assert.equal(incident.resolvedAt, now / 1000);
 
@@ -171,5 +173,5 @@ test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通�
   assert.equal(messages.length, 4);
   const renewed = JSON.parse(messages[3]).card;
   assert.equal(renewed.header.title.content, "【恢复】 · 证书测试目标 证书临期告警已恢复");
-  assert.match(renewed.elements[0].text.content, /持续时间：2 小时/);
+  assert.match(renewed.elements[2].text.content, /持续时间：2 小时/);
 });

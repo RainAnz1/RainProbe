@@ -18,9 +18,13 @@ async function authorized(req: Request): Promise<Response | null> {
 export async function GET(req: Request) {
   const denied = await authorized(req);
   if (denied) return denied;
+  const channel = new URL(req.url).searchParams.get("channel");
+  if (channel !== null && !ALERT_CHANNELS.includes(channel as AlertChannel)) {
+    return Response.json({ error: "告警渠道无效" }, { status: 400 });
+  }
   return Response.json({
     channels: alertChannelStatuses(),
-    deliveries: await listAlertDeliveries(100),
+    deliveries: await listAlertDeliveries(100, channel === null ? undefined : channel as AlertChannel),
   });
 }
 

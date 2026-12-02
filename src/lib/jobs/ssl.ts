@@ -188,7 +188,8 @@ export async function runSslCycle(onlyNewOrOpen = false): Promise<void> {
         feishu: {
           eventName,
           durationSec: now - (startedAt ?? now),
-          detail: `${eventName}。${expires}${error}请${SSL_GUIDANCE[result.status]}`,
+          detail: `${eventName}。${expires}${error}`,
+          advice: SSL_GUIDANCE[result.status],
         },
       }, now);
       continue;
@@ -204,7 +205,8 @@ export async function runSslCycle(onlyNewOrOpen = false): Promise<void> {
       feishu: {
         eventName: band.label,
         durationSec: now - (open?.startedAt ?? now),
-        detail: `证书剩余 ${daysLeft} 天，到期时间 ${formatDateTime(result.notAfter)}（北京时间）。请在到期前续签并部署新证书，再确认对外端点已更新。`,
+        detail: `证书剩余 ${daysLeft} 天，到期时间 ${formatDateTime(result.notAfter)}（北京时间）。`,
+        advice: "在到期前续签并部署新证书，再确认对外端点已更新。",
       },
     }, now);
   }

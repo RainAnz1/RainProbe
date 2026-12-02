@@ -204,3 +204,6 @@ GRANT ALL ON SCHEMA public TO server_ssl_app;
 - [x] 双后端配置与 Schema 一致性测试（`tests/pg-config.test.ts`）
 - [x] SQLite 模式回归验证（224 个测试全过，VM Docker 部署健康，闭环验证无残留）
 - [ ] PostgreSQL 实例上的集成测试与生产环境验证
+
+
+迁移到空 PostgreSQL 实例时，迁移工具一并复制当前公开页开关、逐目标公开名称，以及飞书投递标题。向已有实例合并数据时保留目标库自己的公开名单和开关，避免跨数据库的相同目标 ID 指向不同服务。旧版 SQLite 缺少新表时，新库公开页默认关闭。

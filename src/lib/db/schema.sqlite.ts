@@ -162,6 +162,7 @@ export const alertsLog = sqliteTable(
   "alerts_log",
   {
     id: integer("id").primaryKey({ autoIncrement: true }),
+    title: text("title"),
     dedupKey: text("dedup_key").notNull(),
     channel: text("channel").notNull(),
     ok: integer("ok", { mode: "boolean" }).notNull(),
@@ -262,3 +263,14 @@ export const targetTags = sqliteTable("target_tags", {
   primaryKey({ columns: [t.targetId, t.tagId] }),
   index("idx_target_tags_tag").on(t.tagId),
 ]);
+
+
+export const showSettings = sqliteTable("show_settings", {
+  id: integer("id").primaryKey(),
+  enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+});
+
+export const showTargets = sqliteTable("show_targets", {
+  targetId: integer("target_id").primaryKey().references(() => targets.id, { onDelete: "cascade" }),
+  alias: text("alias").notNull(),
+});

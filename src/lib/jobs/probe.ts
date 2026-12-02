@@ -127,8 +127,8 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
     const startedAt = open?.startedAt ?? now;
     const method = target.checkMethod.toUpperCase();
     const diagnosis = unstable
-      ? `本轮 ${method} 探测经过 ${latest.retryCount} 次重试后才成功。请检查网络丢包、服务负载和代理日志。`
-      : `本轮 ${method} 探测失败（${PROBE_ERROR_LABELS[errorKind]}）：${detail}。请${PROBE_GUIDANCE[errorKind]}`;
+      ? `本轮 ${method} 探测经过 ${latest.retryCount} 次重试后才成功。`
+      : `本轮 ${method} 探测失败（${PROBE_ERROR_LABELS[errorKind]}）：${detail}。`;
     await sendTargetAlert(target, "down", {
       title: `${unstable ? "🟠" : "🔴"} ${target.name} ${problem}`,
       body: `${target.host}:${target.port} 本轮探测：${detail}`,
@@ -139,6 +139,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
         eventName: unstable ? "连接不稳定" : probeFailureName(errorKind),
         durationSec: now - startedAt,
         detail: diagnosis,
+        advice: unstable ? "检查网络丢包、服务负载和代理日志。" : PROBE_GUIDANCE[errorKind],
       },
     }, now);
     await escalateSustainedIncident(target, "down", { id: incidentId, startedAt }, now, async () =>
@@ -161,7 +162,7 @@ export async function reconcileDownIncident(target: Target): Promise<void> {
       feishu: {
         eventName,
         durationSec,
-        detail: `已连续 ${target.recoveryThreshold} 次探测直接成功，服务恢复可用。`,
+        detail: `已连续 ${target.recoveryThreshold} 次探测直接成功，服务恢复可用。${latest.latencyMs == null ? "" : `本轮延迟 ${latest.latencyMs} ms。`}`,
       },
     }, now);
   }

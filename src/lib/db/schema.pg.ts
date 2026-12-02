@@ -154,6 +154,7 @@ export const alertsLog = pgTable(
   "alerts_log",
   {
     id: serial("id").primaryKey(),
+    title: text("title"),
     dedupKey: text("dedup_key").notNull(),
     channel: text("channel").notNull(),
     ok: boolean("ok").notNull(),
@@ -241,3 +242,14 @@ export const securityAuditLog = pgTable(
     index("idx_security_audit_event_ip_ts").on(t.eventType, t.clientIp, t.ts),
   ],
 );
+
+
+export const showSettings = pgTable("show_settings", {
+  id: integer("id").primaryKey(),
+  enabled: boolean("enabled").notNull().default(false),
+});
+
+export const showTargets = pgTable("show_targets", {
+  targetId: integer("target_id").primaryKey().references(() => targets.id, { onDelete: "cascade" }),
+  alias: text("alias").notNull(),
+});

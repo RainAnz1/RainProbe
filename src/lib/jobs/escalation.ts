@@ -52,9 +52,10 @@ export async function escalateSustainedIncident(
       dedupWindowSec: 30 * 86_400,
       event: { kind, action: "escalate", level, incidentId: incident.id, severity: "critical" },
       feishu: {
-        eventName: `${kind === "gfw" ? "可达性异常" : "服务故障"}升级（第 ${level} 级）`,
+        eventName: `${kind === "gfw" ? "可达性异常" : "服务故障"}升级（第 ${level} 级）· 已持续 ${formatDuration(ageSec)}`,
         durationSec: ageSec,
-        detail: `故障仍未恢复，已达到 ${stepsMin[level - 1]} 分钟升级阈值。${detailText ? `${detailText}。` : ""}请优先检查服务日志和网络连通性。`,
+        detail: `故障仍未恢复，已达到 ${stepsMin[level - 1]} 分钟升级阈值。${detailText ? `${detailText}。` : ""}`,
+        advice: "优先检查服务日志和网络连通性。",
       },
     },
     now,
