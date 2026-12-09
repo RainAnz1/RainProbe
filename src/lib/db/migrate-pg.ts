@@ -355,6 +355,20 @@ const MIGRATIONS: PgMigration[] = [
         CREATE TABLE IF NOT EXISTS show_targets (target_id INTEGER PRIMARY KEY REFERENCES targets(id) ON DELETE CASCADE, alias TEXT NOT NULL);`);
     },
   },
+  {
+    version: 18,
+    name: "show_page_display_settings",
+    up: async (sql) => {
+      await sql.unsafe(`ALTER TABLE show_settings
+          ADD COLUMN IF NOT EXISTS show_addresses BOOLEAN NOT NULL DEFAULT FALSE,
+          ADD COLUMN IF NOT EXISTS show_latency BOOLEAN NOT NULL DEFAULT TRUE,
+          ADD COLUMN IF NOT EXISTS groups_json TEXT NOT NULL DEFAULT '[]';
+        ALTER TABLE show_targets
+          ADD COLUMN IF NOT EXISTS published BOOLEAN NOT NULL DEFAULT TRUE,
+          ADD COLUMN IF NOT EXISTS show_address BOOLEAN NOT NULL DEFAULT FALSE,
+          ADD COLUMN IF NOT EXISTS group_id TEXT;`);
+    },
+  },
 ];
 
 export const PG_CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

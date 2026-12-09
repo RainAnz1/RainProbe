@@ -522,6 +522,22 @@ const MIGRATIONS: Migration[] = [
         CREATE TABLE IF NOT EXISTS show_targets (target_id INTEGER PRIMARY KEY REFERENCES targets(id) ON DELETE CASCADE, alias TEXT NOT NULL);`);
     },
   },
+  {
+    version: 18,
+    name: "show_page_display_settings",
+    up(sqlite) {
+      addMissingColumns(sqlite, "show_settings", [
+        ["show_addresses", "INTEGER NOT NULL DEFAULT 0"],
+        ["show_latency", "INTEGER NOT NULL DEFAULT 1"],
+        ["groups_json", "TEXT NOT NULL DEFAULT '[]'"],
+      ]);
+      addMissingColumns(sqlite, "show_targets", [
+        ["published", "INTEGER NOT NULL DEFAULT 1"],
+        ["show_address", "INTEGER NOT NULL DEFAULT 0"],
+        ["group_id", "TEXT"],
+      ]);
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

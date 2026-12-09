@@ -285,3 +285,29 @@ test("数据库版本高于应用时拒绝降级启动", () => {
     sqlite.close();
   }
 });
+
+test("公开页升级保留已发布目标和别名，新增地址开关默认关闭", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    runMigrations(sqlite);
+    sqlite.exec(`
+      DROP TABLE show_targets;
+      DROP TABLE show_settings;
+      CREATE TABLE show_settings (id INTEGER PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0);
+      CREATE TABLE show_targets (target_id INTEGER PRIMARY KEY REFERENCES targets(id) ON DELETE CASCADE, alias TEXT NOT NULL);
+      DELETE FROM schema_migrations WHERE version >= 18;
+      INSERT INTO targets (id, name, host, created_at) VALUES (1, 'private', 'private.example.test', 1);
+      INSERT INTO show_targets (target_id, alias) VALUES (1, '官网');
+      INSERT INTO show_settings (id, enabled) VALUES (1, 1);
+    `);
+    runMigrations(sqlite);
+    assert.deepEqual(sqlite.prepare("SELECT * FROM show_settings").get(), {
+      id: 1, enabled: 1, show_addresses: 0, show_latency: 1, groups_json: "[]",
+    });
+    assert.deepEqual(sqlite.prepare("SELECT * FROM show_targets").get(), {
+      target_id: 1, alias: "官网", published: 1, show_address: 0, group_id: null,
+    });
+  } finally {
+    sqlite.close();
+  }
+});

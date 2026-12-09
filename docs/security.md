@@ -4,7 +4,7 @@
 
 RainProbe 的访问控制由环境变量 `AUTH_ENABLED` 控制，兼顾**公网安全暴露**与**受信任内网免登录运行**两种场景：
 
-- **公网 / 共享网络模式（`AUTH_ENABLED=true`）**：后台页面和数据 API 要求有效管理员会话或 API 凭据。未填写密码时锁定后台。`/show` 仅在管理员选定服务并开启发布后供访客查看；开启后名单为空时显示空状态。
+- **公网 / 共享网络模式（`AUTH_ENABLED=true`）**：后台页面和数据 API 要求有效管理员会话或 API 凭据。未填写密码时锁定后台。`/status` 和兼容入口 `/show` 仅在管理员开启发布后供访客查看；开启后名单为空时显示空状态。
 - **受信任内网免登录模式（`AUTH_ENABLED=false`，未设置环境变量时的运行时回退值）**：
   - 界面隐藏登录入口，`/login` 提示「登录未启用」，登录接口返回 `409` 且不签发会话。
   - 所有访问者均拥有管理权限，可直接管理监控目标与标签。
@@ -31,7 +31,9 @@ docker compose up -d --force-recreate web
 - 浏览器访问管理页时转到 `/login`，账号默认 `admin`，密码为 `ADMIN_TOKEN`。可用 `ADMIN_USERNAME` 更改账号。
 - 脚本可继续用 Bearer、`x-admin-token` 或原有令牌登录接口。启用鉴权后，读取目标、事件及图表的脚本也需要凭据。旧 `ALLOW_UNAUTHENTICATED_MUTATIONS` 配置不再授予管理权限。
 - `/api/health/live` 和 `/api/health/ready` 供探针读取。`/api/health` 匿名响应仅提供健康摘要。外部通知流继续使用其独立拉取令牌。
-- `PUT /api/admin/show` 接受 `{"enabled":true}` 或 `{"targetId":1,"alias":"官网"}`。空别名撤下目标。发布名单独立存储，升级后从空名单开始，停用目标自动从公开页隐藏。
+- `PUT /api/admin/show` 需要管理授权。全局请求支持 `enabled`、`showAddresses`、`showLatency` 和 `groups`。只更新传入字段。`groups` 是完整的有序 `[{ "id": "web", "name": "网站" }]` 列表，移除分组后其节点归入「未分组」。
+- 节点请求接受 `{"targetId":1,"alias":"官网","published":true,"showAddress":false,"groupId":"web"}`。`published:false` 撤下节点并保留配置，`groupId:null` 归入「未分组」。旧版 `{"targetId":1,"alias":"官网"}` 仍可发布，仅传空别名仍会撤下。
+- 发布名单独立存储。升级时保留此前明确发布的服务，停用目标自动隐藏。地址仅在全局 `showAddresses` 和节点 `showAddress` 同时开启时发送到访客浏览器。两级地址开关初始均关闭，端口、内部名称、探测错误和告警内容不进入公开页。
 
 登录成功后浏览器保存的是由管理员令牌签名的 HttpOnly Cookie，不包含原始令牌。退出登录会
 删除新旧 Cookie。令牌被替换后，由旧令牌签发的会话也会失效。
@@ -68,7 +70,7 @@ LOGIN_RATE_LIMIT_WINDOW_SECONDS=900
 ## Caddy Basic Auth（未启用登录时的推荐防护）
 
 未启用 `AUTH_ENABLED` 时，应用层不做任何拦截，Caddy Basic Auth 是唯一防线；启用登录后
-它仍可作为第二层。启用整站 Basic Auth 会要求访客访问 `/show` 时也通过代理鉴权。
+它仍可作为第二层。启用整站 Basic Auth 会要求访客访问 `/status` 或 `/show` 时也通过代理鉴权。
 
 先生成密码哈希：
 

@@ -105,7 +105,9 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 
 ### 公开服务状态
 
-后台 `/system` 的「公开状态页」默认关闭。使用 `AUTH_ENABLED=true` 和已配置的管理员密码登录，为要展示的目标保存对外名称并开启公开页，即可分享 `/show`。清空名称可撤下单项目标。关闭公开页后访问返回 404。页面展示本机探测的服务状态与近 30 天探测成功率。
+后台 `/system` 的「公开状态页」默认关闭。配置 `AUTH_ENABLED=true` 和管理员密码后登录，打开「自定义分组与节点」，为每个要展示的节点填写对外名称、勾选「对外公开」并保存。开启公开页后可分享 `/status`，已有的 `/show` 链接继续有效。关闭公开页时两个入口均返回 404。
+
+公开服务可按自定义标签筛选和折叠。鼠标悬停、触屏点击或用方向键切换近 30 天的日状态条，可查看当日可用率、平均延迟、P95 和 按小时聚合的 24 小时延迟趋势。全局关闭「显示延迟」后，公开页仅显示可用性。域名或 IP 仅在全局和对应节点的地址开关都开启时显示，两级地址开关默认关闭。停用或撤下的节点会从公开页隐去。
 
 ### 在飞书处理故障
 
@@ -181,7 +183,7 @@ DELETE /api/tags/:id                            删除标签（仅解除关联�
 # 系统管理与外部集成
 GET    /api/admin/probe-settings                读取可用性探测间隔（需管理授权）
 PUT    /api/admin/probe-settings                更新可用性探测间隔（需管理授权）
-PUT    /api/admin/show                          设置公开页开关或单个目标的公开名称
+PUT    /api/admin/show                          更新公开页开关、分组顺序或节点展示设置
 GET    /api/admin/alerts?channel=feishu          查询飞书最近 100 条投递记录
 GET    /api/admin/alerts                        查询告警渠道就绪状态与最近 100 条投递记录（需管理授权）
 POST   /api/admin/alerts                        向指定渠道发送测试通知（需管理授权）

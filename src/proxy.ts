@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authEnabled, getAuthState } from "@/lib/admin-session";
 
-const publicPages = new Set(["/login", "/show", "/favicon.ico", "/icon.svg"]);
+const publicPages = new Set(["/login", "/show", "/status", "/favicon.ico", "/icon.svg"]);
 
 export function proxy(req: NextRequest) {
   const path = req.nextUrl.pathname;

@@ -64,7 +64,8 @@ const BOOL_COLUMNS: Record<string, string[]> = {
     "enabled",
     "ssl_monitor",
   ],
-  show_settings: ["enabled"],
+  show_settings: ["enabled", "show_addresses", "show_latency"],
+  show_targets: ["published", "show_address"],
   probe_results: ["ok"],
   ssl_checks: [
     "retrieved",

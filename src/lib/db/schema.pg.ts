@@ -247,9 +247,15 @@ export const securityAuditLog = pgTable(
 export const showSettings = pgTable("show_settings", {
   id: integer("id").primaryKey(),
   enabled: boolean("enabled").notNull().default(false),
+  showAddresses: boolean("show_addresses").notNull().default(false),
+  showLatency: boolean("show_latency").notNull().default(true),
+  groupsJson: text("groups_json").notNull().default("[]"),
 });
 
 export const showTargets = pgTable("show_targets", {
   targetId: integer("target_id").primaryKey().references(() => targets.id, { onDelete: "cascade" }),
   alias: text("alias").notNull(),
+  published: boolean("published").notNull().default(true),
+  showAddress: boolean("show_address").notNull().default(false),
+  groupId: text("group_id"),
 });

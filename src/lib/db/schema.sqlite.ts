@@ -268,9 +268,15 @@ export const targetTags = sqliteTable("target_tags", {
 export const showSettings = sqliteTable("show_settings", {
   id: integer("id").primaryKey(),
   enabled: integer("enabled", { mode: "boolean" }).notNull().default(false),
+  showAddresses: integer("show_addresses", { mode: "boolean" }).notNull().default(false),
+  showLatency: integer("show_latency", { mode: "boolean" }).notNull().default(true),
+  groupsJson: text("groups_json").notNull().default("[]"),
 });
 
 export const showTargets = sqliteTable("show_targets", {
   targetId: integer("target_id").primaryKey().references(() => targets.id, { onDelete: "cascade" }),
   alias: text("alias").notNull(),
+  published: integer("published", { mode: "boolean" }).notNull().default(true),
+  showAddress: integer("show_address", { mode: "boolean" }).notNull().default(false),
+  groupId: text("group_id"),
 });
