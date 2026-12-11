@@ -2,6 +2,8 @@
 
 # RainProbe
 
+**简体中文** · [English](README.en.md)
+
 **自托管的多协议服务器可用性、延迟与 SSL/TLS 证书实时监控面板**
 
 [![CI](https://github.com/xiaoyu-rainy-studio/RainProbe/actions/workflows/ci.yml/badge.svg)](https://github.com/xiaoyu-rainy-studio/RainProbe/actions/workflows/ci.yml)
