@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-runtime-"));
 
 test("运行快照保留应用版本和调度状态", async () => {

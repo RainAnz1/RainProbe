@@ -311,3 +311,53 @@ test("公开页升级保留已发布目标和别名，新增地址开关默认�
     sqlite.close();
   }
 });
+
+test("v19 让存量目标和三类检查从版本 0 开始，重复迁移不重置版本或历史", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    runMigrations(sqlite);
+    // 还原没有版本列的 v18 数据库，并在升级前写入真实样本字段。
+    sqlite.exec(`
+      ALTER TABLE targets DROP COLUMN settings_revision;
+      ALTER TABLE targets DROP COLUMN probe_revision;
+      ALTER TABLE targets DROP COLUMN ssl_revision;
+      ALTER TABLE targets DROP COLUMN gfw_revision;
+      ALTER TABLE probe_results DROP COLUMN revision;
+      ALTER TABLE ssl_checks DROP COLUMN revision;
+      ALTER TABLE gfw_checks DROP COLUMN revision;
+      DELETE FROM schema_migrations WHERE version = 19;
+      INSERT INTO targets (id, name, host, created_at) VALUES (1, '旧站点', 'example.test', 100);
+      INSERT INTO probe_results (target_id, ts, method, ok, latency_ms) VALUES (1, 101, 'tcp', 1, 17);
+      INSERT INTO ssl_checks (target_id, ts, valid, status) VALUES (1, 102, 0, 'expired');
+      INSERT INTO gfw_checks (target_id, ts, verdict) VALUES (1, 103, 'ok');
+    `);
+    runMigrations(sqlite);
+    const versions = () => sqlite.prepare(
+      "SELECT settings_revision, probe_revision, ssl_revision, gfw_revision FROM targets WHERE id = 1",
+    ).get();
+    const history = () => sqlite.prepare(`
+      SELECT p.latency_ms, p.revision AS probe_revision, s.status, s.revision AS ssl_revision,
+             g.verdict, g.revision AS gfw_revision
+      FROM probe_results p
+      JOIN ssl_checks s USING (target_id)
+      JOIN gfw_checks g USING (target_id)
+      WHERE p.target_id = 1
+    `).all();
+    const initial = { probe_revision: 0, ssl_revision: 0, gfw_revision: 0 };
+    const samples = [{ ...initial, latency_ms: 17, status: "expired", verdict: "ok" }];
+    assert.deepEqual(versions(), { ...initial, settings_revision: 0 });
+    assert.deepEqual(history(), samples);
+
+    sqlite.exec(`
+      UPDATE targets SET settings_revision = 4, probe_revision = 3, ssl_revision = 2, gfw_revision = 1 WHERE id = 1;
+      DELETE FROM schema_migrations WHERE version = 19;
+    `);
+    runMigrations(sqlite);
+    runMigrations(sqlite);
+    assert.deepEqual(versions(), { settings_revision: 4, probe_revision: 3, ssl_revision: 2, gfw_revision: 1 });
+    assert.deepEqual(history(), samples);
+    assert.equal(getMigrationRecords(sqlite).filter((record) => record.version === 19).length, 1);
+  } finally {
+    sqlite.close();
+  }
+});

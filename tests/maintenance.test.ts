@@ -6,6 +6,7 @@ import path from "node:path";
 import { eq } from "drizzle-orm";
 
 // 必须在动态导入 db 模块之前设置 DATA_DIR（模块初始化时读取一次）
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-maint-"));
 
 type DbModule = typeof import("@/lib/db");

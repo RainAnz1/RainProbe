@@ -33,31 +33,54 @@ POSTGRES_IDLE_TIMEOUT_MS=30000
 PostgreSQL 需提前创建数据库和用户：
 
 ```sql
-CREATE DATABASE server_ssl;
 CREATE USER server_ssl_app WITH PASSWORD 'your_password';
-GRANT ALL PRIVILEGES ON DATABASE server_ssl TO server_ssl_app;
+CREATE DATABASE server_ssl OWNER server_ssl_app;
 ```
 
-首次启动时 Web 和 Worker 会自动运行迁移创建表结构。
+Web 和 Worker 启动时自动执行迁移。首次创建版本表和后续结构变更都在同一个事务锁内执行，
+多个实例同时启动时会依次检查版本。请确保连接账号可以在目标 schema 中建表并修改现有应用表。
+
+### 升级到结构版本 19
+
+升级前备份数据库，停止旧版 Web 和 Worker，再启动配套的新版本。升级时会为
+`targets` 增加编辑版本 `settings_revision` 和三类检查版本 `probe_revision`、`ssl_revision`、`gfw_revision`，为
+`probe_results`、`ssl_checks` 和 `gfw_checks` 各增加 `revision`。
+默认值均为 0，原有样本继续可用。SQLite 转 PostgreSQL 工具会随表复制这些列。
+PostgreSQL 同时将维护窗口的结束时间改为 `BIGINT`，支持保存 2038 年之后的截止时间。
+回退旧程序时需要一并恢复升级前的数据库。
 
 ## 从 SQLite 迁移到 PostgreSQL
 
 ### 1. 准备 PostgreSQL
 
-创建数据库（见上），配置 `DATABASE_URL`。
+优先准备空库，在运行工具的终端设置 `DATABASE_URL`。使用拥有应用表和序列的数据库账号。
+迁移前备份两端数据库并暂停 Web 和 Worker 写入。工具会在导入期间锁定目标业务表，
+保留外键检查，不需要切换 PostgreSQL 复制角色。
 
 ### 2. 运行迁移工具
 
 ```bash
 npm run db:migrate-to-postgres
+# 或指定源库文件
+npm run db:migrate-to-postgres -- /path/to/server-ssl.db
 ```
 
-工具会：
-1. 连接到 PostgreSQL 并创建 schema（自动运行迁移）
-2. 从 SQLite 读取所有数据
-3. 按依赖顺序插入 PostgreSQL（tags → targets → target_tags → probe_results → ...）
-4. 验证行数一致性
-5. 输出迁移报告
+工具默认读取 `DATA_DIR/server-ssl.db`，未设置 `DATA_DIR` 时读取 `./data/server-ssl.db`。
+它从同一个只读快照分批读取，不修改源库或切换日志模式。若版本过新或缺少核心表，
+工具会在连接目标库前停止。请确认文件路径及版本，必要时先升级旧库的副本。
+
+- **迁到全新空库**时会复制目标、标签、探测和检查历史、事件、告警日志、通知事件流、审计和调度记录，
+  以及公开页配置与发布名单。旧版 SQLite 没有公开页表时，新库保持默认关闭。
+- **合并到已有实例**时，保留目标库的公开页配置、发布名单、心跳和任务状态。
+  其余记录保留原 ID。遇到主键重复、标签重名或外键错误时停止，避免把样本关联到错误的服务。
+  如果 PostgreSQL 已分配过编号，即使清空了业务表，也按已有实例处理。
+- **目标、事件和通知只允许按编号追加**。每类编号都必须高于 PostgreSQL 中该类现存记录及序列已分配的最高编号。
+  两端通知中保留的目标和事件编号也计入检查，防止历史告警关联到其他对象。
+  已删除记录留下的空号可能仍被旧链接或拉取游标引用。发生编号冲突时，请改用全新空库。
+- **提交前**逐表核对 PostgreSQL 新增行数和 SQLite 读取行数。自增序列在同一事务内只向前调整，
+  保留 SQLite 的历史分配位置，即使通知已全部清理也不会从头编号。
+  导入失败时，本次业务数据变更整体回滚，之前独立完成的 PostgreSQL 结构升级仍保留。
+  确认工具报告成功后再切换配置。
 
 ### 3. 切换配置
 
@@ -72,11 +95,17 @@ DATABASE_URL=postgresql://...
 
 ### 4. 验证
 
-- 访问 `/api/health`，确认 `databaseType: "postgres"`
-- 检查 Dashboard 目标列表和探测数据
-- 观察 Worker 日志，确认探测任务正常
+- 查看 Web 和 Worker 启动日志，确认出现 `[db] PostgreSQL 迁移完成`。
+- 请求 `/api/health/ready`。迁移完成且数据库可读时返回 HTTP 200 和 `status=ready`，不依赖 Worker。
+- 请求 `/api/health`。Worker 首次心跳前、任务失败或逾期时返回 HTTP 200 和 `status=degraded`，
+  心跳超时返回 HTTP 503。登录后可在系统页核对最近心跳和探测时间。
+- 检查总览中的目标列表，确认探测数据持续更新。`/api/health/live` 只检查 Web 进程是否响应。
 
 ## Docker Compose 示例
+
+下例使用同一 Docker 网络，让 Web 和 Worker 等待 PostgreSQL 接受连接后再启动。
+仓库默认 Compose 使用 `network_mode: host`。沿用主机网络时，请使用宿主机可访问的数据库地址，
+不要同时配置 `networks`。
 
 ```yaml
 services:
@@ -90,6 +119,11 @@ services:
       - postgres-data:/var/lib/postgresql/data
     networks:
       - backend
+    healthcheck:
+      test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "server_ssl_app", "-d", "server_ssl"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
     restart: unless-stopped
 
   web:
@@ -97,16 +131,22 @@ services:
     environment:
       DATABASE_TYPE: postgres
       DATABASE_URL: postgresql://server_ssl_app:${POSTGRES_PASSWORD}@postgres:5432/server_ssl
+    networks:
+      - backend
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
 
   worker:
     # ...
     environment:
       DATABASE_TYPE: postgres
       DATABASE_URL: postgresql://server_ssl_app:${POSTGRES_PASSWORD}@postgres:5432/server_ssl
+    networks:
+      - backend
     depends_on:
-      - postgres
+      postgres:
+        condition: service_healthy
 
 volumes:
   postgres-data:
@@ -143,8 +183,8 @@ Worker 也只能单实例运行。
 |----------------|------------------------|---------------------|------------------|
 | 自增主键        | `INTEGER PRIMARY KEY AUTOINCREMENT` | `SERIAL` / `BIGSERIAL` | Schema 定义时自动适配 |
 | 布尔值          | `INTEGER` (0/1)         | `BOOLEAN`           | Drizzle 自动转换  |
-| 时间戳          | `INTEGER` (Unix 秒)      | `BIGINT`            | 统一用 Unix 秒    |
-| JSON           | `TEXT`                  | `JSONB`             | Schema 定义时选择 |
+| 时间戳          | `INTEGER` (Unix 秒)      | `INTEGER`，维护截止时间为 `BIGINT` | 统一用 Unix 秒 |
+| JSON           | `TEXT`                  | `TEXT`              | 由应用序列化 |
 | 并发事务        | `BEGIN IMMEDIATE`       | `BEGIN`             | 迁移代码分支处理  |
 
 ## 注意事项
@@ -170,17 +210,15 @@ Error: connect ECONNREFUSED 127.0.0.1:5432
 
 ### 迁移失败
 
-```
-Error: relation "targets" already exists
-```
+如果 Web 启动时数据库不可达或迁移失败，`/api/health/ready` 和 `/api/health` 会返回 HTTP 503，
+Worker 启动失败并退出。Web 进程会保留这次初始化失败的结果，数据库恢复后需要重新启动 Web。
 
-说明 PostgreSQL 数据库已有数据，清空后重试：
-
-```sql
-DROP SCHEMA public CASCADE;
-CREATE SCHEMA public;
-GRANT ALL ON SCHEMA public TO server_ssl_app;
-```
+1. 查看启动日志中的首次报错，核对连接地址、数据库权限和迁移版本。若数据库版本高于程序支持的版本，
+   请改用匹配的程序版本，保留现有数据和迁移记录。
+2. 排除故障后重启 Web 和 Worker。仅恢复了网络或权限时，已创建的容器可用
+   `docker compose restart web worker` 重启。修改了环境变量或首次启动时容器尚未创建，
+   请运行 `docker compose up -d web worker` 应用配置。
+3. 按上面的验证步骤确认数据库就绪、Worker 恢复心跳且有新样本写入。
 
 ### 性能问题
 
@@ -202,8 +240,5 @@ GRANT ALL ON SCHEMA public TO server_ssl_app;
 - [x] 部署文档
 - [x] SQLite → PostgreSQL 数据迁移工具（`npm run db:migrate-to-postgres`）
 - [x] 双后端配置与 Schema 一致性测试（`tests/pg-config.test.ts`）
-- [x] SQLite 模式回归验证（224 个测试全过，VM Docker 部署健康，闭环验证无残留）
+- [ ] 结构版本 19 的 SQLite 升级与回归验证
 - [ ] PostgreSQL 实例上的集成测试与生产环境验证
-
-
-迁移到空 PostgreSQL 实例时，迁移工具一并复制当前公开页开关、展示配置、分组顺序、逐目标发布设置，以及飞书投递标题。向已有实例合并数据时保留目标库自己的公开名单和开关，避免跨数据库的相同目标 ID 指向不同服务。旧版 SQLite 缺少新表时，新库公开页默认关闭。

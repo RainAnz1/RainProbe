@@ -1,6 +1,6 @@
 import { index, integer, primaryKey, sqliteTable, text } from "drizzle-orm/sqlite-core";
 
-/** 可复用的目标标签（当前每个目标选择一个标签）。 */
+/** 可复用的目标标签。 */
 export const tags = sqliteTable("tags", {
   id: integer("id").primaryKey({ autoIncrement: true }),
   name: text("name").notNull().unique(),
@@ -33,6 +33,12 @@ export const targets = sqliteTable("targets", {
   timeoutMs: integer("timeout_ms").notNull().default(3000),
   retries: integer("retries").notNull().default(0),
   recoveryThreshold: integer("recovery_threshold").notNull().default(1),
+  /** 编辑版本与采样版本独立，修改告警策略或标签也能避免被旧表单覆盖。 */
+  settingsRevision: integer("settings_revision").notNull().default(0),
+  /** 三类检查独立记录配置版本，变更后仅使用对应版本的样本判定当前状态。 */
+  probeRevision: integer("probe_revision").notNull().default(0),
+  sslRevision: integer("ssl_revision").notNull().default(0),
+  gfwRevision: integer("gfw_revision").notNull().default(0),
   alertsEnabled: integer("alerts_enabled", { mode: "boolean" }).notNull().default(true),
   alertDownEnabled: integer("alert_down_enabled", { mode: "boolean" }).notNull().default(true),
   alertSslEnabled: integer("alert_ssl_enabled", { mode: "boolean" }).notNull().default(true),
@@ -63,6 +69,7 @@ export const probeResults = sqliteTable(
       .references(() => targets.id, { onDelete: "cascade" }),
     /** Unix 秒 */
     ts: integer("ts").notNull(),
+    revision: integer("revision").notNull().default(0),
     method: text("method").notNull(),
     ok: integer("ok", { mode: "boolean" }).notNull(),
     latencyMs: integer("latency_ms"),
@@ -88,6 +95,7 @@ export const sslChecks = sqliteTable(
       .notNull()
       .references(() => targets.id, { onDelete: "cascade" }),
     ts: integer("ts").notNull(),
+    revision: integer("revision").notNull().default(0),
     issuer: text("issuer"),
     subject: text("subject"),
     notBefore: integer("not_before"),
@@ -146,6 +154,7 @@ export const gfwChecks = sqliteTable(
       .notNull()
       .references(() => targets.id, { onDelete: "cascade" }),
     ts: integer("ts").notNull(),
+    revision: integer("revision").notNull().default(0),
     /** ok | server_down | suspected_blocked | unknown */
     verdict: text("verdict").notNull(),
     evidence: text("evidence"),

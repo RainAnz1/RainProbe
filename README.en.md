@@ -21,7 +21,7 @@ RainProbe checks servers and websites from your own host. It tracks reachability
 
 - **Availability and latency.** Run TCP, ICMP, and HTTP(S) checks against domains and IPv4 or IPv6 addresses. Set per-target timeouts, retry counts, and recovery thresholds. HTTP checks support custom paths, `GET` or `HEAD`, expected status ranges, and an optional `Host` header.
 - **SSL/TLS monitoring.** Check expiry, hostname matching, certificate chain trust, and self-signed certificates. Inspect SANs, SHA-256 fingerprints, and chain summaries. Send expiry alerts at 30, 14, 7, 3, and 1 day.
-- **Alerting.** Send alerts through Telegram, SMTP, webhooks with optional signing, or Feishu group bots. Each channel deduplicates alerts and retries failures independently. Configure quiet hours, maintenance windows, and escalation for ongoing outages.
+- **Alerting.** Send alerts through Telegram, SMTP, webhooks with optional signing, or Feishu group bots. Each channel deduplicates alerts and retries ongoing failures independently. Recovery and test notifications are sent once. Configure quiet hours, maintenance windows, and escalation for ongoing outages.
 - **Monitoring dashboard.** Review incident history and latency charts for the last 24 hours, 7 days, or 30 days. Organize targets with tags and import or export configurations as JSON. The system page shows the app version, worker heartbeat, and scheduled job status.
 - **Optional public status page.** Publish selected targets under public names, arrange them into groups, and control whether visitors see latency or individual addresses.
 
@@ -70,26 +70,63 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 | `DATA_DIR` | Storage directory for SQLite and runtime settings. The default for local development is `./data`. |
 | `AUTH_ENABLED`, `ADMIN_USERNAME`, `ADMIN_TOKEN` | Control administrator login. Set `AUTH_ENABLED=false` only on a trusted private network where every visitor can manage the instance. |
 | `DOMAIN`, `TZ` | Set the Caddy site address and the time zone used for scheduled checks and quiet hours. |
-| `ALERT_ESCALATION_STEPS` | Set escalation times in minutes. The default is `30,120,360`. An explicitly empty value disables global escalation. |
+| `ALERT_ESCALATION_STEPS` | Set escalation times in minutes. The default is `30,120,360`. An explicitly empty value disables inherited escalations. Per-target overrides still apply. Recreate both web and worker containers to apply environment changes. |
 | `ALERT_BOT_URL`, `ALERT_BOT_SECRET`, `ALERT_BOT_PULL_TOKEN` | Configure push notifications with optional signing and token-protected polling for external bots. [Notification integration guide](docs/integrations.md) |
 
 See [.env.example](.env.example) for channel credentials, login rate limits, session settings, and token rotation.
 
 ### Checks and alerts
 
+- Paste an HTTP(S) URL in the host field and choose to fill in the scheme, port, and request path. Remove sensitive query parameters before saving. You can also split a host and port such as `[2001:db8::1]:443` without changing the check method. The HTTP Host override also determines the certificate hostname. ICMP checks ignore the port. The form leaves certificate monitoring off for new ICMP targets unless selected. Certificate checks use the configured port independently.
+- Daily quiet hours follow the deployment time zone (`TZ`). Enter one-time maintenance deadlines in Beijing time (UTC+8). The API still takes Unix seconds.
 - In **System** (`/system`), set the availability check interval from 1 to 1,440 minutes. The default is 5 minutes. A failed round can trigger an outage alert, while a round that succeeds after a retry can trigger an instability alert. A target recovers after its configured number of consecutive checks succeed without retries.
-- In **Alerts** (`/alerts`), review delivery results and send test notifications. You can save a Feishu group bot webhook and optional signing secret in the dashboard. These settings take precedence over the corresponding environment variables.
+- The dashboard shows recovery progress until the incident closes. After three check intervals without new samples, the dashboard and public page mark the data as stale and hide the old latency. Check `/system#scheduler` for the worker heartbeat and overdue jobs. Disabling a target closes its incidents without sending a recovery message.
+- Changing the host or re-enabling a target starts a fresh set of checks. The current state uses only samples for the active configuration. Uptime and latency history still include earlier samples for the same target. Changes to the certificate endpoint trigger a new check during the next five-minute scan.
+- Dashboard refreshes pause in hidden tabs and resume when visible. Background checks continue. The latency chart breaks the line where a gap clearly exceeds three current check intervals. Missing samples do not count as failures.
+- In **Alerts** (`/alerts`), match Feishu deliveries to incident IDs, review retries, open target diagnostics, or send a test notification. Clearing the dashboard settings may switch delivery to a different group configured through environment variables. Saving with a blank signing secret disables signing.
 - Set `ALERT_PANEL_URL` to a dashboard URL that group members can reach to add a diagnostic link to Feishu alerts. Cards include an incident ID to link outage, escalation, and recovery messages.
 
 A separate [Feishu gateway](services/feishu-gateway/README.md) can route alerts from RainProbe, Prometheus Alertmanager, Grafana Alerting, and Sentry to multiple groups.
+
+### Find intermittent problems
+
+Sort the dashboard by lowest first-attempt success rate, lowest availability, or highest average latency over the last 24 hours. If 15 of 100 checks only succeed on retry, availability can reach 100% while first-attempt success is 85%. Open a target to see the last 24 hours, 7 days, or 30 days. The timeline distinguishes failures, successful retries, direct successes, and missing samples. Expand the failure breakdown for counts and last occurrences. Open connection incidents show the latest status separately from the original error.
+
+Percentages use recorded local checks, including manual checks saved to history. Gaps do not count toward the totals. Older records without retry information count as zero retries. Latency statistics use the final successful attempt of each timed check. P95 uses the nearest rank on raw samples. TCP measures connection time, HTTP measures time to response headers including redirects, and ICMP measures round-trip time.
 
 ### Publish a status page
 
 In **System** (`/system`), open the public status page settings. Give each target a public name, mark it for publication, and enable the page. Administrator authentication must be configured. Share `/status` or use the compatible `/show` URL. Both return `404` while publication is disabled.
 
-Visitors can filter and collapse groups and inspect the daily status bars for the last 30 days. Each bar can show uptime, average latency, P95 latency, and an hourly latency trend for that day. Administrators can hide latency globally. A target's domain or IP appears only when address display is enabled for both the page and the target. Both address switches default to off.
+The status banner, last check time, and availability summary follow the selected group. Each daily status bar can show uptime, average latency, P95 latency, and an hourly latency trend for that day. Administrators can hide latency globally. A target's domain or IP appears only when address display is enabled for both the page and the target. Both address switches default to off.
 
 ## API
+
+**Back up the database before upgrading.** SQLite and PostgreSQL automatically migrate to schema v19 on startup. Existing targets and samples start at revision zero. Upgrade the web and worker processes together. Restore the pre-upgrade backup if you roll back to an older release. No new environment variables are required.
+
+- The target list keeps the original `status` field. Use `monitoringStatus` for the current state and `recoveryCount` for progress. The summary counts `recovering`, `stale`, and `disabled` separately from `up`, `down`, `degraded`, and `pending`. All seven counts add up to `total`.
+- Overall health reports `degraded` (HTTP 200) while waiting for the first heartbeat or when jobs fail or run overdue. New SSL alert keys include the incident ID so a recurrence within ten days can trigger its own notification. Deduplicate using the complete [notification ID](docs/integrations.md#id-的去重语义).
+- Changing a host hides its address on the public page. The alias and group remain. When authorizing address display, pass `expectedHost` to reject stale edits with HTTP 409.
+- Bulk tag changes replace all existing tags. Pass `tagIds: []` to clear them. Missing targets or tags cancel the entire tag update. Bulk enable counts only targets that changed from disabled to enabled.
+- The dashboard sends `settingsRevisions` alongside `ids` in bulk actions. These arrays match by position. A changed or missing target cancels the entire action with HTTP 409. Older clients may omit the revisions. Bulk enable and disable submit only targets whose state will change.
+- For tag renames and deletions, optionally include both `expectedName` and `expectedTargetCount` in the JSON body. A missing counterpart returns HTTP 400. A changed name or count returns HTTP 409 with `STALE_TAG`. Changes to membership that preserve the count do not trigger a conflict.
+- Target creation, editing, and import accept an optional decimal port from 1 to 65535. Use full IPv4 addresses without leading zeros. For HTTP or certificate checks, `httpHostHeader` accepts a hostname or bracketed IPv6 address and an optional port. Omit the scheme, path, and credentials.
+- `GET /api/targets` includes `quality24h` per target with `total`, `failed`, `retried` (checks that succeeded after a retry), `firstTryPct`, and `avgLatencyMs`. Availability remains in `uptime24h`.
+- `GET /api/targets/:id/probes` retains `uptime` and `series` and adds `probeRevision`, `scope`, and `quality`. The default scope, `all`, includes earlier configurations. Use `scope=current` to limit all metrics and the chart to the current probe revision. Timeout and retry changes preserve that revision. Other scopes return HTTP 400.
+- `quality` also includes `direct`, `latencySamples`, `p50Ms` (median), `p95Ms`, `failures` by kind with counts and last occurrences, `hasEarlierSettings`, and `periods`. Each period starts at `start` in Unix seconds, spans `periodSeconds`, and contains `total`, `retried`, and `failed`. Both the full range and each period include `maxLatencyMs` and `maxLatencyAt`, the start time of the slowest successful check. Ties use the most recent occurrence. Percentages range from 0 to 100. Metrics without samples are `null`.
+- When editing a target, include the original `settingsRevision` in the PATCH body to prevent overwriting a newer edit. The dashboard does this automatically. A stale edit returns HTTP 409.
+- Manual checks and single-target deletion also accept the optional query parameter `settingsRevision`. The detail page sends the version it displayed. If it has changed, the server returns HTTP 409 before starting the check or deleting the target.
+- If PostgreSQL migrations fail at startup, readiness and overall health return HTTP 503. Fix the cause and restart both the web and worker processes. See the [PostgreSQL guide](docs/postgres.md).
+
+### Moving target configurations
+
+Export uses the checked targets first, then the filtered list, or all targets when no filter is active. Files contain host addresses and HTTP settings. **Imports always create new targets.** If some fail, download the failed entries, correct them, and import only that file. If the request is interrupted or returns HTTP 503, check the target list before trying again.
+
+- `GET /api/targets/export` exports all targets by default. Use `?ids=1,3` to request up to 500 specific targets. Invalid selections return HTTP 400. Missing targets return HTTP 409.
+- `POST /api/targets/import` accepts a version 1 export, an object containing `targets`, or an array of 1–500 targets. Each target and its tags are saved together. Tags use names, with the primary tag first and a limit of 20 distinct names per target. Source database IDs are ignored.
+- HTTP 201 indicates complete success. HTTP 207 indicates one or more failures. Check `created`, `failed`, and `results` for the zero-based input `index` with either the new `id` or an `error` per entry.
+
+### Endpoints
 
 | Endpoint | Purpose |
 | --- | --- |
@@ -97,8 +134,8 @@ Visitors can filter and collapse groups and inspect the daily status bars for th
 | `GET /api/auth/session`, `POST /api/auth/login`, `DELETE /api/auth/login` | Inspect, start, or end an administrator session |
 | `GET /api/overview`, `GET /api/targets` | Read the dashboard summary or list monitored targets |
 | `POST /api/targets`, `PATCH /api/targets/:id`, `DELETE /api/targets/:id` | Create, update, or delete a target |
-| `POST /api/targets/:id/check` | Run an immediate check |
-| `GET /api/targets/:id/probes` | Query latency history. Set `range` to `24h`, `7d`, or `30d`. |
+| `POST /api/targets/:id/check` | Run an availability check. Checks on disabled targets are diagnostic only. A target change during a check returns HTTP 409. |
+| `GET /api/targets/:id/probes` | Query service quality, failure categories, and latency history. Set `range` to `24h`, `7d`, or `30d`. |
 | `GET /api/targets/:id/ssl`, `GET /api/targets/:id/incidents` | Read certificate snapshots or incident history |
 | `POST /api/targets/batch`, `POST /api/targets/import`, `GET /api/targets/export` | Perform bulk operations or import and export target configurations |
 | `GET /api/tags`, `POST /api/tags`, `PATCH /api/tags/:id`, `DELETE /api/tags/:id` | List and manage tags |

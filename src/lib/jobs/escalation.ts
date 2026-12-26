@@ -2,6 +2,8 @@ import { sendTargetAlert } from "@/lib/alerts";
 import { escalationLevelFor, resolveEscalationSteps, type TargetAlertKind } from "@/lib/alert-rules";
 import type { Target } from "@/lib/db";
 import { formatDateTime, formatDuration } from "@/lib/format";
+import { formatProbeAddress } from "@/lib/target-address";
+import { currentCheckTarget } from "@/lib/jobs/incidents";
 
 export interface SustainedIncident {
   id: number;
@@ -25,40 +27,54 @@ export interface EscalationOutcome {
  * - 通过 `sendTargetAlert` 发送，维护窗口、静默时段和事件类型开关照常抑制升级通知。
  */
 export async function escalateSustainedIncident(
-  target: Target,
+  checked: Target,
   kind: TargetAlertKind,
   incident: SustainedIncident,
   now: number,
   detail?: () => string | Promise<string>,
 ): Promise<EscalationOutcome> {
-  const stepsMin = resolveEscalationSteps(target);
-  if (stepsMin.length === 0) return { level: 0, stepsMin };
-
   const ageSec = Math.max(0, now - incident.startedAt);
+  const previousSteps = resolveEscalationSteps(checked);
+  // 最短阶梯为一分钟。首告投递期间也可能开启升级或下调阶梯。
+  if (ageSec < 60) return { level: 0, stepsMin: previousSteps };
+  if (!escalationLevelFor(ageSec, previousSteps)) {
+    const current = await currentCheckTarget(checked, kind, incident.id);
+    const stepsMin = current ? resolveEscalationSteps(current) : [];
+    if (!escalationLevelFor(ageSec, stepsMin)) return { level: 0, stepsMin };
+  }
+
+  // 明细可能还要查询历史，完成后再用同一份快照确认事件、计算等级并生成文案。
+  const detailText = detail ? await detail() : "";
+  const target = await currentCheckTarget(checked, kind, incident.id);
+  if (!target) return { level: 0, stepsMin: [] };
+  const stepsMin = resolveEscalationSteps(target);
   const level = escalationLevelFor(ageSec, stepsMin);
   if (level === 0) return { level: 0, stepsMin };
 
-  const detailText = detail ? await detail() : "";
-  await sendTargetAlert(
+  const reachability = kind === "gfw";
+  const icmp = kind === "down" && target.checkMethod === "icmp";
+  const problem = reachability ? "辅助可达性异常" : icmp ? "ICMP 探测异常" : "故障";
+  const address = reachability ? target.host : formatProbeAddress(target);
+  const { decision } = await sendTargetAlert(
     target,
     kind,
     {
-      title: `⏫ [L${level}/${stepsMin.length}] ${target.name} 故障持续 ${formatDuration(ageSec)}`,
+      title: `⏫ [L${level}/${stepsMin.length}] ${target.name} ${problem}持续 ${formatDuration(ageSec)}`,
       body:
-        `${target.host}:${target.port} 自 ${formatDateTime(incident.startedAt)} 起故障未恢复，`
+        `${address} 自 ${formatDateTime(incident.startedAt)} 起${problem}未恢复，`
         + `已持续 ${formatDuration(ageSec)}${detailText ? `，${detailText}` : ""}。`
         + `升级阶梯 ${stepsMin.join("/")} 分钟，本次触发第 ${level} 级。`,
       dedupKey: `${kind}:escalate:${incident.id}:L${level}`,
       dedupWindowSec: 30 * 86_400,
       event: { kind, action: "escalate", level, incidentId: incident.id, severity: "critical" },
       feishu: {
-        eventName: `${kind === "gfw" ? "可达性异常" : "服务故障"}升级（第 ${level} 级）· 已持续 ${formatDuration(ageSec)}`,
+        eventName: `${reachability ? "可达性异常" : icmp ? problem : "服务故障"}升级（第 ${level} 级）· 已持续 ${formatDuration(ageSec)}`,
         durationSec: ageSec,
-        detail: `故障仍未恢复，已达到 ${stepsMin[level - 1]} 分钟升级阈值。${detailText ? `${detailText}。` : ""}`,
-        advice: "优先检查服务日志和网络连通性。",
+        detail: `${problem}仍未恢复，已达到 ${stepsMin[level - 1]} 分钟升级阈值。${detailText ? `${detailText}。` : ""}`,
+        advice: reachability || icmp ? "从受影响的网络复测实际业务端口，并检查防火墙规则。" : "优先检查服务日志和网络连通性。",
       },
     },
     now,
   );
-  return { level, stepsMin };
+  return { level: decision.reason === "target_changed" ? 0 : level, stepsMin };
 }

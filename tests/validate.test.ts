@@ -15,6 +15,23 @@ test("validate: 非法 host 被拒绝", () => {
   assert.ok(!validateTargetInput({ name: "a", host: "-bad.com" }).ok);
 });
 
+test("validate: 主机、端口和证书域名不能被隐式转换成另一地址", () => {
+  const base = { name: "a", host: "example.test", sslMonitor: true };
+  for (const host of ["127.1", "010.0.0.1", "0x7f000001", "256.0.0.1"]) {
+    assert.equal(validateTargetInput({ ...base, host }).ok, false);
+  }
+  for (const port of [true, [443], "0x50", null, "1e3"]) {
+    assert.equal(validateTargetInput({ ...base, port }).ok, false);
+  }
+  for (const httpHostHeader of ["https://example.test", "app/a", "user@app", "010.0.0.1:443", "app:", "app:65536"]) {
+    assert.equal(validateTargetInput({ ...base, httpHostHeader }).ok, false);
+    assert.equal(validateTargetInput({ ...base, checkMethod: "http", sslMonitor: false, httpHostHeader }).ok, false);
+  }
+  for (const httpHostHeader of ["app.test", "app.test:8443", "[2001:db8::1]:443", "127.0.0.1"]) {
+    assert.ok(validateTargetInput({ ...base, httpHostHeader, port: "8443" }).ok);
+  }
+});
+
 test("validate: 端口越界被拒绝", () => {
   assert.ok(!validateTargetInput({ name: "a", host: "example.com", port: 70000 }).ok);
   assert.ok(!validateTargetInput({ name: "a", host: "example.com", port: 0 }).ok);

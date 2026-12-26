@@ -7,9 +7,13 @@ import { createServer } from "node:net";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { after, test } from "node:test";
+import { eq } from "drizzle-orm";
 
 const dataDir = mkdtempSync(path.join(tmpdir(), "server-ssl-feishu-settings-"));
+// 全量 SSL 复查只能访问测试库和用例指定的通知渠道。
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = dataDir;
+for (const key of Object.keys(process.env)) if (key.startsWith("ALERT_")) delete process.env[key];
 process.env.AUTH_ENABLED = "true";
 const adminToken = "admin-token-for-feishu-settings-tests";
 process.env.ADMIN_TOKEN = adminToken;
@@ -33,6 +37,15 @@ function request(endpoint: string, method: string, body?: unknown, asAdmin = tru
     body: body === undefined ? undefined : JSON.stringify(body),
   });
 }
+
+test("清除面板机器人或无签名保存时需要确认，不依赖页面打开时的签名状态", async () => {
+  const { feishuChangePrompt, feishuClearFeedback } = await import("@/components/FeishuSettingsForm");
+  assert.match(feishuChangePrompt("clear", secret) ?? "", /环境变量.*其他群.*停止发送/);
+  assert.match(feishuChangePrompt("save", "   ") ?? "", /无签名.*拒绝/);
+  assert.equal(feishuChangePrompt("save", secret), null);
+  assert.match(feishuChangePrompt("save", "") ?? "", /不会沿用已有密钥/);
+  assert.equal(feishuClearFeedback({ source: "panel", ready: true }).error, true);
+});
 
 test("面板接口检查授权，拒绝飞书群机器人以外的地址", async () => {
   const { GET, PUT, DELETE } = await import("@/app/api/admin/alerts/feishu/route");
@@ -81,7 +94,36 @@ test("保存后测试发送使用面板凭据，接口只返回状态，清除�
 
   const cleared = await DELETE(request(settingsPath, "DELETE"));
   assert.equal(cleared.status, 200);
-  assert.equal((await cleared.json()).source, "environment");
+  const status = await cleared.json();
+  assert.equal(status.source, "environment");
+  assert.equal(status.ready, true);
+  const { feishuClearFeedback } = await import("@/components/FeishuSettingsForm");
+  assert.match(feishuClearFeedback(status).message, /环境变量.*核对接收群/);
+});
+
+test("清除后区分环境地址无效与未配置机器人，不提示已切换到可用的群", async (t) => {
+  const { PUT, DELETE } = await import("@/app/api/admin/alerts/feishu/route");
+  const { feishuClearFeedback } = await import("@/components/FeishuSettingsForm");
+  const original = process.env.ALERT_FEISHU_WEBHOOK_URL;
+  t.after(() => {
+    if (original === undefined) delete process.env.ALERT_FEISHU_WEBHOOK_URL;
+    else process.env.ALERT_FEISHU_WEBHOOK_URL = original;
+  });
+  for (const value of ["invalid", ""]) {
+    process.env.ALERT_FEISHU_WEBHOOK_URL = value;
+    assert.equal((await PUT(request(settingsPath, "PUT", { url, secret }))).status, 200);
+    const cleared = await DELETE(request(settingsPath, "DELETE"));
+    assert.equal(cleared.status, 200);
+    const status = await cleared.json();
+    assert.equal(status.ready, false);
+    const feedback = feishuClearFeedback(status);
+    if (value) {
+      assert.equal(feedback.error, true);
+      assert.match(feedback.message, /环境变量.*无效.*无法发送/);
+    } else {
+      assert.match(feedback.message, /未配置.*停止发送/);
+    }
+  }
 });
 
 test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通知", async (t) => {
@@ -110,6 +152,7 @@ test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通�
   }));
   assert.equal(created.status, 201);
   const { id } = await created.json();
+  t.after(async () => { await db.delete(schema.targets).where(eq(schema.targets.id, id)); });
 
   const messages: string[] = [];
   t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
@@ -125,7 +168,7 @@ test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通�
   assert.equal(lines[0], `域名 / IP：127.0.0.1:${address.port}`);
   assert.equal(lines[1], "持续时间：0 秒");
   assert.match(lines[2], /^起始时间：.*（北京时间）$/);
-    assert.match(lines[3], /^快照时间：.*（北京时间）$/);
+  assert.match(lines[3], /^快照时间：.*（北京时间）$/);
   assert.match(card.elements[0].text.content, /TLS 连接失败/);
   assert.match(card.elements[1].text.content, /处理建议：.*HTTPS 服务、TLS 端口监听/);
   const checks = await db.select().from(schema.sslChecks);
@@ -174,4 +217,65 @@ test("SSL 首检异常后在快速轮询中恢复并发送一次飞书恢复通�
   const renewed = JSON.parse(messages[3]).card;
   assert.equal(renewed.header.title.content, "【恢复】 · 证书测试目标 证书临期告警已恢复");
   assert.match(renewed.elements[2].text.content, /持续时间：2 小时/);
+
+  // 续签后又切回旧证书，同一档位的新事件不能被前一次告警吞掉。
+  remainingDays = 14;
+  now += 5 * 60_000;
+  await runSslCycle();
+  await runSslCycle(true);
+  assert.equal(messages.length, 5);
+  assert.equal(JSON.parse(messages[4]).card.header.title.content, "【告警】 · 证书测试目标 证书 14 天内到期");
+  const outbox = schema.notificationOutbox;
+  const rows = await db.select().from(outbox).where(eq(outbox.targetId, id)).orderBy(outbox.id);
+  assert.equal(rows.length, 5);
+  assert.notEqual(rows[2].incidentId, rows[4].incidentId);
+  for (const row of [rows[2], rows[4]]) {
+    assert.equal(row.dedupKey, `ssl:${id}:d14:incident:${row.incidentId}`);
+    assert.equal(JSON.parse(row.payload).id, row.dedupKey);
+  }
+});
+
+test("SSL 升级沿用活动事件旧键，恢复后同类故障独立告警并保留十天提醒", async (t) => {
+  let now = Date.parse("2026-11-21T07:20:30Z");
+  t.mock.method(Date, "now", () => now);
+  t.mock.method(tls, "connect", () => { throw new Error("timeout"); });
+  const { db, schema } = await import("@/lib/db");
+  const { sendTargetAlert } = await import("@/lib/alerts");
+  const { resolveIncident } = await import("@/lib/jobs/incidents");
+  const { runSslCycle } = await import("@/lib/jobs/ssl");
+  const [target] = await db.insert(schema.targets)
+    .values({ name: "旧版证书监控", host: "legacy.example.invalid", createdAt: now / 1000 }).returning();
+  t.after(async () => { await db.delete(schema.targets).where(eq(schema.targets.id, target.id)); });
+  const [incident] = await db.insert(schema.incidents)
+    .values({ targetId: target.id, kind: "ssl", summary: "TLS 连接失败", startedAt: now / 1000 }).returning();
+  const legacyKey = `ssl:${target.id}:status:connection_error`;
+  let feishuCount = 0;
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    if (input === url || input === process.env.ALERT_FEISHU_WEBHOOK_URL) feishuCount++;
+    return Response.json({ code: 0 });
+  });
+  await sendTargetAlert(target, "ssl", {
+    title: "TLS 连接失败", body: "timeout", dedupKey: legacyKey, dedupWindowSec: 10 * 86_400,
+    event: { kind: "ssl", action: "open", incidentId: incident.id },
+    feishu: { eventName: "TLS 连接失败", durationSec: 0, detail: "timeout" },
+  });
+  await runSslCycle(true);
+  assert.equal(feishuCount, 1, "升级后首次复查不重复投递");
+
+  now += 5 * 60_000;
+  await resolveIncident(incident.id, now / 1000);
+  now += 5 * 60_000;
+  await runSslCycle();
+  await runSslCycle(true);
+  assert.equal(feishuCount, 2, "再次发生的 TLS 故障只投递一次");
+  now += 10 * 86_400_000;
+  await runSslCycle(true);
+  assert.equal(feishuCount, 3, "同一故障满十天再次提醒");
+  const outbox = schema.notificationOutbox;
+  const rows = await db.select().from(outbox).where(eq(outbox.targetId, target.id)).orderBy(outbox.id);
+  assert.equal(rows.length, 3);
+  assert.equal(rows[0].dedupKey, legacyKey);
+  assert.notEqual(rows[1].incidentId, incident.id);
+  assert.equal(rows[1].dedupKey, `${legacyKey}:incident:${rows[1].incidentId}`);
+  assert.equal(rows[2].dedupKey, rows[1].dedupKey);
 });

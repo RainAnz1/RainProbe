@@ -1,12 +1,13 @@
 import { createHmac, randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
-import { and, desc, eq, gt } from "drizzle-orm";
-import { db, schema } from "@/lib/db";
+import { and, desc, eq, gt, lte } from "drizzle-orm";
+import { db, dbReady, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
 import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type NotificationEvent } from "@/lib/notify-bot";
 import { feishuSettingsStatus, readFeishuConfiguration } from "@/lib/feishu-settings";
 import { formatDateTime, formatDuration } from "@/lib/format";
+import { currentCheckTarget } from "@/lib/jobs/incidents";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
@@ -227,6 +228,7 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
   const target = msg.event?.target;
   const host = target?.host ?? "";
   const address = host.includes(":") ? `[${host}]` : host;
+  const reachability = msg.event?.kind === "gfw";
   const test = msg.event?.action === "test";
   const recovered = msg.event?.action === "resolved";
   const subject = msg.feishu ? `${target?.name ?? "RainProbe"} ${msg.feishu.eventName}` : msg.title;
@@ -236,7 +238,13 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
   const snapshot = formatDateTime(observedAt, { seconds: true });
   const textBlock = (content: string) => ({ tag: "div", text: { tag: "plain_text", content } });
   const facts = [];
-  if (target) facts.push(`域名 / IP：${address}:${target.port}`);
+  if (target && reachability) {
+    facts.push(`域名 / IP：${host}`, "辅助检查：TCP 80/443、HTTP 80、HTTPS 443 和 ICMP");
+  } else if (target?.checkMethod === "icmp" && msg.event?.kind === "down") {
+    facts.push(`域名 / IP：${host}`, "检查方式：ICMP Ping");
+  } else if (target) {
+    facts.push(`域名 / IP：${address}:${target.port}`);
+  }
   if (durationSec != null) {
     facts.push(`持续时间：${formatDuration(Math.max(0, durationSec))}`);
     facts.push(`起始时间：${formatDateTime(observedAt - durationSec, { seconds: true })}（北京时间）`);
@@ -252,8 +260,8 @@ async function sendFeishu(msg: AlertMessage, config: ReturnType<typeof readFeish
   const panel = panelUrl && URL.canParse(panelUrl) ? new URL(panelUrl) : null;
   const canLink = panel && ["https:", "http:"].includes(panel.protocol) && !panel.username && !panel.password && !panel.search && !panel.hash;
   const detailAction = target && canLink ? [{
-    tag: "action", actions: [{ tag: "button", text: { tag: "plain_text", content: "查看目标诊断" },
-      url: `${panel.href.replace(/\/$/, "")}/targets/${target.id}`, type: "default" }],
+    tag: "action", actions: [{ tag: "button", text: { tag: "plain_text", content: reachability ? "查看辅助检查" : "查看目标诊断" },
+      url: `${panel.href.replace(/\/$/, "")}/targets/${target.id}${reachability ? "#reachability" : ""}`, type: "default" }],
   }] : [];
 
   const payload: Record<string, unknown> = {
@@ -330,8 +338,9 @@ const SENDERS: Record<AlertChannel, (
 
 export async function sendAlert(
   msg: AlertMessage,
-  options: { channels?: AlertChannel[]; bypassDedup?: boolean } = {},
+  options: { channels?: AlertChannel[]; bypassDedup?: boolean; canContinue?: () => Promise<boolean> } = {},
 ): Promise<AlertDeliveryResult[]> {
+  await dbReady;
   await writeOutbox(msg, { bypassDedup: options.bypassDedup });
 
   const feishu = readFeishuConfiguration();
@@ -350,6 +359,9 @@ export async function sendAlert(
       continue;
     }
 
+    // 前一渠道的网络等待可能跨过恢复、停用或静默时间。不要继续投递已失效的通知。
+    if (options.canContinue && results.some((r) => r.status === "sent" || r.status === "failed")
+        && !(await options.canContinue())) break;
     const ts = nowSec();
     const attempt = previous && !previous.ok ? previous.attempt + 1 : 1;
     let error: string | null = null;
@@ -359,7 +371,9 @@ export async function sendAlert(
       error = (reason instanceof Error ? reason.message : String(reason)).slice(0, 1_000);
       console.error(`[alert] ${channel} 发送失败:`, error);
     }
-    const nextRetryAt = error ? ts + retryDelay(attempt) : null;
+    // 恢复只在事件关闭时触发，测试只由管理员手动触发，均不会进入下一轮调度。
+    const oneShot = msg.event?.action === "resolved" || msg.event?.action === "test";
+    const nextRetryAt = error && !oneShot ? ts + retryDelay(attempt) : null;
     await db.insert(schema.alertsLog)
       .values({ dedupKey: msg.dedupKey, title: msg.title, channel, ok: error === null, error, attempt, nextRetryAt, ts });
     results.push({
@@ -374,17 +388,33 @@ export async function sendAlert(
 }
 
 export async function sendTargetAlert(
-  target: Target,
+  checked: Target,
   kind: TargetAlertKind,
   msg: AlertMessage & { feishu: FeishuAlertDetails },
   now = Math.floor(Date.now() / 1000),
 ): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
+  const escalation = msg.event?.action === "escalate";
+  const openId = escalation || msg.event?.action === "open" ? msg.event?.incidentId : undefined;
+  async function currentRecipient() {
+    const target = await currentCheckTarget(checked, kind, openId);
+    // 升级文案和去重键依赖生成时的阶梯。若已变更，不能用旧等级投递。
+    if (escalation && (!target?.alertEscalationEnabled || target.alertEscalationSteps !== checked.alertEscalationSteps)) {
+      return undefined;
+    }
+    return target;
+  }
+  const target = await currentRecipient();
+  if (!target) return { decision: { allowed: false, reason: "target_changed" }, deliveries: [] };
   const decision = targetAlertDecision(target, kind, now);
   const enriched: AlertMessage = msg.event ? { ...msg, feishu: { ...msg.feishu, observedAt: now }, event: { ...msg.event, target } } : msg;
-  return {
-    decision,
-    deliveries: decision.allowed ? await sendAlert(enriched) : [],
-  };
+  if (!decision.allowed) return { decision, deliveries: [] };
+  const deliveries = await sendAlert(enriched, {
+    async canContinue() {
+      const current = await currentRecipient();
+      return current !== undefined && targetAlertDecision(current, kind, nowSec()).allowed;
+    },
+  });
+  return { decision, deliveries };
 }
 
 export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliveryResult> {
@@ -413,10 +443,34 @@ export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliver
 }
 
 export async function listAlertDeliveries(limit = 100, channel?: AlertChannel) {
-  return db
-    .select()
-    .from(schema.alertsLog)
-    .where(channel ? eq(schema.alertsLog.channel, channel) : undefined)
-    .orderBy(desc(schema.alertsLog.ts), desc(schema.alertsLog.id))
-    .limit(Math.min(Math.max(limit, 1), 500));
+  await dbReady;
+  const { alertsLog, notificationOutbox: outbox, targets } = schema;
+  const recent = db.select().from(alertsLog)
+    .where(channel ? eq(alertsLog.channel, channel) : undefined)
+    .orderBy(desc(alertsLog.ts), desc(alertsLog.id))
+    .limit(Math.min(Math.max(limit, 1), 500))
+    .as("recent");
+  // 同一个键可能在去重窗口结束后复用。按 (dedup_key, ts) 取投递当时最近的通知。
+  const notificationId = db.select({ id: outbox.id }).from(outbox)
+    .where(and(eq(outbox.dedupKey, recent.dedupKey), lte(outbox.ts, recent.ts)))
+    .orderBy(desc(outbox.ts), desc(outbox.id))
+    .limit(1);
+
+  return db.select({
+    id: recent.id,
+    ts: recent.ts,
+    channel: recent.channel,
+    title: recent.title,
+    dedupKey: recent.dedupKey,
+    ok: recent.ok,
+    error: recent.error,
+    attempt: recent.attempt,
+    nextRetryAt: recent.nextRetryAt,
+    incidentId: outbox.incidentId,
+    action: outbox.action,
+    targetId: targets.id,
+  }).from(recent)
+    .leftJoin(outbox, eq(outbox.id, notificationId))
+    .leftJoin(targets, eq(targets.id, outbox.targetId))
+    .orderBy(desc(recent.ts), desc(recent.id));
 }

@@ -1,22 +1,20 @@
 import { authEnabled, getAuthState } from "@/lib/admin-session";
-import { dbReady } from "@/lib/db";
-import { assertDatabaseHealthy } from "@/lib/health";
+import { assertDatabaseHealthy, getMonitoringHealth } from "@/lib/health";
 import { getRuntimeSnapshot } from "@/lib/runtime";
 
 export const dynamic = "force-dynamic";
 
 export async function GET(req: Request) {
-  await dbReady;
   const ts = Math.floor(Date.now() / 1000);
   try {
     await assertDatabaseHealthy();
     const runtime = await getRuntimeSnapshot(ts);
-    const unhealthy = runtime.worker.status === "stale";
-    const degraded = runtime.worker.failingJobs > 0 || runtime.jobs.some((job) => job.status === "overdue");
+    const status = getMonitoringHealth(runtime.worker, runtime.jobs);
+    const unhealthy = status === "unhealthy";
     return Response.json(
       {
         ok: !unhealthy,
-        status: unhealthy ? "unhealthy" : degraded ? "degraded" : "healthy",
+        status,
         ts,
         database: "healthy",
         ...(!authEnabled() || getAuthState(req).authenticated ? runtime : {}),

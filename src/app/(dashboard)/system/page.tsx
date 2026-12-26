@@ -7,16 +7,12 @@ import type { Metadata } from "next";
 import { ProbeSettingsForm } from "@/components/ProbeSettingsForm";
 import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, Card, StatCard, type Tone } from "@/components/ui";
-import { formatDuration } from "@/lib/format";
+import { formatDateTime, formatDuration } from "@/lib/format";
 import { MAX_PROBE_INTERVAL_MINUTES, MIN_PROBE_INTERVAL_MINUTES, readProbeSettings } from "@/lib/probe-settings";
 import { getRuntimeSnapshot } from "@/lib/runtime";
 
 export const metadata: Metadata = { title: "系统状态" };
 export const dynamic = "force-dynamic";
-
-function time(value: number | null): string {
-  return value ? new Date(value * 1000).toLocaleString("zh-CN", { hour12: false }) : "尚未运行";
-}
 
 const JOB_STATUS: Record<string, { label: string; tone: Tone }> = {
   pending: { label: "等待首次运行", tone: "zinc" },
@@ -42,6 +38,7 @@ export default async function SystemPage() {
     .leftJoin(schema.showTargets, eq(schema.targets.id, schema.showTargets.targetId))
     .orderBy(schema.targets.name, schema.targets.id) : [];
   const runtime = await getRuntimeSnapshot();
+  const overdueJobs = runtime.jobs.filter((job) => job.status === "overdue").length;
   const { intervalMinutes } = readProbeSettings();
   return (
     <div className="space-y-6">
@@ -74,16 +71,21 @@ export default async function SystemPage() {
       </Card>
 
       <Card
-        title="后台调度任务"
+        title={<span id="scheduler" className="scroll-mt-32">后台调度任务</span>}
         extra={
-          <div className="flex items-center gap-2">
-            <Badge tone={runtime.worker.status === "healthy" ? "emerald" : runtime.worker.status === "stale" ? "red" : "zinc"}>
-              worker {runtime.worker.status === "healthy" ? "在线" : runtime.worker.status === "stale" ? "心跳中断" : "启动中"}
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge tone={runtime.worker.status === "healthy" ? "emerald" : runtime.worker.status === "stale" ? "red" : "amber"}>
+              Worker {runtime.worker.status === "healthy" ? "在线" : runtime.worker.status === "stale" ? "心跳中断" : "等待首次心跳"}
             </Badge>
-            {runtime.worker.failingJobs ? <Badge tone="red">{runtime.worker.failingJobs} 项失败</Badge> : null}
+            <Badge tone={runtime.worker.failingJobs ? "red" : "zinc"}>{runtime.worker.failingJobs} 项失败</Badge>
+            <Badge tone={overdueJobs ? "amber" : "zinc"}>{overdueJobs} 项逾期</Badge>
           </div>
         }
       >
+        <p className="mb-2 text-xs text-zinc-400">
+          最近心跳 {runtime.worker.lastSeenAt === null ? "尚未收到" : formatDateTime(runtime.worker.lastSeenAt, { seconds: true })}
+          {" · 心跳和任务完成时间均为北京时间"}
+        </p>
         <div className="overflow-x-auto">
           <table className="w-full min-w-[760px] text-sm">
             <thead className="border-b border-zinc-800 text-left text-xs text-zinc-500">
@@ -96,7 +98,7 @@ export default async function SystemPage() {
                   <tr key={job.name}>
                     <td className="py-3 pr-3"><div className="text-zinc-200">{job.label}</div><div className="text-xs text-zinc-600">{job.schedule}</div></td>
                     <td className="px-3 py-3"><Badge tone={presentation.tone}>{presentation.label}</Badge></td>
-                    <td className="px-3 py-3 text-xs text-zinc-400">{time(job.lastSuccessAt)}</td>
+                    <td className="px-3 py-3 text-xs text-zinc-400">{job.lastSuccessAt === null ? "尚未成功" : formatDateTime(job.lastSuccessAt, { seconds: true })}</td>
                     <td className="px-3 py-3 font-mono text-xs text-zinc-400">{job.lastDurationMs === null ? "—" : `${job.lastDurationMs} ms`}</td>
                     <td className="px-3 py-3 font-mono text-xs">{job.consecutiveFailures}</td>
                     <td className="max-w-xs truncate py-3 pl-3 text-xs text-red-300" title={job.lastError ?? undefined}>{job.lastError ?? "—"}</td>

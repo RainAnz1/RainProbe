@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { test } from "node:test";
 
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "rainprobe-show-test-"));
 
 test("公开页只发布管理员指定的别名与本机历史，停用、过期与关闭即时生效", async () => {
@@ -46,7 +47,16 @@ test("公开页只发布管理员指定的别名与本机历史，停用、过�
   assert.equal(published[0].uptime, 50);
   assert.equal(published[0].days.length, 30);
   assert.doesNotMatch(JSON.stringify(published), /内部目标名|internal\.example|私有错误文本|旧版公开名/);
-  assert.equal((await publicServices(now + 3600))?.[0].status, "stale");
+  const stale = (await publicServices(now + 3600))?.[0];
+  assert.equal(stale?.status, "stale");
+  assert.equal(stale?.lastLatency, null);
+  sqlite!.prepare("update targets set recovery_threshold=2 where id=?").run(target.id);
+  await db.insert(schema.incidents).values({
+    targetId: target.id, kind: "down", summary: "首次失败原因", startedAt: now - 300,
+  });
+  const recovering = (await publicServices(now))?.[0];
+  assert.equal(recovering?.status, "recovering");
+  assert.doesNotMatch(JSON.stringify(recovering), /首次失败原因|recoveryCount|recoveryThreshold|incidentId/);
   sqlite!.prepare("update targets set enabled=0 where id=?").run(target.id);
   assert.deepEqual(await publicServices(), []);
   sqlite!.prepare("update targets set enabled=1 where id=?").run(target.id);
@@ -99,8 +109,10 @@ test("公开分组有独立顺序，显式发布控制地址与每日延迟", as
     ...Array.from({ length: 20 }, (_, i) => ({ targetId: first.id, ts: now - i - 1, ok: true, latencyMs: i + 1, method: "tcp" })),
     { targetId: first.id, ts: now, ok: false, latencyMs: 9999, method: "tcp", error: "内部失败原因" },
     { targetId: first.id, ts: now + 1, ok: true, latencyMs: 8888, method: "tcp" },
+    { targetId: first.id, ts: now, revision: first.probeRevision + 1, ok: true, latencyMs: 6666, method: "tcp" },
     { targetId: first.id, ts: now, nodeId: "show-remote", ok: true, latencyMs: 7777, method: "tcp" },
     { targetId: first.id, ts: now - 86_400, ok: true, latencyMs: 50, method: "tcp" },
+    { targetId: second.id, ts: now - 120, ok: true, latencyMs: 20, method: "tcp" },
   ]);
   assert.equal((await put({ showAddresses: true, groups: [...groups].reverse() })).status, 200);
   const published = await publicServices(now);
@@ -116,10 +128,25 @@ test("公开分组有独立顺序，显式发布控制地址与每日延迟", as
   assert.deepEqual(site.latencyDays?.[29]?.hours.filter((hour) => hour !== null), [11]);
   assert.equal(site.latencyDays?.[29]?.hours[12], 11);
   assert.equal(site.latencyDays?.[28]?.hours[13], 50);
-  assert.doesNotMatch(JSON.stringify(published), /内部|private-b|8888|7777/);
+  assert.doesNotMatch(JSON.stringify(published), /内部|private-b|8888|7777|6666/);
+
+  const { publicStatusView } = await import("@/components/PublicStatusGroups");
+  const all = publicStatusView(published!);
+  assert.equal(all.headline, "1 项服务异常");
+  assert.equal(all.last, now);
+  const apps = publicStatusView(published!, "应用");
+  assert.equal(apps.headline, "本组服务运行正常");
+  assert.equal(apps.last, now - 120);
+  assert.deepEqual([...apps.groups.keys()], ["应用"]);
+  assert.deepEqual(apps.visible.map((s) => [s.alias, s.uptime]), [["乙", 100]]);
+  assert.deepEqual(apps.names, ["网站", "应用"]);
 
   assert.equal((await put({ showLatency: false, groups: [groups[0]] })).status, 200);
-  const after = (await publicServices(now))!.find(({ alias }) => alias === "甲")!;
+  const updated = (await publicServices(now))!;
+  const after = updated.find(({ alias }) => alias === "甲")!;
+  assert.deepEqual(publicStatusView(updated, null).visible, [after]);
+  assert.deepEqual(publicStatusView(updated, "网站"), publicStatusView(updated));
+  assert.equal(publicStatusView([], "网站").headline, "暂无公开服务");
   assert.equal(after.group, null);
   assert.equal(after.latencyDays, null);
   assert.equal(after.lastLatency, null);

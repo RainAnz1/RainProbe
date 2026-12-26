@@ -33,7 +33,7 @@ async function runJob(name: JobName, fn: () => unknown): Promise<void> {
     } catch (recordError) {
       console.error(`[job:${name}] 无法记录失败状态:`, recordError);
     }
-    console.error(`[job:${name}] 执行失败:`, error);
+    console.error(`[job:${name}] 执行失败:`, error instanceof AggregateError ? error.message : error);
   }
 }
 
@@ -51,15 +51,17 @@ async function main(): Promise<void> {
 
   await recordServiceHeartbeat("worker", { pid: process.pid, state: "starting" });
   console.log("[worker] 启动，先执行一轮完整探测…");
+  // 首轮 SSL 和可达性检查可能耗时数分钟，期间心跳和可用性探测照常运行。
+  cron.schedule("* * * * *", heartbeat, { noOverlap: true });
+  // 首轮与定时触发共用同一调度器，上一轮尚未结束时不会重入。
   const checkProbe = createProbeScheduler(() => runJob("probe", runProbeCycle));
+  cron.schedule("*/5 * * * * *", checkProbe);
   await checkProbe();
   await runJob("ssl", runSslCycle);
   await runJob("gfw", runGfwCycle);
   await runJob("maintenance", runMaintenance);
   await heartbeat();
 
-  // 每 5 秒读取间隔。调度器只在到期且上一轮结束后开始探测。
-  cron.schedule("*/5 * * * * *", checkProbe);
   // 首检和全量检查串行运行，防止重复开事件，也避免首检跨过 04:00 时跳过全量检查。
   let sslJob = Promise.resolve();
   function scheduleSslCheck(onlyNewOrOpen: boolean): Promise<void> {
@@ -75,12 +77,6 @@ async function main(): Promise<void> {
   cron.schedule("*/30 * * * *", () => runJob("gfw", runGfwCycle), { noOverlap: true });
   // 数据清理：每小时第 5 分钟
   cron.schedule("5 * * * *", () => runJob("maintenance", runMaintenance), { noOverlap: true });
-  // worker 存活心跳：供健康接口和容器健康检查识别调度进程卡死/退出。
-  cron.schedule(
-    "* * * * *",
-    heartbeat,
-    { noOverlap: true },
-  );
 
   console.log(
     "[worker] 调度完成：可用性按面板间隔，SSL 首检与复查每 5 分钟，SSL 全量每日 04:00，被墙辅助检查每 30 分钟，维护每小时",

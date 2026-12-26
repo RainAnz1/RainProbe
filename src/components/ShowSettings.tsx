@@ -16,7 +16,14 @@ type Row = {
   showAddress: boolean | null;
   groupId: string | null;
 };
-type TargetChange = { targetId: number; alias: string; published: boolean; showAddress: boolean; groupId: string | null };
+type TargetChange = {
+  targetId: number;
+  alias: string;
+  published: boolean;
+  showAddress: boolean;
+  expectedHost?: string;
+  groupId: string | null;
+};
 type Change = Partial<Settings> | TargetChange;
 
 function GroupEditor({ groups, busy, save }: {
@@ -80,6 +87,7 @@ function TargetSettings({ row, groups, busy, save }: {
         groupId: String(data.get("groupId") ?? "") || null,
         published: data.has("published"),
         showAddress: data.has("showAddress"),
+        expectedHost: data.has("showAddress") ? row.host : undefined,
       });
     }}>
       <div>

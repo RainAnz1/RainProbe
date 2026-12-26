@@ -7,7 +7,9 @@ import path from "node:path";
 import { test, after, before, describe } from "node:test";
 import { eq, and } from "drizzle-orm";
 
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-feishu-"));
+for (const key of Object.keys(process.env)) if (key.startsWith("ALERT_")) delete process.env[key];
 
 function startMockServer(handler: (req: { body: string; headers: Record<string, string | undefined> }, res: { writeHead: (code: number, headers?: Record<string, string>) => void; end: (body: string) => void }) => void): Promise<{ url: string; server: Server }> {
   return new Promise((resolve) => {

@@ -7,6 +7,7 @@ import { after, before, describe, test } from "node:test";
 
 // 必须在动态导入 db 模块之前设置 DATA_DIR（模块初始化时读取一次）
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-notify-bot-"));
+process.env.DATABASE_TYPE = "sqlite";
 
 type AlertsModule = typeof import("@/lib/alerts");
 type NotifyBotModule = typeof import("@/lib/notify-bot");
@@ -128,6 +129,7 @@ describe("对外通知机器人对接", () => {
   test("载荷字段完整，id 即去重键，并带目标上下文", async () => {
     clearAlertEnv();
     const targetId = await insertTarget("载荷目标");
+    await db.insert(schema.incidents).values({ id: 77, targetId, kind: "down", summary: "探测失败", startedAt: 1 });
     const target = (await db.select().from(schema.targets)).find((t) => t.id === targetId)!;
     const dedupKey = `down:open:${targetId}`;
 
@@ -387,6 +389,7 @@ describe("对外通知机器人对接", () => {
   test("目标告警载荷保留 node / hostAlertId 键，值为 null", async () => {
     clearAlertEnv();
     const targetId = await insertTarget("契约键名目标");
+    await db.insert(schema.incidents).values({ id: 4242, targetId, kind: "down", summary: "探测失败", startedAt: 1 });
     const target = (await db.select().from(schema.targets)).find((t) => t.id === targetId)!;
     const beforeCursor = (await listNotifications(0, 500)).nextCursor;
 

@@ -111,6 +111,20 @@ test("双 Schema 导出字段一致", async () => {
   }
 });
 
+test("检查版本列在 SQLite 和 PostgreSQL 中均为非空且默认值为 0", async () => {
+  const sqlite = await import("@/lib/db/schema.sqlite");
+  const pg = await import("@/lib/db/schema.pg");
+  for (const schema of [sqlite, pg]) {
+    for (const column of [
+      schema.targets.settingsRevision, schema.targets.probeRevision, schema.targets.sslRevision, schema.targets.gfwRevision,
+      schema.probeResults.revision, schema.sslChecks.revision, schema.gfwChecks.revision,
+    ]) {
+      assert.equal(column.notNull, true);
+      assert.equal(column.default, 0);
+    }
+  }
+});
+
 test("PG 迁移版本号与 SQLite 一致", async () => {
   const { CURRENT_SCHEMA_VERSION } = await import("@/lib/db/migrate");
   const { PG_CURRENT_SCHEMA_VERSION } = await import("@/lib/db/migrate-pg");
@@ -119,4 +133,10 @@ test("PG 迁移版本号与 SQLite 一致", async () => {
     CURRENT_SCHEMA_VERSION,
     `PG 版本 ${PG_CURRENT_SCHEMA_VERSION} 与 SQLite 版本 ${CURRENT_SCHEMA_VERSION} 不一致`,
   );
+});
+
+test("PG 维护窗口支持超过 2038 年的截止时间并返回数值", async () => {
+  const { targets } = await import("@/lib/db/schema.pg");
+  assert.equal(targets.maintenanceUntil.getSQLType(), "bigint");
+  assert.equal(targets.maintenanceUntil.mapFromDriverValue("4102444800"), 4_102_444_800);
 });

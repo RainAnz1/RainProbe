@@ -1,10 +1,8 @@
 /**
  * PostgreSQL 迁移系统。
  *
- * 与 SQLite 的 migrate.ts 平行，但使用 postgres.js 异步执行。
- * PG 后端是全新部署，没有历史数据需要增量补列，因此当前只需
- * 一个 baseline 迁移（版本 15，与 SQLite CURRENT_SCHEMA_VERSION 一致）
- * 创建完整 schema。后续新增迁移双模式编写即可。
+ * 使用 postgres.js 异步执行。版本 15 为 PostgreSQL 基线，
+ * 后续增量迁移与 SQLite 的 migrate.ts 保持版本一致。
  *
  * 用法：在 db/index.ts 初始化 PG 时调用 `await runPgMigrations(pgClient)`。
  */
@@ -19,17 +17,10 @@ interface PgMigration {
 }
 
 // ---------------------------------------------------------------------------
-// DDL — 当前完整 schema（与 schema.pg.ts Drizzle 定义对齐）
+// DDL — 版本 15 基线
 // ---------------------------------------------------------------------------
 
 const BASELINE_DDL = `
-  -- schema_migrations 自身
-  CREATE TABLE IF NOT EXISTS schema_migrations (
-    version INTEGER PRIMARY KEY,
-    name TEXT NOT NULL,
-    applied_at INTEGER NOT NULL
-  );
-
   -- 可复用的目标标签
   CREATE TABLE IF NOT EXISTS tags (
     id SERIAL PRIMARY KEY,
@@ -369,6 +360,22 @@ const MIGRATIONS: PgMigration[] = [
           ADD COLUMN IF NOT EXISTS group_id TEXT;`);
     },
   },
+  {
+    version: 19,
+    name: "target_check_revisions",
+    up: async (sql) => {
+      // 维护截止时间允许设置到 2100 年，Unix 秒可能超出 PostgreSQL INTEGER 的范围。
+      await sql.unsafe(`ALTER TABLE targets
+          ALTER COLUMN maintenance_until TYPE BIGINT,
+          ADD COLUMN IF NOT EXISTS settings_revision INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS probe_revision INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS ssl_revision INTEGER NOT NULL DEFAULT 0,
+          ADD COLUMN IF NOT EXISTS gfw_revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE probe_results ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE ssl_checks ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
+        ALTER TABLE gfw_checks ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;`);
+    },
+  },
 ];
 
 export const PG_CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
@@ -387,18 +394,16 @@ export const PG_CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;
 export async function runPgMigrations(sql: PgClient): Promise<void> {
   const LOCK_ID = 0x5353_4C00;
 
-  // 确保 schema_migrations 表存在（事务外，幂等）
-  await sql.unsafe(`
-    CREATE TABLE IF NOT EXISTS schema_migrations (
-      version INTEGER PRIMARY KEY,
-      name TEXT NOT NULL,
-      applied_at INTEGER NOT NULL
-    );
-  `);
-
-  // 事务内执行迁移，pg_advisory_xact_lock 随事务自动释放
+  // 首次创建版本表也要串行，避免多个实例同时在空库中建表。
   await sql.begin(async (tx: PgClient) => {
     await tx.unsafe(`SELECT pg_advisory_xact_lock(${LOCK_ID})`);
+    await tx.unsafe(`
+      CREATE TABLE IF NOT EXISTS schema_migrations (
+        version INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        applied_at INTEGER NOT NULL
+      );
+    `);
 
     const records = await tx.unsafe(
       "SELECT version FROM schema_migrations ORDER BY version",

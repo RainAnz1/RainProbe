@@ -538,6 +538,22 @@ const MIGRATIONS: Migration[] = [
       ]);
     },
   },
+  {
+    version: 19,
+    name: "target_check_revisions",
+    up(sqlite) {
+      // 存量目标和样本同属版本 0，无需回填历史表。
+      addMissingColumns(sqlite, "targets", [
+        ["settings_revision", "INTEGER NOT NULL DEFAULT 0"],
+        ["probe_revision", "INTEGER NOT NULL DEFAULT 0"],
+        ["ssl_revision", "INTEGER NOT NULL DEFAULT 0"],
+        ["gfw_revision", "INTEGER NOT NULL DEFAULT 0"],
+      ]);
+      for (const table of ["probe_results", "ssl_checks", "gfw_checks"]) {
+        addMissingColumns(sqlite, table, [["revision", "INTEGER NOT NULL DEFAULT 0"]]);
+      }
+    },
+  },
 ];
 
 export const CURRENT_SCHEMA_VERSION = MIGRATIONS.at(-1)?.version ?? 0;

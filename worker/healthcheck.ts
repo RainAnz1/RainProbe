@@ -14,6 +14,8 @@ import { assertDatabaseHealthy, getWorkerHealth } from "@/lib/health";
       );
       process.exit(1);
     }
+    // 一次性检查已完成，无需等待 PostgreSQL 连接池的空闲超时。
+    process.exit(0);
   } catch (err) {
     console.error("[healthcheck] database unavailable:", err);
     process.exit(1);

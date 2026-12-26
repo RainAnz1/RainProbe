@@ -1,6 +1,6 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { adminTokenConfigured, authEnabled, isAuthorizedMutation } from "@/lib/auth";
-import { db, dbReady, schema } from "@/lib/db";
+import { db, dbReady, schema, sqlite } from "@/lib/db";
 import { isShowGroupId, parseShowGroups, readShowSettings } from "@/lib/show-settings";
 
 function invalid(error: string) {
@@ -27,6 +27,7 @@ export async function PUT(req: Request) {
       || typeof input.alias !== "string" || input.alias.length > 64
       || ("published" in input && typeof input.published !== "boolean")
       || ("showAddress" in input && typeof input.showAddress !== "boolean")
+      || ("expectedHost" in input && typeof input.expectedHost !== "string")
       || ("groupId" in input && input.groupId !== null && !isShowGroupId(input.groupId))
     ) return invalid("目标或公开设置无效");
 
@@ -38,7 +39,7 @@ export async function PUT(req: Request) {
       await db.delete(schema.showTargets).where(eq(schema.showTargets.targetId, targetId));
       return Response.json({ ok: true });
     }
-    const [target] = await db.select({ id: schema.targets.id }).from(schema.targets).where(eq(schema.targets.id, targetId));
+    const [target] = await db.select({ host: schema.targets.host }).from(schema.targets).where(eq(schema.targets.id, targetId));
     if (!target) return Response.json({ error: "目标不存在" }, { status: 404 });
     if (input.groupId != null && !(await readShowSettings()).groups.some((group) => group.id === input.groupId)) {
       return invalid("公开分组不存在，请刷新后重试");
@@ -49,9 +50,19 @@ export async function PUT(req: Request) {
       ...("groupId" in input ? { groupId: input.groupId as string | null } : {}),
       ...("showAddress" in input ? { showAddress: input.showAddress as boolean } : {}),
     };
-    await db.insert(schema.showTargets)
-      .values({ targetId, ...change })
-      .onConflictDoUpdate({ target: schema.showTargets.targetId, set: change });
+    // 勾选公开地址时，管理员看到的主机和保存时的主机必须相同。
+    const insert = db.insert(schema.showTargets);
+    const write = input.showAddress === true
+      ? insert.select(sql`
+          SELECT id, ${alias}, ${published ? sql`true` : sql`false`}, true, ${input.groupId ?? null}
+          FROM targets WHERE id = ${targetId} AND host = ${input.expectedHost ?? target.host}
+          ${sqlite ? sql`` : sql`FOR SHARE`}`)
+      : insert.values({ targetId, ...change });
+    const [saved] = await write.onConflictDoUpdate({ target: schema.showTargets.targetId, set: change })
+      .returning({ id: schema.showTargets.targetId });
+    if (!saved) {
+      return Response.json({ error: "目标地址已变更，请刷新并核对地址后再公开" }, { status: 409 });
+    }
   } else {
     const change: Partial<typeof schema.showSettings.$inferInsert> = {};
     for (const key of ["enabled", "showAddresses", "showLatency"] as const) {

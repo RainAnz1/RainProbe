@@ -4,10 +4,33 @@ import { useEffect, useState, type FormEvent } from "react";
 import Link from "next/link";
 import { formatDateTime } from "@/lib/format";
 import { Badge, Card } from "@/components/ui";
+import { scheduleVisibleRefresh } from "@/components/AutoRefresh";
 import type { feishuSettingsStatus } from "@/lib/feishu-settings";
 
 const SETTINGS_URL = "/api/admin/alerts/feishu";
 type SettingsStatus = ReturnType<typeof feishuSettingsStatus>;
+type Feedback = { message: string; error?: boolean };
+
+export function feishuChangePrompt(action: "save" | "clear", secret: string) {
+  if (action === "clear") {
+    return "确定清除面板中的飞书配置？如已配置环境变量，告警将立即改用其中的机器人，可能发往其他群。没有可用的环境配置时将停止发送飞书告警。";
+  }
+  // 其他管理员可能已经开启签名。不能用页面打开时的状态推断这次留空是否安全。
+  if (!secret.trim()) {
+    return "将以无签名方式保存，不会沿用已有密钥。若机器人要求签名，告警会被拒绝。确定保存？";
+  }
+  return null;
+}
+
+export function feishuClearFeedback({ source, ready }: Pick<SettingsStatus, "source" | "ready">): Feedback {
+  if (source === "environment") {
+    return ready
+      ? { message: "已清除面板设置。现已使用环境变量中的机器人，请发送测试通知并核对接收群。" }
+      : { message: "已清除面板设置。环境变量中的地址无效，目前无法发送飞书告警。", error: true };
+  }
+  if (source === "panel") return { message: "仍检测到面板设置，请刷新并核对当前配置。", error: true };
+  return { message: "已清除面板设置。当前未配置机器人，已停止发送飞书告警。" };
+}
 
 type Delivery = {
   id: number;
@@ -18,7 +41,28 @@ type Delivery = {
   dedupKey: string;
   attempt: number;
   nextRetryAt: number | null;
+  incidentId: number | null;
+  targetId: number | null;
+  action: string | null;
 };
+
+function deliverySummary(row: Delivery, newer: Delivery[]): string {
+  if (row.action === "test") return row.ok ? "测试通知 · 单次发送" : "测试通知不自动重试，可手动重新发送";
+  if (row.action === "resolved") return row.ok ? "恢复通知 · 单次发送" : "恢复通知仅发送一次，不自动重试";
+
+  const attempt = `第 ${row.attempt} 次发送`;
+  if (row.ok || (row.action !== "open" && row.action !== "escalate")) return attempt;
+
+  const retry = newer.find((item) =>
+    item.dedupKey === row.dedupKey && item.incidentId === row.incidentId && item.attempt > row.attempt,
+  );
+  if (retry) return `${attempt} · ${retry.ok ? "后续重试已获飞书确认" : "后续重试仍失败"}`;
+  if (row.incidentId != null && newer.some((item) => item.incidentId === row.incidentId && item.action === "resolved")) {
+    return `${attempt} · 事件已恢复`;
+  }
+  if (row.targetId == null || !row.nextRetryAt) return attempt;
+  return `${attempt} · 若仍符合告警条件，最早可重试时间为 ${formatDateTime(row.nextRetryAt)}`;
+}
 
 export function FeishuSettingsForm() {
   const [status, setStatus] = useState<SettingsStatus | null>(null);
@@ -26,7 +70,7 @@ export function FeishuSettingsForm() {
   const [url, setUrl] = useState("");
   const [secret, setSecret] = useState("");
   const [pending, setPending] = useState<"save" | "clear" | "test" | null>(null);
-  const [feedback, setFeedback] = useState<{ message: string; error?: boolean } | null>(null);
+  const [feedback, setFeedback] = useState<Feedback | null>(null);
 
   const [editing, setEditing] = useState(false);
   const [revision, setRevision] = useState(0);
@@ -35,7 +79,10 @@ export function FeishuSettingsForm() {
 
   useEffect(() => {
     const controller = new AbortController();
+    let loading = false;
     async function load() {
+      if (loading) return;
+      loading = true;
       try {
         const response = await fetch("/api/admin/alerts?channel=feishu", {
           signal: controller.signal,
@@ -53,13 +100,15 @@ export function FeishuSettingsForm() {
         }
       } catch {
         if (!controller.signal.aborted) setHistoryError(true);
+      } finally {
+        loading = false;
       }
     }
     void load();
-    const timer = setInterval(load, 60_000);
+    const stop = scheduleVisibleRefresh(load, 60_000);
     return () => {
       controller.abort();
-      clearInterval(timer);
+      stop();
     };
   }, [revision]);
   useEffect(() => {
@@ -84,6 +133,9 @@ export function FeishuSettingsForm() {
   }, []);
 
   async function changeSettings(action: "save" | "clear") {
+    if (!status || pending) return;
+    const prompt = feishuChangePrompt(action, secret);
+    if (prompt && !window.confirm(prompt)) return;
     setPending(action);
     setFeedback(null);
     try {
@@ -110,9 +162,9 @@ export function FeishuSettingsForm() {
       setEditing(false);
       setUrl("");
       setSecret("");
-      setFeedback({ message: action === "save" ? "飞书设置已保存，可以发送测试通知。" : "已清除面板设置。" });
+      setFeedback(action === "clear" ? feishuClearFeedback(data) : { message: "飞书设置已保存，可以发送测试通知。" });
     } catch {
-      setFeedback({ message: "请求失败，请重试。", error: true });
+      setFeedback({ message: "无法确认设置是否已变更，请刷新并核对当前配置。", error: true });
     } finally {
       setPending(null);
     }
@@ -212,9 +264,7 @@ export function FeishuSettingsForm() {
               <p className="text-sm text-zinc-400">
                 从飞书群的自定义机器人设置复制 Webhook 地址。发送测试时使用已保存的设置。
               </p>
-              {status.ready ? (
-                <p className="text-xs text-zinc-400">签名校验{status.signed ? "已启用" : "未启用"}</p>
-              ) : null}
+              {status.ready && !status.signed && <p className="text-xs text-zinc-400">当前未启用签名</p>}
               {!status.ready && status.configured ? (
                 <p className="text-sm text-amber-300">{status.detail}</p>
               ) : null}
@@ -248,6 +298,9 @@ export function FeishuSettingsForm() {
                   onChange={(event) => setSecret(event.target.value)}
                   placeholder="机器人启用了签名校验时填写"
                 />
+                {status.signed && (
+                  <p className="mt-1 text-xs text-amber-300">当前已启用签名。要保留签名，请重新填写密钥，留空保存将关闭签名。</p>
+                )}
               </div>
               <div className="flex flex-wrap gap-2">
                 <button type="submit" className="btn btn-primary" disabled={pending !== null || !url.trim()}>
@@ -280,19 +333,23 @@ export function FeishuSettingsForm() {
               <p className="mt-2 text-sm text-zinc-400">{history ? "暂无发送记录" : "正在读取记录…"}</p>
             )}
             <ul className="divide-y divide-zinc-800">
-              {history?.slice(0, 20).map((row) => (
+              {history?.slice(0, 20).map((row, index, rows) => (
                 <li key={row.id} className="space-y-1 py-3 text-sm">
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={row.ok ? "emerald" : "red"}>{row.ok ? "飞书已接收" : "发送失败"}</Badge>
                     {row.title ?? "历史通知"}
+                    {row.incidentId != null && (row.targetId != null ? (
+                      <Link href={`/targets/${row.targetId}`} className="text-xs text-sky-400 hover:underline">
+                        事件 #{row.incidentId} · 查看目标诊断 ↗
+                      </Link>
+                    ) : (
+                      <span className="text-xs text-zinc-400">事件 #{row.incidentId}</span>
+                    ))}
                   </div>
                   <p className="text-xs text-zinc-400">
-                    {formatDateTime(row.ts)}（北京时间） · 第 {row.attempt} 次发送
+                    {formatDateTime(row.ts)}（北京时间） · {deliverySummary(row, rows.slice(0, index))}
                   </p>
                   {row.error && <p className="break-words text-red-300">{row.error}</p>}
-                  {!row.ok && row.nextRetryAt && !row.dedupKey.startsWith("test:") && (
-                    <p className="text-xs text-zinc-400">最早可重试 {formatDateTime(row.nextRetryAt)}</p>
-                  )}
                 </li>
               ))}
             </ul>

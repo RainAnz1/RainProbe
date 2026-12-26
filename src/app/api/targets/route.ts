@@ -1,9 +1,8 @@
 import { authEnabled, getAuthState } from "@/lib/admin-session";
-import { db, schema } from "@/lib/db";
+import { createTarget, MissingTargetTag, TargetCommitUnknown } from "@/lib/create-target";
 import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetsWithStatus, summarize } from "@/lib/queries";
 import { validateTargetInput } from "@/lib/validate";
-import { syncTargetTags } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
@@ -22,11 +21,16 @@ export async function POST(req: Request) {
   if (!parsed.ok) {
     return Response.json({ error: parsed.error }, { status: 400 });
   }
-  const { tagIds, tagId: _tagId, ...rest } = parsed.value;
-  const [row] = await db
-    .insert(schema.targets)
-    .values({ ...rest, createdAt: Math.floor(Date.now() / 1000) })
-    .returning({ id: schema.targets.id });
-  await syncTargetTags(row.id, tagIds);
-  return Response.json({ id: row.id }, { status: 201 });
+  try {
+    const id = await createTarget(parsed.value);
+    return Response.json({ id }, { status: 201 });
+  } catch (error) {
+    if (error instanceof TargetCommitUnknown) {
+      return Response.json({ error: "无法确认是否已创建，请先核对目标列表，避免重复添加" }, { status: 503 });
+    }
+    if (error instanceof MissingTargetTag) {
+      return Response.json({ error: "所选标签已不存在，请刷新后重试" }, { status: 409 });
+    }
+    throw error;
+  }
 }

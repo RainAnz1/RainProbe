@@ -1,5 +1,6 @@
 import { isIP } from "node:net";
 import { formatEscalationSteps, parseEscalationSteps } from "@/lib/alert-rules";
+import { isAmbiguousIpv4, validHostHeader } from "@/lib/target-address";
 
 export interface TargetInput {
   name: string;
@@ -48,7 +49,32 @@ export function normalizeHost(host: string): string {
 export function isValidHost(host: string): boolean {
   const normalized = normalizeHost(host);
   if (isIP(normalized) !== 0) return true;
-  return normalized.length <= 253 && DOMAIN_RE.test(normalized);
+  return normalized.length <= 253 && DOMAIN_RE.test(normalized) && !isAmbiguousIpv4(normalized);
+}
+
+/** 接受 JSON 整数或十进制整数字符串，避免 true 或 [1] 被强制转换成目标/标签 1。 */
+export function parsePositiveId(value: unknown): number | null {
+  const id = typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value;
+  return typeof id === "number" && Number.isSafeInteger(id) && id > 0 ? id : null;
+}
+
+export function parseIds(value: unknown, limit: number): number[] | null {
+  if (!Array.isArray(value) || value.length > limit) return null;
+  const ids = new Set<number>();
+  for (const raw of value) {
+    const id = parsePositiveId(raw);
+    if (id === null) return null;
+    ids.add(id);
+  }
+  return [...ids];
+}
+
+/** 旧客户端可省略版本。已指定但无效或重复的版本不能退回无条件操作。 */
+export function expectedSettingsRevision(req: Request): number | null | undefined {
+  const values = new URL(req.url).searchParams.getAll("settingsRevision");
+  if (!values.length) return undefined;
+  if (values.length !== 1) return null;
+  return values[0] === "0" ? 0 : parsePositiveId(values[0]);
 }
 
 export function validateTargetInput(
@@ -69,8 +95,8 @@ export function validateTargetInput(
     return { ok: false, error: "host 必须是合法的域名或 IP" };
   }
 
-  const port = Number(b.port ?? 443);
-  if (!Number.isInteger(port) || port < 1 || port > 65535) {
+  const port = parsePositiveId(b.port === undefined ? 443 : b.port);
+  if (port === null || port > 65535) {
     return { ok: false, error: "端口必须是 1-65535 的整数" };
   }
 
@@ -99,6 +125,11 @@ export function validateTargetInput(
   const httpHostHeader = typeof b.httpHostHeader === "string" ? b.httpHostHeader.trim() : "";
   if (httpHostHeader.length > 255 || /[\r\n]/.test(httpHostHeader)) {
     return { ok: false, error: "Host 请求头不超过 255 个字符且不能包含换行" };
+  }
+  const sslMonitor = b.sslMonitor === undefined ? port === 443 || port === 8443
+    : b.sslMonitor === true || b.sslMonitor === "true";
+  if ((checkMethodRaw === "http" || sslMonitor) && !validHostHeader(httpHostHeader)) {
+    return { ok: false, error: "HTTP Host 或证书校验域名请填写主机名，可带端口，不能包含协议、路径或账号。" };
   }
 
   const expectedStatusMin = Number(b.expectedStatusMin ?? 200);
@@ -178,16 +209,19 @@ export function validateTargetInput(
   }
 
   const tagIdRaw = b.tagId;
-  const tagId = tagIdRaw === undefined || tagIdRaw === null || tagIdRaw === "" ? null : Number(tagIdRaw);
-  if (tagId !== null && (!Number.isInteger(tagId) || tagId < 1)) {
+  const tagId = parsePositiveId(tagIdRaw);
+  if (tagIdRaw !== undefined && tagIdRaw !== null && tagIdRaw !== "" && tagId === null) {
     return { ok: false, error: "标签 ID 无效" };
   }
 
   let tagIds: number[] = [];
+  if (b.tagIds !== undefined && !Array.isArray(b.tagIds)) {
+    return { ok: false, error: "tagIds 必须是标签 ID 数组" };
+  }
   if (Array.isArray(b.tagIds)) {
     for (const raw of b.tagIds) {
-      const id = Number(raw);
-      if (!Number.isInteger(id) || id < 1) {
+      const id = parsePositiveId(raw);
+      if (id === null) {
         return { ok: false, error: "tagIds 中存在无效的标签 ID" };
       }
       tagIds.push(id);
@@ -234,9 +268,7 @@ export function validateTargetInput(
       alertEscalationSteps,
 
       enabled: b.enabled === undefined ? true : b.enabled === true || b.enabled === "true",
-      // 未显式指定时，仅对常见 TLS 端口默认开启证书监控，避免对 SSH/数据库等端口产生无效检查
-      sslMonitor:
-        b.sslMonitor === undefined ? port === 443 || port === 8443 : b.sslMonitor === true || b.sslMonitor === "true",
+      sslMonitor,
     },
   };
 }
