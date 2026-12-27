@@ -61,6 +61,28 @@ function transaction({
   return { tx, restarts };
 }
 
+test("直接导入只读 v19 副本时补齐主标签，新增行数包含修复项且源库不变", async (t) => {
+  const source = new Database(":memory:");
+  t.after(() => { source.close(); });
+  runMigrations(source);
+  source.exec(`
+    DELETE FROM schema_migrations WHERE version >= 20;
+    INSERT INTO tags (id, name, created_at) VALUES (1, 'Alpha', 1), (2, 'Zulu', 1);
+    INSERT INTO targets (id, name, host, created_at, tag_id) VALUES
+      (1, '缺主关联', 'a.example.test', 1, 2), (2, '已有主关联', 'b.example.test', 1, 1);
+    INSERT INTO target_tags (target_id, tag_id) VALUES (1, 1), (2, 1);
+    INSERT INTO ssl_checks (target_id, ts, valid, not_after) VALUES (1, 1, 1, 4102444800);
+    PRAGMA query_only = ON;
+  `);
+  const rows = [...batches(source, "target_tags")].flat();
+  assert.deepEqual(rows.map((row) => [row.target_id, row.tag_id]).sort(), [[1, 1], [1, 2], [2, 1]]);
+  assert.equal([...batches(source, "ssl_checks")][0][0].not_after, 4_102_444_800);
+  const { tx } = transaction();
+  const report = await copyData(source, tx, sourceTables(source));
+  assert.equal(report.find(({ table }) => table === "target_tags")?.added, 3);
+  assert.equal(source.prepare("SELECT count(*) FROM target_tags").pluck().get(), 2);
+});
+
 test("合并按增量核对并保留实例状态，冲突或少写时抛错使调用方回滚", async (t) => {
   const source = new Database(":memory:");
   t.after(() => { source.close(); });

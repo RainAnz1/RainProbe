@@ -1,6 +1,6 @@
 import type Database from "better-sqlite3";
 import type postgres from "postgres";
-import { CURRENT_SCHEMA_VERSION } from "../src/lib/db/migrate";
+import { CURRENT_SCHEMA_VERSION, MISSING_PRIMARY_TAGS_SQL } from "../src/lib/db/migrate";
 
 // 父表先写，迁移期间保留 PostgreSQL 外键及唯一约束。
 const TABLES = [
@@ -52,8 +52,12 @@ type Row = Record<string, string | number | boolean | null>;
 
 export function* batches(source: Database.Database, table: Table) {
   const columns = BOOLEAN_COLUMNS[table] ?? [];
+  // 只读源库可能还没执行 v20。仅从源库自己的有效主标签补关联，参与同一批次和行数核对。
+  const query = table === "target_tags"
+    ? `SELECT target_id, tag_id FROM target_tags UNION ALL ${MISSING_PRIMARY_TAGS_SQL}`
+    : `SELECT * FROM ${table}`;
   let batch: Row[] = [];
-  for (const row of source.prepare<[], Row>(`SELECT * FROM ${table}`).iterate()) {
+  for (const row of source.prepare<[], Row>(query).iterate()) {
     for (const col of columns) {
       if (row[col] != null) row[col] = row[col] === 1 || row[col] === true;
     }

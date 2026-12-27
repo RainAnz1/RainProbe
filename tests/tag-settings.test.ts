@@ -111,11 +111,24 @@ test("标签改名或新增关联后，旧页面不能覆盖名称或删除，�
   assert.deepEqual(await deleted.json(), { ok: true, detachedTargets: 4 });
 });
 
+test("旧库标签原名按原值核对，含换行的名称仍可更正或删除", async () => {
+  const { sqlite } = await fixture();
+  const legacy = "旧\n名称";
+  const setName = sqlite.prepare("UPDATE tags SET name = ? WHERE id = 5");
+  setName.run(legacy);
+  const expected = { expectedName: legacy, expectedTargetCount: 0 };
+  assert.equal((await change(5, null, true, { ...expected, expectedName: legacy + " " })).status, 409);
+  assert.equal((await change(5, "新\n名称", true, expected)).status, 400);
+  assert.equal((await change(5, "新名称", true, expected)).status, 200);
+  setName.run(legacy);
+  assert.equal((await change(5, null, true, expected)).status, 200);
+});
+
 test("不完整或损坏的标签校验参数不能退回无条件操作，空标签允许传入关联数 0", async () => {
   const { settings, links } = await fixture();
   const before = [settings(), links()];
   for (const expected of [
-    "{", "null", { expectedName: "Unused" }, { expectedTargetCount: 0 },
+    "{", "null", { expectedName: "Unused" }, { expectedTargetCount: 0 }, { expectedName: false, expectedTargetCount: 0 },
     ...[-1, 0.5, "0", false, null, 2 ** 53].map((expectedTargetCount) => ({ expectedName: "Unused", expectedTargetCount })),
   ]) {
     assert.equal((await change(5, null, true, expected)).status, 400);

@@ -34,7 +34,8 @@ async function updateTag(req: Request, { params }: Ctx, action: "rename" | "dele
   const { expectedName, expectedTargetCount } = body;
   let expected: { name: string; targetCount: number } | undefined;
   if (expectedName !== undefined || expectedTargetCount !== undefined) {
-    if (typeof expectedName !== "string" || !validateTagName(expectedName).ok ||
+    // 旧版导入的名称可能不符合现在的规则，仍应允许按原值核对后删除或更正。
+    if (typeof expectedName !== "string" ||
         typeof expectedTargetCount !== "number" || !Number.isSafeInteger(expectedTargetCount) || expectedTargetCount < 0) {
       return Response.json({ error: "请同时提供有效的原标签名称和关联目标数" }, { status: 400 });
     }

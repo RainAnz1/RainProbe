@@ -6,6 +6,7 @@
  *
  * 用法：在 db/index.ts 初始化 PG 时调用 `await runPgMigrations(pgClient)`。
  */
+import { MISSING_PRIMARY_TAGS_SQL } from "./migrate";
 
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 type PgClient = any;
@@ -374,6 +375,18 @@ const MIGRATIONS: PgMigration[] = [
         ALTER TABLE probe_results ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE ssl_checks ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;
         ALTER TABLE gfw_checks ADD COLUMN IF NOT EXISTS revision INTEGER NOT NULL DEFAULT 0;`);
+    },
+  },
+  {
+    version: 20,
+    name: "primary_tag_links_and_ssl_dates",
+    up: async (sql) => {
+      // 长期证书的有效期可能超出 32 位 Unix 秒的范围。
+      await sql.unsafe(`ALTER TABLE ssl_checks
+          ALTER COLUMN not_before TYPE BIGINT,
+          ALTER COLUMN not_after TYPE BIGINT;`);
+      await sql.unsafe(`INSERT INTO target_tags (target_id, tag_id)
+        ${MISSING_PRIMARY_TAGS_SQL} ON CONFLICT DO NOTHING`);
     },
   },
 ];

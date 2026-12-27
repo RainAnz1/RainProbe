@@ -19,7 +19,7 @@ test("PostgreSQL 丢失提交确认时停止导入，不能把可能已创建的
   const tagQueries: string[] = [];
   function unsafe(query: string) {
     if (query.includes("SELECT version FROM schema_migrations")) {
-      return [15, 16, 17, 18, 19].map((version) => ({ version }));
+      return [15, 16, 17, 18, 19, 20].map((version) => ({ version }));
     }
     if (query.includes('from "tags"')) {
       tagQueries.push(query);
