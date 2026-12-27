@@ -3,7 +3,7 @@
 import { useId, useMemo, useState } from "react";
 import { formatDateTime, formatLatency, formatUptime } from "@/lib/format";
 import type { ProbeQuality } from "@/lib/probe-quality";
-import { PROBE_ERROR_LABELS } from "@/lib/probes/probe-error";
+import { httpStatusFamily, httpStatusLabel, PROBE_ERROR_LABELS } from "@/lib/probes/probe-error";
 
 type Period = ProbeQuality["periods"][number];
 
@@ -88,6 +88,53 @@ function QualityTimeline({ periods, periodSeconds, maxLatencyAt }: ProbeQuality)
   );
 }
 
+function FailureBreakdown({ failures, httpFailures = [] }: Pick<ProbeQuality, "failures" | "httpFailures">) {
+  if (!failures.length) return null;
+  const families = new Map<string, number>();
+  let withoutCode = failures.find(({ kind }) => kind === "http_status")?.count ?? 0;
+  for (const { status, count } of httpFailures) {
+    const family = httpStatusFamily(status);
+    families.set(family, (families.get(family) ?? 0) + count);
+    withoutCode -= count;
+  }
+
+  return (
+    <details className="border-t border-zinc-800 pt-3 text-sm">
+      <summary className="cursor-pointer text-zinc-300">
+        主要失败原因 · {PROBE_ERROR_LABELS[failures[0].kind]} {failures[0].count} 次
+        {families.size > 0 && (
+          <span className="mt-1 flex flex-wrap gap-x-4 text-xs tabular-nums text-red-300">
+            {[...families].sort(([a], [b]) => a.localeCompare(b)).map(([family, count]) => (
+              <span key={family}>HTTP {family} · {count} 次</span>
+            ))}
+          </span>
+        )}
+      </summary>
+      <ul className="mt-3 space-y-2 text-xs tabular-nums">
+        {failures.map(({ kind, count, lastAt }) => (
+          <li key={kind}>
+            <div className="flex flex-wrap justify-between gap-x-4">
+              <span>{PROBE_ERROR_LABELS[kind]} · {count} 次</span>
+              <span className="text-zinc-400">最近一次 {formatDateTime(lastAt, { seconds: true })}（北京时间）</span>
+            </div>
+            {kind === "http_status" && httpFailures.length > 0 && (
+              <ul className="mt-2 space-y-1.5 border-l border-zinc-700 pl-3">
+                {httpFailures.map((item) => (
+                  <li key={item.status} className="flex flex-wrap justify-between gap-x-4">
+                    <span>{httpStatusLabel(item.status)} · {item.count} 次</span>
+                    <span className="text-zinc-400">最近一次 {formatDateTime(item.lastAt, { seconds: true })}（北京时间）</span>
+                  </li>
+                ))}
+                {withoutCode > 0 && <li>无具体状态码 · {withoutCode} 次</li>}
+              </ul>
+            )}
+          </li>
+        ))}
+      </ul>
+    </details>
+  );
+}
+
 export function ProbeQualitySummary({ quality, uptime }: { quality: ProbeQuality; uptime: number | null }) {
   const { total, direct, retried, failed, failures, latencySamples } = quality;
   const metrics = [
@@ -113,26 +160,15 @@ export function ProbeQualitySummary({ quality, uptime }: { quality: ProbeQuality
         <span className={failed ? "text-red-400" : "text-zinc-400"}>失败 {failed} 次</span>
       </div>
       <QualityTimeline {...quality} />
-      {failures.length > 0 && (
-        <details className="border-t border-zinc-800 pt-3 text-sm">
-          <summary className="cursor-pointer text-zinc-300">
-            主要失败原因 · {PROBE_ERROR_LABELS[failures[0].kind]} {failures[0].count} 次
-          </summary>
-          <ul className="mt-2 space-y-1 text-xs">
-            {failures.map(({ kind, count, lastAt }) => (
-              <li key={kind} className="flex flex-wrap justify-between gap-x-4">
-                <span>{PROBE_ERROR_LABELS[kind]} · {count} 次</span>
-                <span className="text-zinc-400">最近一次 {formatDateTime(lastAt, { seconds: true })}（北京时间）</span>
-              </li>
-            ))}
-          </ul>
-        </details>
-      )}
+      <FailureBreakdown failures={failures} httpFailures={quality.httpFailures} />
       <details className="text-xs leading-relaxed text-zinc-400">
         <summary className="cursor-pointer">统计口径 · {latencySamples} 个有效延迟样本</summary>
         <p className="mt-2">按部署机实际记录的探测轮次计算，含写入历史的手动探测。重试后成功计入可用率，首试成功率只计无需重试的成功。无样本时段不参与计算。调整超时和重试次数会保留此前样本。</p>
         <p>延迟取成功轮次中有耗时记录的最后一次尝试，不含此前的重试等待。P95 表示至少 95% 的样本不超过此值，少于 20 个样本时等于最慢值。</p>
         <p>TCP 记录建连时间，HTTP 记录收到响应头所需时间（含重定向），ICMP 记录往返时间。</p>
+        {failures.some(({ kind }) => kind === "http_status") && (
+          <p>HTTP 分类只统计最终失败的轮次，按最后一次尝试的实际响应码分组。超出预期范围的 2xx、3xx 也会计入。重定向超限等无具体码的异常只计入总数。</p>
+        )}
       </details>
     </div>
   );

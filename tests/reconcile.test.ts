@@ -165,6 +165,53 @@ test("ICMP 异常和恢复均不把独立证书端口作为探测对象", async 
   }
 });
 
+test("HTTP 首告区分 4xx 和 5xx，升级用最新异常，恢复标题标明首次异常", async (t) => {
+  let now = 1_800_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  process.env.ALERT_FEISHU_WEBHOOK_URL = "https://feishu.example.invalid/notify";
+  t.after(() => { delete process.env.ALERT_FEISHU_WEBHOOK_URL; });
+  const messages: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    messages.push(String(init?.body));
+    return Response.json({ code: 0 });
+  });
+  for (const [first, next] of [[404, 502], [502, 404]]) {
+    messages.length = 0;
+    const id = insertTarget(true, "站点");
+    await db.update(schema.targets).set({
+      checkMethod: "http", httpMethod: "HEAD", expectedStatusMax: 299, retries: 2, alertEscalationSteps: "1",
+    }).where(eq(schema.targets.id, id));
+    const failure = (code: number) => `HTTP ${code}（期望 200-299）（已重试 2 次）`;
+    for (const code of [first, next, null]) {
+      await db.insert(schema.probeResults).values({
+        targetId: id, ts: now, method: "http", ok: code === null, retryCount: code === null ? 0 : 2,
+        error: code === null ? null : failure(code), errorKind: code === null ? null : "http_status",
+      });
+      await reconcile(id);
+      now += 60;
+    }
+    const [incident] = openIncidents(id);
+    assert.equal(incident.summary, failure(first));
+    const label = first === 404 ? "HTTP 404 · 4xx" : "HTTP 502 · 5xx";
+    assert.equal(messages.length, 3);
+    const [opened, , resolved] = messages.map((raw) => JSON.parse(raw).card);
+    assert.equal(opened.header.title.content, `【告警】 · 站点 ${label}`);
+    assert.equal(messages[0].split(`HTTP ${first}`).length, 2);
+    assert.match(opened.elements[0].text.content, /HEAD.*200-299.*已重试 2 次/);
+    assert.match(opened.elements[1].text.content, first === 404 ? /路径.*路由/ : /上游服务/);
+    assert.match(messages[1], next === 502 ? /5xx.*HTTP 502/ : /4xx.*HTTP 404/);
+    assert.equal(resolved.header.title.content, `【恢复】 · 站点 探测已恢复（首次异常 ${label}）`);
+    const rows = await db.select().from(schema.notificationOutbox)
+      .where(eq(schema.notificationOutbox.targetId, id)).orderBy(schema.notificationOutbox.id);
+    assert.deepEqual(rows.map((row) => row.dedupKey), [
+      `down:open:${incident.id}`, `down:escalate:${incident.id}:L1`, `down:resolved:${incident.id}`,
+    ]);
+    assert.ok(rows[0].title.includes(label) && rows[2].title.includes(label));
+    assert.ok(rows[0].body.includes(failure(first)));
+    assert.ok(rows[1].body.includes(failure(next)));
+  }
+});
+
 test("飞书群内同一事件从首次超时、持续升级到恢复可关联", async (t) => {
   const now = Math.floor(Date.now() / 1000);
   t.mock.method(Date, "now", () => now * 1000);

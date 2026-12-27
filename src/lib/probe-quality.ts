@@ -1,4 +1,4 @@
-import { classifyProbeError, PROBE_ERROR_KINDS, type ProbeErrorKind } from "@/lib/probes/probe-error";
+import { classifyProbeError, httpStatusFromError, PROBE_ERROR_KINDS, type ProbeErrorKind } from "@/lib/probes/probe-error";
 import { RANGE_SECONDS, uptimeFromCounts, type ProbePoint, type RangeKey } from "@/lib/stats";
 
 type Sample = ProbePoint & {
@@ -8,7 +8,7 @@ type Sample = ProbePoint & {
   error: string | null;
 };
 
-type Failure = { kind: ProbeErrorKind; count: number; lastAt: number };
+type FailureCount = { count: number; lastAt: number };
 type Period = {
   start: number;
   total: number;
@@ -17,6 +17,17 @@ type Period = {
   maxLatencyMs: number | null;
   maxLatencyAt: number | null;
 };
+
+function recordFailure<K>(counts: Map<K, FailureCount>, key: K, ts: number) {
+  const failure = counts.get(key) ?? { count: 0, lastAt: ts };
+  failure.count++;
+  failure.lastAt = Math.max(failure.lastAt, ts);
+  counts.set(key, failure);
+}
+
+function byFrequency(a: FailureCount, b: FailureCount) {
+  return b.count - a.count || b.lastAt - a.lastAt;
+}
 
 /** 按原始轮次统计，不能从图表的分桶均值倒推分位数或重试情况。 */
 export function probeQuality(points: Sample[], range: RangeKey, now: number, currentRevision: number) {
@@ -27,7 +38,8 @@ export function probeQuality(points: Sample[], range: RangeKey, now: number, cur
     start: since + index * periodSeconds, total: 0, retried: 0, failed: 0,
     maxLatencyMs: null, maxLatencyAt: null,
   }));
-  const errors = new Map<ProbeErrorKind, Failure>();
+  const errors = new Map<ProbeErrorKind, FailureCount>();
+  const httpErrors = new Map<number, FailureCount>();
   const latencies: number[] = [];
   let sum = 0;
   let retried = 0;
@@ -44,10 +56,12 @@ export function probeQuality(points: Sample[], range: RangeKey, now: number, cur
       failed++;
       const kind = point.errorKind && PROBE_ERROR_KINDS.includes(point.errorKind)
         ? point.errorKind : classifyProbeError(point.error);
-      const failure = errors.get(kind) ?? { kind, count: 0, lastAt: point.ts };
-      failure.count++;
-      failure.lastAt = Math.max(failure.lastAt, point.ts);
-      errors.set(kind, failure);
+      recordFailure(errors, kind, point.ts);
+      // 重定向超限等没有响应码的异常只计入 HTTP 失败总数。
+      if (kind === "http_status") {
+        const status = httpStatusFromError(point.error);
+        if (status !== null) recordFailure(httpErrors, status, point.ts);
+      }
       continue;
     }
     if (point.retryCount > 0) {
@@ -77,7 +91,8 @@ export function probeQuality(points: Sample[], range: RangeKey, now: number, cur
     latencySamples, avgLatencyMs: latencySamples ? Math.round(sum / latencySamples) : null,
     p50Ms, p95Ms: latencies[Math.ceil(latencySamples * 95 / 100) - 1] ?? null,
     maxLatencyMs: slowest.maxLatencyMs, maxLatencyAt: slowest.maxLatencyAt,
-    failures: [...errors.values()].sort((a, b) => b.count - a.count || b.lastAt - a.lastAt),
+    failures: [...errors].map(([kind, counts]) => ({ kind, ...counts })).sort(byFrequency),
+    httpFailures: [...httpErrors].map(([status, counts]) => ({ status, ...counts })).sort(byFrequency),
     hasEarlierSettings, periodSeconds, periods,
   };
 }

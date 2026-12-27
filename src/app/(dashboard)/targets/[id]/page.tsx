@@ -15,11 +15,7 @@ import { readProbeSettings } from "@/lib/probe-settings";
 import { parsePositiveId } from "@/lib/validate";
 import { getTargetById, probeSnapshot } from "@/lib/queries";
 import { certificateAttentionLabel } from "@/lib/ssl-status";
-import {
-  classifyProbeError,
-  PROBE_ERROR_LABELS,
-  type ProbeErrorKind,
-} from "@/lib/probes/probe-error";
+import { probeFailure, probeFailureLabel } from "@/lib/probes/probe-error";
 
 export const dynamic = "force-dynamic";
 export const metadata: Metadata = { title: "监控详情" };
@@ -154,9 +150,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
         ) : (
           <ul className="divide-y divide-zinc-800/70">
             {recent.map((probe) => {
-              const errorKind = probe.ok
-                ? null
-                : ((probe.errorKind ?? classifyProbeError(probe.error)) as ProbeErrorKind);
+              const { errorKind, httpStatus } = probeFailure(probe);
               return (
                 <li
                   key={probe.id}
@@ -177,7 +171,7 @@ export default async function TargetDetailPage({ params }: { params: Promise<{ i
                       {probe.retryCount ? `重试 ${probe.retryCount} 次后连通` : "正常"} · {formatLatency(probe.latencyMs)}
                     </Badge>
                   ) : (
-                    <Badge tone="red">{PROBE_ERROR_LABELS[errorKind ?? "unknown"]}</Badge>
+                    <Badge tone="red">{probeFailureLabel(errorKind ?? "unknown", httpStatus)}</Badge>
                   )}
                 </li>
               );

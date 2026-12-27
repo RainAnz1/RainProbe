@@ -1,5 +1,6 @@
 import { and, desc, eq, gte, inArray, lte, type SQLWrapper } from "drizzle-orm";
 import { db, dbReady, dbType, schema } from "@/lib/db";
+import { httpStatusFromError } from "@/lib/probes/probe-error";
 import { parsePositiveId } from "@/lib/validate";
 
 export const TRACE_NOTICE_LIMIT = 20;
@@ -42,12 +43,15 @@ const channelNames = new Map([
 export async function getIncidentTrace(id: number) {
   await dbReady;
   const { incidents, targets, notificationOutbox: notices, alertsLog: logs } = schema;
-  const [incident] = await db.select({
+  const [row] = await db.select({
     id: incidents.id, kind: incidents.kind, start: incidents.startedAt, end: incidents.resolvedAt,
-    targetId: targets.id, name: targets.name,
+    targetId: targets.id, name: targets.name, summary: incidents.summary,
   }).from(incidents).innerJoin(targets, eq(targets.id, incidents.targetId))
     .where(eq(incidents.id, id)).limit(1);
-  if (!incident) return null;
+  if (!row) return null;
+  // 首次探测的响应与渠道投递的响应彼此独立，不把故障原文传给追踪页。
+  const { summary, ...incident } = row;
+  const firstHttpStatus = incident.kind === "down" ? httpStatusFromError(summary) : null;
 
   const rows = await db.select({
     id: notices.id, ts: notices.ts, action: notices.action, level: notices.level,
@@ -69,7 +73,7 @@ export async function getIncidentTrace(id: number) {
     attempt: row.attempt, ok: row.ok, error: row.ok ? null : deliveryError(row.error),
   }));
   return {
-    incident,
+    incident: { ...incident, firstHttpStatus },
     notifications: visible.map((row) => ({
       ...row, deliveries: deliveries.filter((delivery) => delivery.noticeId === row.id),
     })),

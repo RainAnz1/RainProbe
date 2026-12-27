@@ -69,7 +69,7 @@ async function fixture(t: TestContext) {
 }
 
 test("进行中的连接事件区分首次异常和当前探测，已结束事件不引用实时状态", async (t) => {
-  const { db, schema, id, batch } = await fixture(t);
+  const { db, schema, id, batch, read } = await fixture(t);
   const { getIncidentLists } = await import("@/lib/queries");
   const current = async (at = now) => (await getIncidentLists(at, 5)).active.find((row) => row.kind === "down");
   assert.equal((await current())?.connection?.status, "degraded");
@@ -82,8 +82,16 @@ test("进行中的连接事件区分首次异常和当前探测，已结束事�
   ]);
   const incident = await current();
   assert.equal(incident?.summary, "down");
-  assert.deepEqual(incident?.connection, { status: "down", ts: now, errorKind: "timeout" });
+  assert.deepEqual(incident?.connection, { status: "down", ts: now, errorKind: "timeout", httpStatus: null });
+  await db.insert(schema.probeResults).values({
+    ...probe, ok: false, errorKind: "http_status", error: "HTTP 503（期望 200-399）",
+  });
+  assert.deepEqual((await current())?.connection, { status: "down", ts: now, errorKind: "http_status", httpStatus: 503 });
+  const failed = await read();
+  assert.equal(failed.lastHttpStatus, 503);
+  assert.equal(failed.lastErrorKind, "http_status");
   await db.insert(schema.probeResults).values(probe);
+  assert.equal((await read()).lastHttpStatus, null);
   assert.equal((await current())?.connection?.status, "recovering");
   assert.equal((await current(now + 901))?.connection?.status, "stale");
   await batch("disable");
@@ -118,6 +126,7 @@ test("服务质量默认保留目标历史，按当前配置筛选同步更新�
   assert.equal(empty.uptime, null);
   assert.deepEqual(empty.series, []);
   assert.equal(empty.quality.total, 0);
+  assert.deepEqual(empty.quality.httpFailures, []);
   await db.insert(schema.probeResults).values(probe);
   const current = await (await query("&scope=current")).json();
   assert.equal(current.uptime, 0);
@@ -125,6 +134,41 @@ test("服务质量默认保留目标历史，按当前配置筛选同步更新�
   assert.deepEqual(current.quality.failures, [{ kind: "timeout", count: 1, lastAt: now }]);
   assert.equal(current.series[0].failCount, 1);
   assert.doesNotMatch(JSON.stringify(current), /PRIVATE/);
+});
+
+test("HTTP 状态码明细与历史接口的版本、时间和本机范围一致，不返回错误原文", async (t) => {
+  const { db, schema, id, patch } = await fixture(t);
+  const { GET } = await import("@/app/api/targets/[id]/probes/route");
+  const { target } = await patch({ expectedStatusMin: 404, expectedStatusMax: 404 });
+  const probe = {
+    targetId: id, method: "http", ts: now, revision: target.probeRevision, ok: false,
+    errorKind: "http_status" as const, error: "HTTP 503（期望 404-404）",
+  };
+  await db.insert(schema.probeResults).values([
+    probe,
+    { ...probe, ts: now - 1, errorKind: null, error: "HTTP 429" },
+    { ...probe, error: "HTTP 重定向次数超过 5 次 PRIVATE" },
+    { ...probe, ok: true, errorKind: null, error: null },
+    { ...probe, revision: target.probeRevision - 1, ts: now - 60, error: "HTTP 502" },
+    { ...probe, revision: target.probeRevision + 1 }, { ...probe, nodeId: "remote" },
+    { ...probe, ts: now + 1 }, { ...probe, ts: now - 86401 },
+  ]);
+  async function query(scope: string) {
+    const request = new Request(`http://test/api/targets/${id}/probes?range=24h&scope=${scope}`, { headers });
+    const response = await GET(request, { params: Promise.resolve({ id: String(id) }) });
+    assert.equal(response.status, 200);
+    const data = await response.json();
+    assert.doesNotMatch(JSON.stringify(data), /PRIVATE|重定向|期望/);
+    return data.quality;
+  }
+  const current = await query("current");
+  assert.deepEqual(current.failures, [{ kind: "http_status", count: 3, lastAt: now }]);
+  assert.deepEqual(current.httpFailures, [
+    { status: 503, count: 1, lastAt: now },
+    { status: 429, count: 1, lastAt: now - 1 },
+  ]);
+  const all = await query("all");
+  assert.deepEqual(all.httpFailures, [...current.httpFailures, { status: 502, count: 1, lastAt: now - 60 }]);
 });
 
 test("同秒换地址后等待重新探测，保留别名和历史，结束旧事件但不发送恢复", async (t) => {

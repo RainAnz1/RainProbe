@@ -114,6 +114,10 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 
 ### 查看服务质量
 
+HTTP(S) 探测返回预期范围外的状态码时，总览、事件页和最近探测会显示具体响应码和类别，例如 `HTTP 429 · 4xx`、`HTTP 502 · 5xx`。总览可按「HTTP 4xx」或「HTTP 5xx」筛选当前不可用的目标。若首次异常为 404、最新一轮返回 502，事件页会分别显示两次结果。
+
+在目标详情的「主要失败原因」查看各类 HTTP 响应的次数，展开后可查每个状态码的次数及最近出现时间。每轮只统计最后一次尝试，重试后成功仍归入「重试后成功」。自定义期望范围也生效，例如只接受 204 时，返回 200 会列入 2xx 异常。重定向超限等没有明确响应码的异常只计入 HTTP 状态异常总数。
+
 从告警定位目标时，可以在总览搜索 `api.example.com:443`、`[2001:db8::1]:443` 或自定义 Host。名称、主机和标签仍支持部分匹配，批量操作前请核对筛选结果。
 
 总览可按近 24 小时首试成功率、可用率或平均延迟排序。例如，100 次探测都连通，但其中 15 次需要重试，可用率为 100%，首试成功率只有 85%。按首试成功率从低到高排列，能找到这类当前正常、近期却反复抖动的目标。
@@ -198,6 +202,7 @@ TLS 连接失败时，详情保留本次错误，并单独列出当前配置下�
 - 事件追踪和证书对照复用已有数据，无需额外迁移或配置。后台页面 `/incidents?id=123` 按事件号查询。`GET /api/admin/alerts` 的投递记录新增 `incidentAvailable`，表示关联事件是否仍可打开。历史编号 `incidentId` 继续保留。
 - `GET /api/targets/:id/ssl` 仍返回目标最近 90 条检查记录，可能包含旧配置。详情页只对照当前 SSL 配置下的记录。
 - `GET /api/targets` 保留原有 `status` 和最后一次探测值。展示当前状态请读 `monitoringStatus`，恢复确认期间可用 `recoveryCount` 与 `target.recoveryThreshold` 显示进度，`lastErrorKind` 为最近一次探测的错误类别。
+- 最近一轮因 HTTP 状态码异常失败时，`GET /api/targets` 返回的 `lastHttpStatus` 为实际响应码，其余情况为 `null`。判断当前故障时请同时检查 `monitoringStatus` 是否为 `down`。`GET /api/targets/:id/probes` 的 `quality.httpFailures` 按具体状态码返回 `status`、`count` 和 `lastAt`（Unix 秒）。这些轮次已包含在 `quality.failures` 的 `http_status` 中，无需重复相加。已有记录无需迁移。
 - `GET /api/targets` 的每行新增 `quality24h`，包含总轮数 `total`、失败轮数 `failed`、重试后成功轮数 `retried`、首试成功率 `firstTryPct` 和平均延迟 `avgLatencyMs`。可用率仍读 `uptime24h`。
 - `GET /api/targets/:id/probes?range=7d&scope=current` 返回当前探测版本 `probeRevision`、原有的 `uptime` 和 `series`，以及区间 `quality`。省略 `scope` 或传 `all` 时保留目标历史，传 `current` 只计当前版本，其他值返回 `400`。
 - `quality` 在上述汇总字段之外还提供直接成功轮数 `direct`、延迟样本数 `latencySamples`、`p50Ms`、`p95Ms`、失败分类 `failures`（类别、次数、最近时间）、是否含旧配置 `hasEarlierSettings` 和分时统计 `periods`。每格从 `start` 开始，长度为 `periodSeconds`，包含 `total`、`retried` 和 `failed`。整个区间及各时段均返回 `maxLatencyMs` 和 `maxLatencyAt`（最慢探测的开始时间，并列时取最近一轮）。时间戳以 Unix 秒表示，百分比为 0–100，缺样时相关指标为 `null`。

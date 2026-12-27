@@ -4,7 +4,7 @@ import { TargetTable } from "@/components/TargetTable";
 import { Badge } from "@/components/ui";
 import { formatRelative } from "@/lib/format";
 import { getJobHealth, getMonitoringHealth, getWorkerHealth } from "@/lib/health";
-import { PROBE_ERROR_LABELS } from "@/lib/probes/probe-error";
+import { probeFailureLabel } from "@/lib/probes/probe-error";
 import { certificateAttentionLabel } from "@/lib/ssl-status";
 import { getTargetsWithStatus, summarize, type TargetWithStatus } from "@/lib/queries";
 import { readProbeSettings } from "@/lib/probe-settings";
@@ -15,7 +15,8 @@ export const dynamic = "force-dynamic";
 function attentionReasons(row: TargetWithStatus) {
   const reasons: string[] = [];
   if (row.monitoringStatus === "down") {
-    reasons.push(row.lastErrorKind && row.lastErrorKind !== "unknown" ? PROBE_ERROR_LABELS[row.lastErrorKind] : "探测失败");
+    reasons.push(row.lastErrorKind && row.lastErrorKind !== "unknown"
+      ? probeFailureLabel(row.lastErrorKind, row.lastHttpStatus) : "探测失败");
   }
   if (row.monitoringStatus === "degraded") reasons.push("重试后连通");
   if (row.monitoringStatus === "recovering") {

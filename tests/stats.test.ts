@@ -32,8 +32,33 @@ test("服务质量按原始轮次区分重试和失败，P95 不取分桶平均�
     { kind: "http_status", count: 2, lastAt: qualityNow },
     { kind: "dns", count: 1, lastAt: qualityNow - 3601 },
   ]);
+  assert.deepEqual(quality.httpFailures, [{ status: 503, count: 1, lastAt: qualityNow }]);
   assert.equal(quality.hasEarlierSettings, false);
   assert.doesNotMatch(JSON.stringify(quality), /internal\.test/);
+});
+
+test("HTTP 状态码按失败轮次和最近出现时间排序，重定向超限只计入分类汇总", () => {
+  const http = { ...clean, ok: false, errorKind: "http_status" as const };
+  const quality = probeQuality([
+    { ...http, ts: qualityNow - 60, error: "HTTP 503（期望 200-399）", retryCount: 3 },
+    { ...http, ts: qualityNow - 3601, errorKind: null, error: "HTTP 503" },
+    { ...http, ts: qualityNow - 30, error: "HTTP 429" },
+    { ...http, ts: qualityNow - 10, error: "HTTP 200（期望 204-204）" },
+    { ...http, error: "HTTP 重定向次数超过 5 次" },
+    { ...http, errorKind: "timeout", error: "HTTP 504" },
+    { ...http, ok: true, error: "HTTP 404" },
+  ], "24h", qualityNow, 2);
+  assert.deepEqual(quality.failures, [
+    { kind: "http_status", count: 5, lastAt: qualityNow },
+    { kind: "timeout", count: 1, lastAt: qualityNow },
+  ]);
+  assert.deepEqual(quality.httpFailures, [
+    { status: 503, count: 2, lastAt: qualityNow - 60 },
+    { status: 200, count: 1, lastAt: qualityNow - 10 },
+    { status: 429, count: 1, lastAt: qualityNow - 30 },
+  ]);
+  assert.equal(quality.periods.at(-2)?.failed, 1);
+  assert.equal(quality.periods.at(-1)?.failed, 5);
 });
 
 test("服务质量按滚动窗口分段，起止样本各算一次，缺口留空", () => {

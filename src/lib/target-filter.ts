@@ -1,10 +1,11 @@
 import type { MonitoringStatus, TargetWithStatus } from "@/lib/queries";
+import { httpStatusFamily } from "@/lib/probes/probe-error";
 import { certificateAttentionLabel } from "@/lib/ssl-status";
 import { formatProbeAddress } from "@/lib/target-address";
 
-export type StatusFilter = "all" | "certificate" | MonitoringStatus;
+export type StatusFilter = "all" | "certificate" | "4xx" | "5xx" | MonitoringStatus;
 
-type FilterRow = Pick<TargetWithStatus, "monitoringStatus" | "sslStatus" | "sslDaysLeft" | "tags"> & {
+type FilterRow = Pick<TargetWithStatus, "monitoringStatus" | "lastHttpStatus" | "sslStatus" | "sslDaysLeft" | "tags"> & {
   target: Pick<TargetWithStatus["target"], "name" | "host" | "port" | "checkMethod" | "httpHostHeader" | "enabled" | "sslMonitor">;
 };
 
@@ -16,6 +17,8 @@ export function targetFilter(search: string, status: StatusFilter, tagIds: Reado
   return (row: FilterRow) => {
     if (status === "certificate") {
       if (!certificateAttentionLabel(row)) return false;
+    } else if (status === "4xx" || status === "5xx") {
+      if (row.monitoringStatus !== "down" || row.lastHttpStatus == null || httpStatusFamily(row.lastHttpStatus) !== status) return false;
     } else if (status !== "all" && row.monitoringStatus !== status) return false;
     if (tagIds.size && !row.tags.some((tag) => tagIds.has(tag.id))) return false;
     if (!q) return true;

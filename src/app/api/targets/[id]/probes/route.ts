@@ -41,8 +41,9 @@ export async function GET(req: Request, { params }: Ctx) {
     .select({
       ts: p.ts, ok: p.ok, latencyMs: p.latencyMs, retryCount: p.retryCount,
       errorKind: p.errorKind, revision: p.revision,
-      // 只有未记录分类的旧失败样本需要读取原文，响应仅返回分类汇总。
-      error: sql<string | null>`case when not ${p.ok} and ${p.errorKind} is null then ${p.error} end`,
+      // 仅为旧失败样本补分类、为 HTTP 异常提取状态码。原文不进入响应。
+      error: sql<string | null>`case when not ${p.ok} and (${p.errorKind} is null or ${p.errorKind} = 'http_status')
+        then ${p.error} end`,
     })
     .from(p)
     .where(and(

@@ -4,7 +4,7 @@ import { db, dbReady, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import type { ProbeQuality } from "@/lib/probe-quality";
 import { readProbeSettings } from "@/lib/probe-settings";
-import { classifyProbeError, type ProbeErrorKind } from "@/lib/probes/probe-error";
+import { probeFailure, type ProbeErrorKind } from "@/lib/probes/probe-error";
 import type { SslStatus } from "@/lib/probes/ssl";
 import { RANGE_SECONDS, uptimeFromCounts } from "@/lib/stats";
 
@@ -23,6 +23,7 @@ export interface TargetWithStatus {
   monitoringStatus: MonitoringStatus;
   recoveryCount: number | null;
   lastErrorKind: ProbeErrorKind | null;
+  lastHttpStatus: number | null;
   tags: TargetTag[];
   lastLatencyMs: number | null;
   lastProbeTs: number | null;
@@ -132,7 +133,7 @@ export async function getIncidentLists(now: number, intervalMinutes = readProbeS
           recoveryThreshold: threshold, hasOpenDownIncident: true, now, intervalMinutes,
         }).monitoringStatus : "disabled" as const,
         ts: last?.ts ?? null,
-        errorKind: last && !last.ok ? last.errorKind ?? classifyProbeError(last.error) : null,
+        ...probeFailure(last),
       } : null;
       return { ...row, connection };
     }),
@@ -207,13 +208,15 @@ async function currentTargets(now: number, intervalMinutes: number): Promise<Cur
       recoveryThreshold: target.recoveryThreshold, hasOpenDownIncident, now, intervalMinutes,
     });
     const latest = recent[0];
+    const failure = probeFailure(latest);
     return {
       target,
       ...checks,
       status: snapshot.status,
       monitoringStatus: target.enabled ? snapshot.monitoringStatus : "disabled",
       recoveryCount: target.enabled ? snapshot.recoveryCount : null,
-      lastErrorKind: latest && !latest.ok ? latest.errorKind ?? classifyProbeError(latest.error) : null,
+      lastErrorKind: failure.errorKind,
+      lastHttpStatus: failure.httpStatus,
       lastLatencyMs: latest?.ok ? latest.latencyMs : null,
       lastProbeTs: latest?.ts ?? null,
     };

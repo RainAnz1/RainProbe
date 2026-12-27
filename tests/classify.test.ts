@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import { classifyGfw, parseIcmpLatencyMs } from "@/lib/probes/classify";
-import { classifyProbeError } from "@/lib/probes/probe-error";
+import { classifyProbeError, httpStatusFromError, probeFailure, probeFailureLabel } from "@/lib/probes/probe-error";
 
 test("classifyGfw: 任一探测成功即 ok", () => {
   assert.equal(
@@ -67,4 +67,21 @@ test("classifyProbeError: 常见探测错误分类", () => {
   assert.equal(classifyProbeError("HTTP 503（期望 200-299）"), "http_status");
   assert.equal(classifyProbeError("connect ENETUNREACH"), "network");
   assert.equal(classifyProbeError("unexpected failure"), "unknown");
+});
+
+test("HTTP 异常只读实际响应码，区分状态码、探测错误与渠道返回值", () => {
+  assert.equal(httpStatusFromError("HTTP 429（期望 200-399）（已重试 2 次）"), 429);
+  assert.equal(httpStatusFromError("HTTP 503"), 503);
+  assert.equal(httpStatusFromError("HTTP 302 Found"), 302);
+  for (const error of [null, undefined, "HTTP 重定向次数超过 5 次", "timeout", "Webhook HTTP 502",
+    "HTTP 0（期望 400-499）", "HTTP 5000", "HTTP 503x", "HTTP 600"]) {
+    assert.equal(httpStatusFromError(error), null);
+  }
+  const sample = { ok: false, errorKind: null, error: "HTTP 502（期望 200-299）" };
+  assert.deepEqual(probeFailure(sample), { errorKind: "http_status", httpStatus: 502 });
+  assert.deepEqual(probeFailure({ ...sample, ok: true }), { errorKind: null, httpStatus: null });
+  assert.equal(probeFailure({ ...sample, errorKind: "timeout" }).httpStatus, null);
+  assert.equal(probeFailureLabel("http_status", 502), "HTTP 502 · 5xx");
+  assert.equal(probeFailureLabel("http_status", 429), "HTTP 429 · 4xx");
+  assert.equal(probeFailureLabel("http_status", null), "HTTP 状态异常");
 });

@@ -4,7 +4,7 @@ import { AutoRefresh } from "@/components/AutoRefresh";
 import { Badge, StatusBadge } from "@/components/ui";
 import { getIncidentTrace, parseIncidentId, TRACE_DELIVERY_LIMIT, TRACE_NOTICE_LIMIT } from "@/lib/incident-trace";
 import { getIncidentLists } from "@/lib/queries";
-import { PROBE_ERROR_LABELS } from "@/lib/probes/probe-error";
+import { httpStatusLabel, probeFailureLabel } from "@/lib/probes/probe-error";
 import { formatDateTime, formatDuration } from "@/lib/format";
 
 export const dynamic = "force-dynamic";
@@ -65,7 +65,9 @@ async function IncidentLists({ now }: { now: number }) {
                     <>
                       <StatusBadge status={r.connection.status} />
                       {r.connection.status === "down" && r.connection.errorKind && (
-                        <span className="text-sm text-red-300">{PROBE_ERROR_LABELS[r.connection.errorKind]}</span>
+                        <span className="text-sm text-red-300">
+                          {probeFailureLabel(r.connection.errorKind, r.connection.httpStatus)}
+                        </span>
                       )}
                       {r.connection.ts !== null && (
                         <span className="text-xs text-zinc-400">上次探测 {formatDateTime(r.connection.ts, { seconds: true })}</span>
@@ -112,6 +114,9 @@ async function IncidentTrace({ id, now }: { id: number; now: number }) {
             {incident.name} ↗
           </Link>
         </div>
+        {incident.firstHttpStatus !== null && (
+          <p className="mt-2 text-sm text-zinc-300">目标首次异常 · {httpStatusLabel(incident.firstHttpStatus)}</p>
+        )}
         <p className="mt-2 text-xs text-zinc-400">
           {formatDateTime(incident.start, { seconds: true })} 开始
           {incident.end !== null && ` · ${formatDateTime(incident.end, { seconds: true })} 结束`}
@@ -146,7 +151,7 @@ async function IncidentTrace({ id, now }: { id: number; now: number }) {
                     <li key={row.id} className="flex flex-wrap items-center gap-x-3 gap-y-1">
                       <Badge tone={row.ok ? "emerald" : "red"}>{row.ok ? "发送成功" : "发送失败"}</Badge>
                       <span>{row.channel} · 第 {row.attempt} 次</span>
-                      {row.error && <span className="text-xs text-red-300">{row.error}</span>}
+                      {row.error && <span className="text-xs text-red-300">渠道错误 · {row.error}</span>}
                       <span className="text-xs text-zinc-400">{formatDateTime(row.ts, { seconds: true })}</span>
                     </li>
                   ))}

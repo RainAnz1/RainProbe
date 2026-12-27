@@ -10,8 +10,23 @@ const target = {
 };
 const row = {
   target, monitoringStatus: "up" as const, tags: [{ id: 3, name: "生产" }],
-  sslStatus: "valid" as const, sslDaysLeft: 30,
+  sslStatus: "valid" as const, sslDaysLeft: 30, lastHttpStatus: null,
 };
+
+test("HTTP 类别只筛当前不可用目标，保留原不可用筛选和标签范围", () => {
+  const failed = { ...row, monitoringStatus: "down" as const, lastHttpStatus: 429 };
+  const clientError = targetFilter("", "4xx", new Set([3]));
+  const serverError = targetFilter("", "5xx", new Set());
+  assert.equal(clientError(failed), true);
+  assert.equal(serverError(failed), false);
+  assert.equal(serverError({ ...failed, lastHttpStatus: 502 }), true);
+  assert.equal(serverError({ ...failed, lastHttpStatus: null }), false);
+  assert.equal(targetFilter("", "down", new Set())(failed), true);
+  assert.equal(targetFilter("", "4xx", new Set([2]))(failed), false);
+  for (const monitoringStatus of ["up", "disabled", "stale", "recovering", "degraded"] as const) {
+    assert.equal(clientError({ ...failed, monitoringStatus }), false);
+  }
+});
 
 test("证书需关注包括临期和检查异常，不影响连接状态筛选", () => {
   const matches = targetFilter("", "certificate", new Set());

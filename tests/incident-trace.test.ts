@@ -80,6 +80,29 @@ test("旧 SSL 键跨事件复用时，按投递时刻及通知编号归属，不
   assert.equal(afterCleanup[2].targetId, targetId);
 });
 
+test("追踪页区分目标首次返回的 404 与通知渠道返回的 502，不传递原文", async () => {
+  const { db, schema } = await import("@/lib/db");
+  const { getIncidentTrace } = await import("@/lib/incident-trace");
+  const [{ id: targetId }] = await db.insert(schema.targets)
+    .values({ name: "API", host: "api.example.test", createdAt: 1 }).returning();
+  const [{ id: incidentId }] = await db.insert(schema.incidents).values({
+    targetId, kind: "down", startedAt: 10, summary: "HTTP 404（期望 200-299）PRIVATE",
+  }).returning();
+  const dedupKey = "trace-different-responses";
+  await db.insert(schema.notificationOutbox).values({
+    targetId, incidentId, dedupKey, ts: 10, kind: "down", action: "open",
+    severity: "critical", title: "", body: "", payload: "{}",
+  });
+  await db.insert(schema.alertsLog).values({
+    dedupKey, ts: 11, channel: "webhook", ok: false, error: "Webhook HTTP 502 PRIVATE",
+  });
+  const trace = await getIncidentTrace(incidentId);
+  assert.ok(trace);
+  assert.equal(trace.incident.firstHttpStatus, 404);
+  assert.equal(trace.notifications[0].deliveries[0].error, "HTTP 502");
+  assert.doesNotMatch(JSON.stringify(trace), /PRIVATE|summary|期望/);
+});
+
 test("先定位事件再限制通知及投递，区分无通知、记录截断和找不到事件", async () => {
   const { db, schema } = await import("@/lib/db");
   const { getIncidentTrace, TRACE_DELIVERY_LIMIT, TRACE_NOTICE_LIMIT } = await import("@/lib/incident-trace");

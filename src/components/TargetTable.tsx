@@ -8,6 +8,7 @@ import { TargetExport, TargetImport } from "@/components/TargetTransfer";
 import type { TargetWithStatus } from "@/lib/queries";
 import { formatDateTime, formatLatency, formatRelative, formatUptime } from "@/lib/format";
 import { GFW_VERDICT_LABEL, type GfwVerdict } from "@/lib/probes/classify";
+import { httpStatusLabel } from "@/lib/probes/probe-error";
 import { formatProbeAddress } from "@/lib/target-address";
 import { targetFilter, type StatusFilter } from "@/lib/target-filter";
 import { certificateAttentionLabel, SSL_STATUS_LABELS } from "@/lib/ssl-status";
@@ -24,6 +25,9 @@ function LastProbe({ row, now }: { row: TargetWithStatus; now: number }) {
   if (!row.target.enabled || !row.lastProbeTs) return null;
   return (
     <span className="block text-xs text-zinc-400" title={formatDateTime(row.lastProbeTs, { seconds: true })}>
+      {row.monitoringStatus === "down" && row.lastHttpStatus != null && (
+        <span className="block font-medium text-red-300">{httpStatusLabel(row.lastHttpStatus)}</span>
+      )}
       上次探测 {formatRelative(row.lastProbeTs, now)}
     </span>
   );
@@ -270,6 +274,8 @@ export function TargetTable({
           <option value="all">全部状态</option>
           <option value="up">正常</option>
           <option value="down">不可用</option>
+          <option value="4xx">HTTP 4xx</option>
+          <option value="5xx">HTTP 5xx</option>
           <option value="degraded">不稳定</option>
           <option value="recovering">恢复确认中</option>
           <option value="stale">数据过期</option>
