@@ -4,10 +4,17 @@ import { isAuthorizedMutation } from "@/lib/auth";
 import { getTargetById } from "@/lib/queries";
 import { expectedSettingsRevision, parsePositiveId, validateTargetInput } from "@/lib/validate";
 import { saveTargetSettings } from "@/lib/target-settings";
+import { StaleTag } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
 type Ctx = { params: Promise<{ id: string }> };
+
+function staleTarget() {
+  return Response.json({
+    code: "STALE_TARGET", error: "目标已在其他页面修改，本次未保存。请核对最新配置后再编辑。",
+  }, { status: 409 });
+}
 
 export async function PATCH(req: Request, { params }: Ctx) {
   if (!(await isAuthorizedMutation(req))) {
@@ -28,10 +35,18 @@ export async function PATCH(req: Request, { params }: Ctx) {
   }
   // 旧 API 客户端可省略此字段。表单必须使用加载时的版本，避免覆盖另一个窗口的修改。
   if (body.settingsRevision !== undefined && body.settingsRevision !== existing.settingsRevision) {
-    return Response.json({ error: "目标已在其他页面修改，本次未保存。请核对最新配置后再编辑。" }, { status: 409 });
+    return staleTarget();
   }
-  if (!(await saveTargetSettings(existing, parsed.value))) {
-    return Response.json({ error: "目标或标签已变更，请刷新后重试" }, { status: 409 });
+  try {
+    if (!(await saveTargetSettings(existing, parsed.value))) {
+      if (parsed.value.expectedTagNames) return staleTarget();
+      return Response.json({ error: "目标或标签已变更，请刷新后重试" }, { status: 409 });
+    }
+  } catch (error) {
+    if (error instanceof StaleTag) {
+      return Response.json({ code: "STALE_TAG", error: "所选标签已改名或删除，请刷新标签后重新选择。" }, { status: 409 });
+    }
+    throw error;
   }
   return Response.json({ ok: true });
 }

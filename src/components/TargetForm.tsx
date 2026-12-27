@@ -13,7 +13,7 @@ export interface TargetFormValues {
   port: number;
   groupName: string;
   tagId: number | null;
-  tagIds: number[];
+  tags: { id: number; name: string }[];
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -64,9 +64,9 @@ export function TargetForm({
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(String(initial?.port ?? 443));
-  const [selectedTagIds, setSelectedTagIds] = useState<Set<number>>(
-    new Set(initial?.tagIds ?? (initial?.tagId ? [initial.tagId] : [])),
-  );
+  const [selectedTags, setSelectedTags] = useState(() =>
+    new Map((initial?.tags ?? []).map((tag) => [tag.id, tag.name] as const)));
+  const [versionConflict, setVersionConflict] = useState(false);
   const [tags, setTags] = useState<Array<{ id: number; name: string }> | null>(null);
   const [tagError, setTagError] = useState(false);
   const [tagReload, setTagReload] = useState(0);
@@ -136,8 +136,10 @@ export function TargetForm({
     return () => controller.abort();
   }, [tagReload]);
 
-  const availableSelection = [...selectedTagIds].filter((id) => !tags || tags.some((tag) => tag.id === id));
-  const missingTagCount = selectedTagIds.size - availableSelection.length;
+  const availableSelection = [...selectedTags].filter(([id, name]) =>
+    !tags || tags.some((tag) => tag.id === id && tag.name === name));
+  const changedTagCount = selectedTags.size - availableSelection.length;
+  const staleTarget = versionConflict || initial?.settingsRevision !== settingsRevision;
   const normalizedHost = host.trim().replace(/^\[|\]$/g, "");
   const address = parseTargetAddress(host);
   function applyAddress() {
@@ -179,7 +181,7 @@ export function TargetForm({
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
-    if (saving || savedId || missingTagCount) return;
+    if (saving || savedId || changedTagCount || staleTarget) return;
     if (address || invalidHeader) {
       document.getElementById(address ? "tf-host" : "tf-http-host")?.focus();
       return;
@@ -195,7 +197,8 @@ export function TargetForm({
           name,
           host,
           port: Number(port),
-          tagIds: [...selectedTagIds],
+          tagIds: [...selectedTags.keys()],
+          expectedTagNames: [...selectedTags.values()],
           checkMethod,
           httpScheme,
           httpPath,
@@ -219,8 +222,10 @@ export function TargetForm({
           sslMonitor,
         }),
       });
-      const data = (await res.json()) as { id?: number; error?: string };
+      const data = (await res.json()) as { id?: number; error?: string; code?: string };
       if (!res.ok) {
+        if (data.code === "STALE_TARGET") setVersionConflict(true);
+        if (data.code === "STALE_TAG") setTagReload((n) => n + 1);
         setError(res.status === 401 ? "需要管理员权限，请重新登录。" : (data.error ?? "保存失败"));
         return;
       }
@@ -327,18 +332,18 @@ export function TargetForm({
         </div>
         <div>
           <div className="flex items-center justify-between gap-2">
-            <span className="label">标签（已选 {selectedTagIds.size}/20）</span>
+            <span className="label">标签（已选 {selectedTags.size}/20）</span>
             <div className="flex gap-3 text-xs text-sky-400">
               <button type="button" onClick={() => setTagReload((n) => n + 1)}>刷新标签</button>
               <Link href="/tags" target="_blank" rel="noopener noreferrer">管理标签 ↗</Link>
             </div>
           </div>
           {tagError && <p role="alert" className="text-xs text-amber-400">标签读取失败，已保留原选择。请刷新标签。</p>}
-          {missingTagCount > 0 && (
+          {changedTagCount > 0 && (
             <p role="alert" className="text-xs text-amber-400">
-              已选标签中有 {missingTagCount} 个已被删除。{" "}
+              已选标签中有 {changedTagCount} 个已改名或删除。{" "}
               <button type="button" className="text-sky-400 hover:underline"
-                onClick={() => setSelectedTagIds(new Set(availableSelection))}>
+                onClick={() => setSelectedTags(new Map(availableSelection))}>
                 移除失效标签
               </button>
             </p>
@@ -353,18 +358,18 @@ export function TargetForm({
                 <button
                   key={tag.id}
                   type="button"
-                  aria-pressed={selectedTagIds.has(tag.id)}
-                  disabled={selectedTagIds.size >= 20 && !selectedTagIds.has(tag.id)}
+                  aria-pressed={selectedTags.get(tag.id) === tag.name}
+                  disabled={selectedTags.size >= 20 && !selectedTags.has(tag.id)}
                   onClick={() => {
-                    setSelectedTagIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(tag.id)) next.delete(tag.id);
-                      else next.add(tag.id);
+                    setSelectedTags((prev) => {
+                      const next = new Map(prev);
+                      if (next.get(tag.id) === tag.name) next.delete(tag.id);
+                      else next.set(tag.id, tag.name);
                       return next;
                     });
                   }}
                   className={`rounded-md border px-2 py-0.5 text-xs transition-colors disabled:opacity-50 ${
-                    selectedTagIds.has(tag.id)
+                    selectedTags.get(tag.id) === tag.name
                       ? "border-emerald-600 bg-emerald-900/40 text-emerald-300"
                       : "border-zinc-700 bg-zinc-800/60 text-zinc-400 hover:text-zinc-200"
                   }`}
@@ -631,7 +636,13 @@ export function TargetForm({
         )}
       </div>
 
-      {error && (
+      {staleTarget && targetId ? (
+        <p role="alert" className="text-sm text-amber-400">
+          目标设置已在其他页面变更。本页保留你的草稿，请对照最新配置后在新窗口保存。{" "}
+          <Link href={`/targets/${targetId}/edit`} target="_blank" rel="noopener noreferrer"
+            className="text-sky-400 hover:underline">打开最新编辑页 ↗</Link>
+        </p>
+      ) : error && (
         <p role="alert" className="text-sm text-red-400">
           {error}{" "}
           <Link href={targetId ? `/targets/${targetId}` : "/"} target="_blank" rel="noopener noreferrer"
@@ -641,8 +652,9 @@ export function TargetForm({
         </p>
       )}
 
-      <button type="submit" disabled={saving || savedId !== null || missingTagCount > 0} className="btn btn-primary w-full">
-        {savedId ? "已保存，正在打开目标…" : saving ? "保存中…" : missingTagCount ? "请先移除失效标签" : targetId ? "保存修改" : "添加监控"}
+      <button type="submit" disabled={saving || savedId !== null || changedTagCount > 0 || staleTarget} className="btn btn-primary w-full">
+        {savedId ? "已保存，正在打开目标…" : saving ? "保存中…" : staleTarget ? "当前配置已过期"
+          : changedTagCount ? "请先核对已变更的标签" : targetId ? "保存修改" : "添加监控"}
       </button>
     </form>
   );

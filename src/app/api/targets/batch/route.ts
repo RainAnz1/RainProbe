@@ -1,12 +1,13 @@
 import { isAuthorizedMutation } from "@/lib/auth";
 import { deleteTargets, replaceTargetTags, setTargetsEnabled, StaleSelection } from "@/lib/target-settings";
-import { parseIds } from "@/lib/validate";
+import { parseExpectedTagNames, parseIds } from "@/lib/validate";
+import { StaleTag } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
 type BatchAction = { ids: number[]; selection?: ReadonlyMap<number, number> } & (
   | { action: "delete" | "enable" | "disable" }
-  | { action: "setTags"; tagIds: number[] }
+  | { action: "setTags"; tagIds: number[]; expectedTagNames?: string[] }
 );
 
 function parseBatchBody(body: unknown): BatchAction | null {
@@ -32,7 +33,9 @@ function parseBatchBody(body: unknown): BatchAction | null {
     case "setTags": {
       const tagIds = parseIds(b.tagIds, 20);
       if (!tagIds) return null;
-      return { action, ids, tagIds, selection };
+      const expectedTagNames = parseExpectedTagNames(b.expectedTagNames, b.tagIds, tagIds.length);
+      if (expectedTagNames === null) return null;
+      return { action, ids, tagIds, selection, expectedTagNames };
     }
     default:
       return null;
@@ -54,13 +57,16 @@ export async function POST(req: Request) {
     const affected = action === "delete"
       ? await deleteTargets(ids, selection)
       : action === "setTags"
-        ? await replaceTargetTags(ids, parsed.tagIds, selection)
+        ? await replaceTargetTags(ids, parsed.tagIds, selection, parsed.expectedTagNames)
         : await setTargetsEnabled(ids, action === "enable", selection);
     if (action === "setTags" && !affected) {
       return Response.json({ error: "部分目标或标签已不存在，请刷新后重新选择" }, { status: 404 });
     }
     return Response.json({ ok: true, affected });
   } catch (error) {
+    if (error instanceof StaleTag) {
+      return Response.json({ code: "STALE_TAG", error: "所选标签已改名或删除，本批未执行。请重新选择标签。" }, { status: 409 });
+    }
     if (error instanceof StaleSelection) {
       return Response.json({ error: "所选目标已变更，本批未执行，请核对后重新选择。" }, { status: 409 });
     }

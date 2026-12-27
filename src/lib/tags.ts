@@ -54,6 +54,15 @@ export function tagsForWrite(tx: Pick<typeof db, "select">, filter: SQL) {
 
 export class StaleTag extends Error {}
 
+/** 在写事务已锁定标签后核对选择时的名称，不能依赖数据库的返回顺序。 */
+export function checkTagSelection(
+  tags: { id: number; name: string }[], ids: number[], expectedNames?: string[],
+) {
+  if (expectedNames && ids.some((id, i) => tags.find((tag) => tag.id === id)?.name !== expectedNames[i])) {
+    throw new StaleTag();
+  }
+}
+
 /** name 为 null 时删除标签。返回关联的目标数，标签不存在时返回 null。 */
 export async function changeTag(
   id: number,

@@ -139,6 +139,47 @@ test("批量操作按勾选时的版本整体核对，过期、已删除或非�
   assert.deepEqual((await rows()).map((row) => row.id), [3]);
 });
 
+test("新增、编辑和批量覆盖时校验所选标签原名，改名或删除后不写入旧选择", async () => {
+  const { db, schema } = await seedTargets();
+  const { POST } = await import("@/app/api/targets/route");
+  const { PATCH } = await import("@/app/api/targets/[id]/route");
+  const { changeTag } = await import("@/lib/tags");
+  await db.insert(schema.tags).values([
+    { id: 11, name: "甲", createdAt: 1 },
+    { id: 22, name: "乙", createdAt: 1 },
+  ]);
+  const targets = () => db.select().from(schema.targets).orderBy(schema.targets.id);
+  const before = await targets();
+  const input = { name: "旧草稿", host: "service.example.test", tagIds: [22, 11], expectedTagNames: ["乙", "甲"] };
+  const bulk = { action: "setTags", ids: [1, 2], settingsRevisions: [0, 0], tagIds: input.tagIds };
+  for (const expectedTagNames of [null, ["乙"], ["乙", 1], ["乙", "甲", "丙"]]) {
+    assert.equal((await batch({ ...bulk, expectedTagNames })).status, 400);
+    assert.equal((await POST(targetRequest("", { ...input, expectedTagNames }))).status, 400);
+  }
+  assert.equal((await batch({ ...bulk, tagIds: [11, 11], expectedTagNames: ["甲"] })).status, 400);
+  const edit = (settingsRevision: number) => PATCH(new Request("http://localhost/api/targets/1", {
+    method: "PATCH", headers: { Authorization: "Bearer batch-test-token", "Content-Type": "application/json" },
+    body: JSON.stringify({ ...input, settingsRevision }),
+  }), { params: Promise.resolve({ id: "1" }) });
+  // 所选标签尚未关联到目标，改名不会更新这些目标的设置版本。
+  assert.equal(await changeTag(22, "丙"), 0);
+  for (const response of [
+    await POST(targetRequest("", input)), await edit(0),
+    await batch({ ...bulk, expectedTagNames: input.expectedTagNames }),
+  ]) {
+    assert.equal(response.status, 409);
+    assert.equal((await response.json()).code, "STALE_TAG");
+  }
+  assert.deepEqual(await targets(), before);
+  assert.deepEqual(await db.select().from(schema.targetTags), []);
+  assert.equal((await batch({ ...bulk, expectedTagNames: ["丙", "甲"] })).status, 200);
+  assert.deepEqual((await targets()).map((r) => r.groupName), ["丙", "丙", ""]);
+  assert.equal(await changeTag(22, null), 2);
+  assert.equal((await (await edit(1)).json()).code, "STALE_TARGET");
+  assert.equal((await (await edit(2)).json()).code, "STALE_TAG");
+  assert.deepEqual((await targets()).map((r) => r.groupName), ["甲", "甲", ""]);
+});
+
 test("batch: 先核实全部目标和标签，按请求顺序去重覆盖，显式空数组才清空", async () => {
   const { db, schema } = await seedTargets();
   await db.insert(schema.tags).values([10, 20, 30].map((id) => ({ id, name: `标签${id}`, createdAt: 1 })));

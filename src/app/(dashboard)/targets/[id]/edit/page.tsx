@@ -14,15 +14,15 @@ export default async function EditTargetPage({ params }: { params: Promise<{ id:
   if (id === null) notFound();
   const target = await getTargetById(id);
   if (!target) notFound();
-  const tagIds = (await getTargetTags(target.id)).map((t) => t.id);
+  const tags = await getTargetTags(target.id);
   // 保持主标签在首位，单改名称时不应因标签按名称排序而改变分组。
-  const primaryIndex = target.tagId === null ? -1 : tagIds.indexOf(target.tagId);
-  if (primaryIndex > 0) tagIds.unshift(...tagIds.splice(primaryIndex, 1));
+  const primaryIndex = tags.findIndex((tag) => tag.id === target.tagId);
+  if (primaryIndex > 0) tags.unshift(...tags.splice(primaryIndex, 1));
 
   return (
     <div className="mx-auto max-w-2xl">
       <h1 className="mb-6 text-lg font-semibold">编辑：{target.name}</h1>
-      <TargetForm targetId={target.id} initial={{ ...target, tagIds }}
+      <TargetForm targetId={target.id} initial={{ ...target, tags }}
         quietTimeZone={quietHoursTimeZone()} escalationDefaults={globalEscalationSteps()} />
     </div>
   );

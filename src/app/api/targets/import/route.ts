@@ -14,7 +14,7 @@ async function importTarget(raw: unknown, index: number): Promise<ImportResult> 
     return { index, error: "目标必须是 JSON 对象" };
   }
   // 配置文件跨实例使用，只认标签名，不能将来源库的数字 ID 绑定到当前库。
-  const parsed = validateTargetInput({ ...raw, tagId: null, tagIds: [] });
+  const parsed = validateTargetInput({ ...raw, tagId: null, tagIds: [], expectedTagNames: undefined });
   if (!parsed.ok) return { index, error: parsed.error };
   const tags = "tags" in raw ? raw.tags : [];
   if (!Array.isArray(tags)) return { index, error: "tags 必须是标签名称数组" };

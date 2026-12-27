@@ -1,7 +1,7 @@
 import { and, eq, inArray, isNull, sql, type SQL } from "drizzle-orm";
 import type { TargetAlertKind } from "@/lib/alert-rules";
 import { db, dbReady, schema, sqlite, type NewTarget, type Target } from "@/lib/db";
-import { tagsForWrite } from "@/lib/tags";
+import { checkTagSelection, tagsForWrite } from "@/lib/tags";
 import type { TargetInput } from "@/lib/validate";
 
 const { targets, incidents, showTargets, targetTags } = schema;
@@ -36,7 +36,7 @@ async function mutateTargets(
   condition: SQL,
   changes: TargetUpdate | "delete",
   close: TargetAlertKind[],
-  edit?: { count: number; tagIds: number[]; hideAddress?: boolean },
+  edit?: { count: number; tagIds: number[]; expectedTagNames?: string[]; hideAddress?: boolean },
   selection?: Selection,
 ) {
   await dbReady;
@@ -57,6 +57,7 @@ async function mutateTargets(
       throw new StaleSelection();
     }
     if (changes === "delete") return tx.delete(targets).where(condition).returning({ id: targets.id });
+    if (edit) checkTagSelection(found, edit.tagIds, edit.expectedTagNames);
     if (tagIds && found.length !== tagIds.length) throw new TargetsChanged();
     const tagFields = tagIds ? {
       tagId: tagIds[0] ?? null,
@@ -114,12 +115,12 @@ export async function deleteTargets(ids: number[], selection?: Selection) {
   return mutateTargets(inArray(targets.id, ids), "delete", [], undefined, selection);
 }
 
-export async function replaceTargetTags(ids: number[], tagIds: number[], selection?: Selection) {
-  return mutateTargets(inArray(targets.id, ids), {}, [], { count: ids.length, tagIds }, selection);
+export async function replaceTargetTags(ids: number[], tagIds: number[], selection?: Selection, expectedTagNames?: string[]) {
+  return mutateTargets(inArray(targets.id, ids), {}, [], { count: ids.length, tagIds, expectedTagNames }, selection);
 }
 
 export async function saveTargetSettings(before: Target, after: TargetInput) {
-  const { tagIds, ...fields } = after;
+  const { tagIds, expectedTagNames, ...fields } = after;
   const changed = changedChecks(before, after);
   const condition = and(
     eq(targets.id, before.id),
@@ -131,7 +132,7 @@ export async function saveTargetSettings(before: Target, after: TargetInput) {
     sslRevision: before.sslRevision + Number(changed.includes("ssl")),
     gfwRevision: before.gfwRevision + Number(changed.includes("gfw")),
   }, !after.enabled ? ALL_CHECKS : changed, {
-    count: 1, tagIds, hideAddress: before.host !== after.host,
+    count: 1, tagIds, expectedTagNames, hideAddress: before.host !== after.host,
   });
   return count === 1;
 }

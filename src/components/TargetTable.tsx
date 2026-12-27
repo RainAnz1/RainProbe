@@ -84,7 +84,7 @@ export function TargetTable({
   const [selected, setSelected] = useState<Map<number, number>>(new Map());
   const [batchLoading, setBatchLoading] = useState(false);
   const [batchTagMode, setBatchTagMode] = useState(false);
-  const [batchTagIds, setBatchTagIds] = useState<Set<number>>(new Set());
+  const [batchTags, setBatchTags] = useState<Map<number, string>>(new Map());
   const [operationError, setOperationError] = useState("");
 
   const filtered = useMemo(() => {
@@ -123,6 +123,7 @@ export function TargetTable({
   const staleSelection = activeIds.length !== selected.size ||
     activeTargets.some(({ target }) => selected.get(target.id) !== target.settingsRevision);
   const allSelected = someSelected && activeIds.length === filtered.length;
+  const staleTags = [...batchTags].some(([id, name]) => !tags.some((tag) => tag.id === id && tag.name === name));
   const hasFilter = Boolean(search.trim() || selectedTagIds.size || statusFilter !== "all");
 
   const clearSelection = useCallback(() => {
@@ -167,10 +168,11 @@ export function TargetTable({
 
   async function batchAction(action: "enable" | "disable" | "delete" | "setTags") {
     const affected = action === "disable" ? toDisable : action === "enable" ? toEnable : activeTargets;
-    if (batchLoading || staleSelection || !affected.length) return;
+    if (batchLoading || staleSelection || !affected.length || (action === "setTags" && staleTags)) return;
     setOperationError("");
     const ids = affected.map(({ target }) => target.id);
-    const tagIds = action === "setTags" ? [...batchTagIds] : undefined;
+    const tagIds = action === "setTags" ? [...batchTags.keys()] : undefined;
+    const expectedTagNames = action === "setTags" ? [...batchTags.values()] : undefined;
     if (ids.length > 200) return setOperationError("每次最多操作 200 个目标，请减少选择。");
     if (tagIds && tagIds.length > 20) return setOperationError("每个目标最多设置 20 个标签。");
 
@@ -186,8 +188,8 @@ export function TargetTable({
       } else if (action === "delete") {
         prompt = `确定删除${scope}？相关探测记录、证书历史和事件将一并删除，无法撤销。`;
       } else {
-        prompt = tagIds?.length
-          ? `确定用选中的 ${tagIds.length} 个标签覆盖${scope}的全部原有标签？`
+        prompt = expectedTagNames?.length
+          ? `确定用标签「${expectedTagNames.join("、")}」覆盖${scope}的全部原有标签？`
           : `确定清空${scope}的全部标签？`;
       }
       if (!window.confirm(`${prompt}\n\n${names}${ids.length > 3 ? "\n…" : ""}`)) return;
@@ -199,7 +201,7 @@ export function TargetTable({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          action, ids, tagIds,
+          action, ids, tagIds, expectedTagNames,
           settingsRevisions: ids.map((id) => selected.get(id)),
         }),
       });
@@ -221,11 +223,11 @@ export function TargetTable({
     }
   }
 
-  function toggleBatchTag(id: number) {
-    setBatchTagIds((prev) => {
-      const next = new Set(prev);
-      if (next.has(id)) next.delete(id);
-      else next.add(id);
+  function toggleBatchTag({ id, name }: TagOption) {
+    setBatchTags((prev) => {
+      const next = new Map(prev);
+      if (next.get(id) === name) next.delete(id);
+      else next.set(id, name);
       return next;
     });
   }
@@ -348,7 +350,7 @@ export function TargetTable({
           <button
             type="button"
             disabled={batchLoading}
-            onClick={() => { setBatchTagMode(!batchTagMode); setBatchTagIds(new Set()); }}
+            onClick={() => { setBatchTagMode(!batchTagMode); setBatchTags(new Map()); }}
             className="rounded border border-zinc-700 px-2 py-0.5 text-xs text-sky-400 hover:bg-zinc-800"
           >
             设置标签
@@ -379,10 +381,11 @@ export function TargetTable({
             <button
               key={tag.id}
               type="button"
-              aria-pressed={batchTagIds.has(tag.id)}
-              onClick={() => toggleBatchTag(tag.id)}
+              aria-pressed={batchTags.get(tag.id) === tag.name}
+              disabled={batchLoading || (batchTags.size >= 20 && !batchTags.has(tag.id))}
+              onClick={() => toggleBatchTag(tag)}
               className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                batchTagIds.has(tag.id)
+                batchTags.get(tag.id) === tag.name
                   ? "border-sky-600 bg-sky-900/40 text-sky-300"
                   : "border-zinc-700 bg-zinc-800/60 text-zinc-400 hover:text-zinc-200"
               }`}
@@ -390,14 +393,23 @@ export function TargetTable({
               {tag.name}
             </button>
           ))}
-          <button
-            type="button"
-            disabled={batchLoading}
-            onClick={() => batchAction("setTags")}
-            className="rounded border border-sky-700 bg-sky-900/30 px-2 py-0.5 text-xs text-sky-300 hover:bg-sky-900/50"
-          >
-            {batchTagIds.size ? "覆盖标签" : "清空标签"}
-          </button>
+          {staleTags ? (
+            <span role="alert" className="text-xs text-amber-400">
+              所选标签已改名或删除。{" "}
+              <button type="button" className="text-sky-400 underline" onClick={() => setBatchTags(new Map())}>
+                重新选择标签
+              </button>
+            </span>
+          ) : (
+            <button
+              type="button"
+              disabled={batchLoading}
+              onClick={() => batchAction("setTags")}
+              className="rounded border border-sky-700 bg-sky-900/30 px-2 py-0.5 text-xs text-sky-300 hover:bg-sky-900/50"
+            >
+              {batchTags.size ? "覆盖标签" : "清空标签"}
+            </button>
+          )}
         </div>
       )}
 

@@ -1,6 +1,6 @@
 import { inArray } from "drizzle-orm";
 import { db, dbReady, schema, sqlite } from "@/lib/db";
-import { tagsForWrite } from "@/lib/tags";
+import { checkTagSelection, tagsForWrite } from "@/lib/tags";
 import type { TargetInput } from "@/lib/validate";
 
 const { targets, tags, targetTags } = schema;
@@ -13,7 +13,7 @@ export class TargetCommitUnknown extends Error {}
 /** 普通新增使用本地标签 ID，配置导入使用名称。每个目标单独提交，关联失败时一并回滚。 */
 export async function createTarget(input: TargetInput, names?: string[]): Promise<number> {
   await dbReady;
-  const { tagIds, ...fields } = input;
+  const { tagIds, expectedTagNames, ...fields } = input;
   const createdAt = Math.floor(Date.now() / 1000);
   const ensureTags = (tx: Writer) => names?.length
     ? tx.insert(tags).values([...names].sort().map((name) => ({ name, createdAt }))).onConflictDoNothing({ target: tags.name })
@@ -22,6 +22,7 @@ export async function createTarget(input: TargetInput, names?: string[]): Promis
     ? tagsForWrite(tx, names ? inArray(tags.name, names) : inArray(tags.id, tagIds))
     : null;
   function prepare(tx: Writer, found: Tag[]) {
+    if (!names) checkTagSelection(found, tagIds, expectedTagNames);
     const ordered = names
       ? names.map((name) => found.find((tag) => tag.name === name))
       : tagIds.map((id) => found.find((tag) => tag.id === id));

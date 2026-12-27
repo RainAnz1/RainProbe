@@ -10,6 +10,7 @@ export interface TargetInput {
   groupName: string;
   tagId: number | null;
   tagIds: number[];
+  expectedTagNames?: string[];
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -67,6 +68,14 @@ export function parseIds(value: unknown, limit: number): number[] | null {
     ids.add(id);
   }
   return [...ids];
+}
+
+/** 旧请求可以只传 ID。传入名称时必须与原始、无重复的 tagIds 逐项对应。 */
+export function parseExpectedTagNames(names: unknown, ids: unknown, count: number): string[] | null | undefined {
+  if (names === undefined) return undefined;
+  if (!Array.isArray(ids) || ids.length !== count || !Array.isArray(names) || names.length !== count ||
+      !names.every((name) => typeof name === "string")) return null;
+  return names;
 }
 
 /** 旧客户端可省略版本。已指定但无效或重复的版本不能退回无条件操作。 */
@@ -233,6 +242,8 @@ export function validateTargetInput(
   } else if (tagId !== null) {
     tagIds = [tagId];
   }
+  const expectedTagNames = parseExpectedTagNames(b.expectedTagNames, b.tagIds, tagIds.length);
+  if (expectedTagNames === null) return { ok: false, error: "标签名称与所选标签不匹配" };
 
   return {
     ok: true,
@@ -244,6 +255,7 @@ export function validateTargetInput(
       groupName,
       tagId,
       tagIds,
+      expectedTagNames,
       checkMethod: checkMethodRaw,
       httpScheme: httpSchemeRaw,
       httpPath,

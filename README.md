@@ -183,7 +183,7 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 
 ## 🔌 API 概览
 
-**升级到数据库结构 v19 前请先备份。** SQLite 和 PostgreSQL 在启动时自动为目标和检查记录增加版本列，存量样本保留并归入版本 0。请同时更新 Web 与 Worker，避免旧进程继续写入旧版本结果。旧版程序无法直接使用升级后的库，回退时应同时恢复备份。无需新增环境变量。
+**升级到数据库结构 v20 前请先备份。** SQLite 和 PostgreSQL 在启动时依次执行尚未应用的迁移。v19 为目标和检查记录增加版本列，存量样本保留并归入版本 0。v20 补齐旧库缺失的有效主标签关联，并扩展 PostgreSQL 的证书日期范围。修改日期列需要锁表，详见[升级说明](docs/postgres.md#升级到结构版本-20)。请同时更新 Web 与 Worker，避免旧进程继续写入旧版本结果。回退旧版程序时需同时恢复备份。无需新增环境变量。
 
 - `GET /api/targets` 保留原有 `status` 和最后一次探测值。展示当前状态请读 `monitoringStatus`，恢复确认期间可用 `recoveryCount` 与 `target.recoveryThreshold` 显示进度，`lastErrorKind` 为最近一次探测的错误类别。
 - `GET /api/targets` 的每行新增 `quality24h`，包含总轮数 `total`、失败轮数 `failed`、重试后成功轮数 `retried`、首试成功率 `firstTryPct` 和平均延迟 `avgLatencyMs`。可用率仍读 `uptime24h`。
@@ -199,7 +199,8 @@ docker compose -p rainprobe -f docker-compose.yml -f deploy/compose.nas.yml up -
 - 总览批量启停只提交需要改变状态的目标。批量操作会附带 `settingsRevisions` 数组，与 `ids` 逐一对应。只要提交的目标中有一个已变更或被删除，整批返回 `409`。旧客户端仍可省略版本数组。
 - 新增、编辑或导入目标时，`port` 可省略或填写 1–65535 的十进制整数。请使用完整的 IPv4 地址，去除前导零。HTTP 或证书监控使用的 `httpHostHeader` 接受主机名和可选端口，IPv6 请加方括号，不可填入完整网址。
 - 对 `/api/tags/:id` 发起 `PATCH` 或 `DELETE` 时，可在 JSON 请求体中同时传入 `expectedName` 和 `expectedTargetCount`（原名称和关联目标数）。只传一项返回 `400`，名称或数量已变更时返回 `409` 和 `STALE_TAG`，不保存改动。关联对象互换但数量不变时不会触发冲突。旧客户端可同时省略两项，删除仍可不带请求体。
-- `PUT /api/admin/show` 在开启节点地址展示时可传 `expectedHost`，与当前主机不一致时返回 `409`。面板会自动传入管理员看到的地址。
+- 新增、编辑目标及批量 `setTags` 支持可选的 `expectedTagNames`，按顺序与不重复的 `tagIds` 逐项对应。格式不符返回 `400`。标签改名或删除返回 `409 STALE_TAG`，不写入本次变更。旧编辑页遇到 `409 STALE_TARGET` 时保留草稿，可另开最新编辑页对照。
+- `PUT /api/admin/show` 保存节点时，面板提交 `expectedHost`、明确的 `published` 和原配置 `expectedDisplay`（`alias`、`published`、`showAddress`、`groupId`，首次配置传 `null`）。保存分组时一并提交原分组列表 `expectedGroups`。原值已变化时返回 `409`，防止旧页面恢复已撤下的节点或地址。旧客户端可省略这些校验字段。
 
 ### 迁移目标配置
 
