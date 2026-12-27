@@ -5,6 +5,7 @@ import { test } from "node:test";
 import type { Target } from "@/lib/db";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
 import { httpCheck } from "@/lib/probes/http";
+import { httpStatusFromError } from "@/lib/probes/probe-error";
 
 async function withServer(
   handler: http.RequestListener,
@@ -51,6 +52,17 @@ test("HTTP 探测展示期望状态码范围", async () => {
     });
     assert.equal(result.ok, false);
     assert.equal(result.error, "HTTP 503（期望 200-299）");
+    assert.equal(httpStatusFromError(result.error), 503);
+  });
+});
+
+test("HTTP 404 在期望范围内算成功，不产生失败状态码", async () => {
+  await withServer((_req, res) => res.writeHead(404).end(), async (port) => {
+    const result = await httpCheck(`http://127.0.0.1:${port}/`, 1000, {
+      expectedStatusMin: 404, expectedStatusMax: 404,
+    });
+    assert.equal(result.ok, true);
+    assert.equal(httpStatusFromError(result.error), null);
   });
 });
 
@@ -98,5 +110,6 @@ test("目标探测按配置重试并可在后续尝试恢复", async () => {
     const result = await runProbeForTarget(target);
     assert.equal(result.ok, true);
     assert.equal(requests, 2);
+    assert.equal(httpStatusFromError(result.error), null);
   });
 });

@@ -20,6 +20,11 @@ export function formatDateTime(
   );
 }
 
+export function minuteToTime(value: number | null | undefined): string {
+  if (value === null || value === undefined) return "";
+  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
+}
+
 /** datetime-local 不含时区。维护窗口的输入与面板显示统一用北京时间。 */
 export function maintenanceInput(ts: number | null | undefined): string {
   return ts ? new Date((ts + 8 * 3600) * 1000).toISOString().slice(0, 16) : "";

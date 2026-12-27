@@ -2,6 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { loginDestination } from "@/lib/login-destination";
 
 interface SessionState {
   role: "admin" | "viewer";
@@ -55,13 +56,7 @@ export default function LoginPage() {
         setToken("");
         setMessage(data.usedPreviousToken ? "已使用旧令牌登录，请尽快完成轮换" : "管理员登录成功");
         const next = new URLSearchParams(window.location.search).get("next");
-        const destination =
-          next && /^\/(?:targets(?:\/\d+(?:\/edit)?|\/new)|incidents|alerts|tags|system|security)$/.test(next)
-            ? next
-            : "/";
-        const hash = window.location.hash;
-        const section = /^\/targets\/\d+$/.test(destination) && (hash === "#reachability" || hash === "#quality");
-        window.location.assign(section ? destination + hash : destination);
+        window.location.assign(loginDestination(next, window.location.hash));
         return;
       }
       setIsError(true);

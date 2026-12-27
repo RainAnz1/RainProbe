@@ -1,6 +1,6 @@
 import { createHmac, randomUUID } from "node:crypto";
 import nodemailer from "nodemailer";
-import { and, desc, eq, gt, lte } from "drizzle-orm";
+import { and, desc, eq, gt, isNotNull } from "drizzle-orm";
 import { db, dbReady, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { targetAlertDecision, type TargetAlertKind } from "@/lib/alert-rules";
@@ -8,6 +8,7 @@ import { botSigned, botUrlConfigured, botUrlReady, sendBot, writeOutbox, type No
 import { feishuSettingsStatus, readFeishuConfiguration } from "@/lib/feishu-settings";
 import { formatDateTime, formatDuration } from "@/lib/format";
 import { currentCheckTarget } from "@/lib/jobs/incidents";
+import { notificationIdForDelivery } from "@/lib/incident-trace";
 
 export const ALERT_CHANNELS = ["telegram", "email", "webhook", "feishu", "bot"] as const;
 export type AlertChannel = (typeof ALERT_CHANNELS)[number];
@@ -449,18 +450,12 @@ export async function sendTestAlert(channel: AlertChannel): Promise<AlertDeliver
 
 export async function listAlertDeliveries(limit = 100, channel?: AlertChannel) {
   await dbReady;
-  const { alertsLog, notificationOutbox: outbox, targets } = schema;
+  const { alertsLog, notificationOutbox: outbox, targets, incidents } = schema;
   const recent = db.select().from(alertsLog)
     .where(channel ? eq(alertsLog.channel, channel) : undefined)
     .orderBy(desc(alertsLog.ts), desc(alertsLog.id))
     .limit(Math.min(Math.max(limit, 1), 500))
     .as("recent");
-  // 同一个键可能在去重窗口结束后复用。按 (dedup_key, ts) 取投递当时最近的通知。
-  const notificationId = db.select({ id: outbox.id }).from(outbox)
-    .where(and(eq(outbox.dedupKey, recent.dedupKey), lte(outbox.ts, recent.ts)))
-    .orderBy(desc(outbox.ts), desc(outbox.id))
-    .limit(1);
-
   return db.select({
     id: recent.id,
     ts: recent.ts,
@@ -472,10 +467,17 @@ export async function listAlertDeliveries(limit = 100, channel?: AlertChannel) {
     attempt: recent.attempt,
     nextRetryAt: recent.nextRetryAt,
     incidentId: outbox.incidentId,
+    // 事件按开始时间清理，投递按发送时间清理。保留历史编号，单独标明链接是否可用。
+    incidentAvailable: isNotNull(incidents.id).mapWith(Boolean),
     action: outbox.action,
     targetId: targets.id,
   }).from(recent)
-    .leftJoin(outbox, eq(outbox.id, notificationId))
+    .leftJoin(outbox, eq(outbox.id, notificationIdForDelivery(recent)))
     .leftJoin(targets, eq(targets.id, outbox.targetId))
+    .leftJoin(incidents, and(
+      eq(incidents.id, outbox.incidentId),
+      eq(incidents.targetId, targets.id),
+      eq(incidents.kind, outbox.kind),
+    ))
     .orderBy(desc(recent.ts), desc(recent.id));
 }

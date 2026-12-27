@@ -1,6 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { formatDuration, formatRelative, formatUptime, maintenanceInput, maintenanceTimestamp } from "@/lib/format";
+import { formatDuration, formatRelative, formatUptime, maintenanceInput, maintenanceTimestamp, minuteToTime } from "@/lib/format";
+
+test("静默时间在编辑页和详情页使用相同的 24 小时格式", () => {
+  assert.equal(minuteToTime(undefined), "");
+  assert.equal(minuteToTime(null), "");
+  assert.equal(minuteToTime(0), "00:00");
+  assert.equal(minuteToTime(65), "01:05");
+  assert.equal(minuteToTime(1439), "23:59");
+});
 
 test("维护窗口按北京时间跨日，未改截止时间时保留秒数", () => {
   const original = Date.UTC(2026, 11, 31, 16, 5, 37) / 1000;

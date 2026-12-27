@@ -1,30 +1,9 @@
 import tls from "node:tls";
 import { isIP } from "node:net";
+import { SSL_STATUS_LABELS, type SslStatus } from "@/lib/ssl-status";
 import type { PingOutcome } from "./tcp";
 
-export const SSL_STATUSES = [
-  "valid",
-  "expired",
-  "not_yet_valid",
-  "hostname_mismatch",
-  "self_signed",
-  "untrusted_chain",
-  "connection_error",
-  "unknown",
-] as const;
-
-export type SslStatus = (typeof SSL_STATUSES)[number];
-
-export const SSL_STATUS_LABELS: Record<SslStatus, string> = {
-  valid: "证书有效",
-  expired: "证书已过期",
-  not_yet_valid: "证书尚未生效",
-  hostname_mismatch: "域名不匹配",
-  self_signed: "自签名证书",
-  untrusted_chain: "证书链不可信",
-  connection_error: "TLS 连接失败",
-  unknown: "证书状态未知",
-};
+export { SSL_STATUSES, SSL_STATUS_LABELS, type SslStatus } from "@/lib/ssl-status";
 
 export interface SslChainItem {
   subject: string | null;

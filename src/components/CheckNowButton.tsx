@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { httpStatusFamily, httpStatusFromError } from "@/lib/probes/probe-error";
 
 export function CheckNowButton({ targetId, settingsRevision }: { targetId: number; settingsRevision: number }) {
   const router = useRouter();
@@ -26,12 +27,15 @@ export function CheckNowButton({ targetId, settingsRevision }: { targetId: numbe
         setUnauthorized(true);
         return;
       }
-      const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string; retryCount?: number };
+      const data = (await res.json()) as {
+        ok?: boolean; latencyMs?: number | null; error?: string | null; errorKind?: string | null; retryCount?: number;
+      };
       if (!res.ok) {
         setResult({ text: data.error ?? "请求失败，请稍后重试" });
         if (res.status === 409 || res.status === 404) router.refresh();
         return;
       }
+      const status = data.ok === false && data.errorKind === "http_status" ? httpStatusFromError(data.error) : null;
       setResult({
         revision: settingsRevision,
         text: data.ok
@@ -40,7 +44,7 @@ export function CheckNowButton({ targetId, settingsRevision }: { targetId: numbe
             : data.latencyMs !== null && data.latencyMs !== undefined
               ? `延迟 ${data.latencyMs} ms`
               : "可达"
-          : `失败：${data.error ?? "未知错误"}`,
+          : `失败${status === null ? "" : ` · ${httpStatusFamily(status)}`}：${data.error ?? "未知错误"}`,
       });
       router.refresh();
     } catch {

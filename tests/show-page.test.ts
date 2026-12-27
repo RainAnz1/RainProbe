@@ -207,3 +207,56 @@ test("旧公开设置不能恢复已撤下的节点或地址，也不能覆盖�
   assert.deepEqual((await readShowSettings()).groups, []);
   assert.equal((await put({ groups, expectedGroups: null })).status, 400);
 });
+
+test("公开名单同时读取最新本机探测与连接事件，隐藏延迟时不查询耗时", async (t) => {
+  process.env.AUTH_ENABLED = "true";
+  process.env.ADMIN_TOKEN = "show-test-password";
+  const { db, schema, sqlite } = await import("@/lib/db");
+  assert.ok(sqlite && path.dirname(sqlite.name) === dir);
+  const { publicServices } = await import("@/lib/show-page");
+  const now = 1_800_000_000;
+  await db.delete(schema.showTargets);
+  await db.delete(schema.showSettings);
+  await db.insert(schema.showSettings).values({ id: 1, enabled: true, showLatency: false });
+  const aliases = ["A", "B", "C", "D", "E"];
+  const targets = await db.insert(schema.targets).values(aliases.map((name) => ({
+    name: `内部名称${name}`, host: `${name}.example.test`, probeRevision: 2, recoveryThreshold: 2, createdAt: now - 300,
+  }))).returning();
+  const [retry, pending, ssl, recovering, hidden] = targets;
+  await db.insert(schema.showTargets).values(targets.map(({ id }, index) => ({
+    targetId: id, alias: aliases[index], published: id !== hidden.id, showAddress: true,
+  })));
+  const sample = { ts: now, revision: 2, method: "tcp", ok: true, latencyMs: 17 };
+  await db.insert(schema.probeResults).values([
+    { ...sample, targetId: retry.id, ok: false, error: "内部错误" },
+    { ...sample, targetId: retry.id, retryCount: 1, latencyMs: 0 },
+    { ...sample, targetId: pending.id, revision: 1, ok: false },
+    { ...sample, targetId: ssl.id },
+    { ...sample, targetId: recovering.id, ts: now - 60 },
+    { ...sample, targetId: recovering.id },
+    { ...sample, targetId: hidden.id },
+  ]);
+  await db.insert(schema.incidents).values([
+    { targetId: ssl.id, kind: "ssl", summary: "内部证书告警", startedAt: now - 120 },
+    { targetId: recovering.id, kind: "down", summary: "内部连接告警", startedAt: now - 120 },
+  ]);
+  const prepare = t.mock.method(sqlite, "prepare");
+  const services = await publicServices(now);
+  assert.ok(services);
+  assert.deepEqual(services.map((s) => [s.alias, s.status, s.last, s.uptime]), [
+    ["A", "degraded", now, 50], ["B", "pending", null, 0],
+    ["C", "up", now, 100], ["D", "recovering", now, 100],
+  ]);
+  assert.ok(services.every((s) => s.address === null && s.lastLatency === null && s.latencyDays === null));
+  assert.doesNotMatch(JSON.stringify(services), /内部|example\.test|hasOpenDownIncident|retryCount|revision|threshold/);
+  // 设置、名单各一次，其余只有各目标的日统计。
+  assert.ok(prepare.mock.callCount() <= 2 + services.length);
+  for (const call of prepare.mock.calls) assert.doesNotMatch(call.arguments[0], /latency_ms/i);
+
+  await db.update(schema.showSettings).set({ showLatency: true });
+  prepare.mock.resetCalls();
+  const timed = await publicServices(now);
+  assert.ok(timed);
+  assert.deepEqual(timed.map((s) => s.lastLatency), [0, null, 17, 17]);
+  assert.ok(prepare.mock.callCount() <= 2 + 2 * timed.length);
+});

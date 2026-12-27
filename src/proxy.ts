@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { authEnabled, getAuthState } from "@/lib/admin-session";
+import { loginDestination } from "@/lib/login-destination";
 
 const publicPages = new Set(["/login", "/show", "/status", "/favicon.ico", "/icon.svg"]);
 
@@ -17,7 +18,7 @@ export function proxy(req: NextRequest) {
   const login = req.nextUrl.clone();
   login.pathname = "/login";
   login.search = "";
-  login.searchParams.set("next", path);
+  login.searchParams.set("next", path === "/incidents" ? loginDestination(path + req.nextUrl.search) : path);
   return NextResponse.redirect(login);
 }
 

@@ -3,6 +3,7 @@ import { afterEach, before, beforeEach, test } from "node:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
+import { loginDestination } from "@/lib/login-destination";
 
 process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-auth-"));
@@ -15,6 +16,22 @@ let auth: AuthModule;
 let audit: AuditModule;
 let db: DbModule["db"];
 let schema: DbModule["schema"];
+
+test("登录后保留单个事件编号和已知目标锚点，丢弃其他跳转参数", () => {
+  assert.equal(loginDestination("/incidents?id=42"), "/incidents?id=42");
+  assert.equal(loginDestination("/incidents?id=%2342&other=discard"), "/incidents?id=42");
+  for (const input of ["id=0", "id=1&id=2", "id=-1", "id=1e2", "id=99999999999999999999", "id=abc"]) {
+    assert.equal(loginDestination("/incidents?" + input), "/incidents");
+  }
+  for (const section of ["#quality", "#reachability", "#certificate"]) {
+    assert.equal(loginDestination("/targets/7", section), "/targets/7" + section);
+    assert.equal(loginDestination("/targets/7/edit", section), "/targets/7/edit");
+  }
+  assert.equal(loginDestination("/targets/7", "#other"), "/targets/7");
+  for (const input of [null, "//example.test", "https://example.test", "/alerts?next=/tags", "/api/auth/session"]) {
+    assert.equal(loginDestination(input), "/");
+  }
+});
 
 before(async () => {
   const dbModule = await import("@/lib/db");
