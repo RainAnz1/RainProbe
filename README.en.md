@@ -77,6 +77,8 @@ See [.env.example](.env.example) for channel credentials, login rate limits, ses
 
 ### Checks and alerts
 
+- Search the dashboard by address and port, such as `api.example.com:443` or `[2001:db8::1]:443`, or by a custom Host header. Names, hosts and tags still support partial matches.
+- Select **证书需关注** to find enabled targets with a certificate error or at most 30 days left. Open the certificate status to inspect the latest check. If TLS fails, a separate section shows the last certificate retrieved under the same configuration. When the fingerprint differs from the previous retrieval, expand the technical details to compare both SHA-256 fingerprints. Different servers can present different certificates.
 - Paste an HTTP(S) URL in the host field and choose to fill in the scheme, port, and request path. Remove sensitive query parameters before saving. You can also split a host and port such as `[2001:db8::1]:443` without changing the check method. The HTTP Host override also determines the certificate hostname. ICMP checks ignore the port. The form leaves certificate monitoring off for new ICMP targets unless selected. Certificate checks use the configured port independently.
 - Daily quiet hours follow the deployment time zone (`TZ`). Enter one-time maintenance deadlines in Beijing time (UTC+8). The API still takes Unix seconds.
 - In **System** (`/system`), set the availability check interval from 1 to 1,440 minutes. The default is 5 minutes. A failed round can trigger an outage alert, while a round that succeeds after a retry can trigger an instability alert. A target recovers after its configured number of consecutive checks succeed without retries.
@@ -85,6 +87,7 @@ See [.env.example](.env.example) for channel credentials, login rate limits, ses
 - Dashboard refreshes pause in hidden tabs and resume when visible. Background checks continue. The latency chart breaks the line where a gap clearly exceeds three current check intervals. Missing samples do not count as failures.
 - In **Alerts** (`/alerts`), match Feishu deliveries to incident IDs, review retries, open target diagnostics, or send a test notification. Clearing the dashboard settings may switch delivery to a different group configured through environment variables. Saving with a blank signing secret disables signing.
 - Set `ALERT_PANEL_URL` to a dashboard URL that group members can reach to add a diagnostic link to Feishu alerts. Cards include an incident ID to link outage, escalation, and recovery messages.
+- Paste an ID such as `#123` into **Incidents** or follow the incident number from target details or Feishu deliveries. The dashboard shows up to 20 recent notifications for that incident and up to 100 delivery attempts across them, including channel, time and result.
 
 A separate [Feishu gateway](services/feishu-gateway/README.md) can route alerts from RainProbe, Prometheus Alertmanager, Grafana Alerting, and Sentry to multiple groups.
 
@@ -104,6 +107,7 @@ The status banner, last check time, and availability summary follow the selected
 
 **Back up the database before upgrading.** SQLite and PostgreSQL automatically migrate to schema v20 on startup. Version 19 starts existing targets and samples at revision zero. Version 20 restores missing links to existing primary tags and widens PostgreSQL certificate dates to 64-bit integers. Allow time for the table lock on large certificate histories. Upgrade the web and worker processes together. Restore the pre-upgrade backup if you roll back to an older release. No new environment variables are required.
 
+- The dashboard route `/incidents?id=123` and certificate comparison use existing records and require no additional migration or configuration. Delivery records in `GET /api/admin/alerts` include `incidentAvailable` to indicate whether the linked incident still exists. The original `incidentId` is retained. `GET /api/targets/:id/ssl` still returns the latest 90 checks across configurations.
 - The target list keeps the original `status` field. Use `monitoringStatus` for the current state and `recoveryCount` for progress. The summary counts `recovering`, `stale`, and `disabled` separately from `up`, `down`, `degraded`, and `pending`. All seven counts add up to `total`.
 - Overall health reports `degraded` (HTTP 200) while waiting for the first heartbeat or when jobs fail or run overdue. New SSL alert keys include the incident ID so a recurrence within ten days can trigger its own notification. Deduplicate using the complete [notification ID](docs/integrations.md#id-的去重语义).
 - Changing a host hides its address on the public page. The alias and group remain. For stale edit protection on `PUT /api/admin/show`, send `expectedHost`, an explicit `published` flag, and `expectedDisplay` containing the previous `alias`, `published`, `showAddress`, and `groupId`. Use `null` for the first save. Group edits can include the previous `expectedGroups` list. Conflicts return HTTP 409.
