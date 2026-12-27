@@ -1,4 +1,4 @@
-import { and, eq, exists, isNull, sql } from "drizzle-orm";
+import { and, eq, exists, gt, isNotNull, isNull, notExists, sql } from "drizzle-orm";
 import type { TargetAlertKind } from "@/lib/alert-rules";
 import { db, schema, sqlite, type Target } from "@/lib/db";
 import { getRecentLocalProbes } from "@/lib/queries";
@@ -26,14 +26,18 @@ function activeCheck(target: Target, kind: TargetAlertKind, probeId?: number) {
 
 /** 网络请求期间目标可能已被修改或停用。复读时也取得最新静默和维护设置。 */
 export async function currentCheckTarget(
-  checked: Target, kind: TargetAlertKind, openIncidentId?: number | null,
+  checked: Target, kind: TargetAlertKind, incidentId?: number | null, phase: "open" | "resolved" = "open",
 ): Promise<Target | undefined> {
+  const sameKind = and(eq(incidents.targetId, checked.id), eq(incidents.kind, kind));
   const [current] = await db.select().from(targets).where(and(
     activeCheck(checked, kind),
-    openIncidentId == null ? undefined : exists(db.select({ id: incidents.id }).from(incidents).where(and(
-      eq(incidents.id, openIncidentId), eq(incidents.targetId, checked.id),
-      eq(incidents.kind, kind), isNull(incidents.resolvedAt),
+    incidentId == null ? undefined : exists(db.select({ id: incidents.id }).from(incidents).where(and(
+      sameKind, eq(incidents.id, incidentId),
+      phase === "resolved" ? isNotNull(incidents.resolvedAt) : isNull(incidents.resolvedAt),
     ))),
+    // 同秒复发也按编号排序。新事件即使又已关闭，也不应再发上一次的恢复。
+    phase === "resolved" && incidentId != null ? notExists(db.select({ id: incidents.id }).from(incidents)
+      .where(and(sameKind, gt(incidents.id, incidentId)))) : undefined,
   )).limit(1);
   return current;
 }

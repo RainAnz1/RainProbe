@@ -341,9 +341,9 @@ export async function sendAlert(
   options: { channels?: AlertChannel[]; bypassDedup?: boolean; canContinue?: () => Promise<boolean> } = {},
 ): Promise<AlertDeliveryResult[]> {
   await dbReady;
+  const feishu = readFeishuConfiguration();
   await writeOutbox(msg, { bypassDedup: options.bypassDedup });
 
-  const feishu = readFeishuConfiguration();
   const configured = alertChannelsConfigured(feishu);
   const channels = options.channels?.filter((channel) => configured.includes(channel)) ?? configured;
   const results: AlertDeliveryResult[] = [];
@@ -359,9 +359,14 @@ export async function sendAlert(
       continue;
     }
 
-    // 前一渠道的网络等待可能跨过恢复、停用或静默时间。不要继续投递已失效的通知。
-    if (options.canContinue && results.some((r) => r.status === "sent" || r.status === "failed")
-        && !(await options.canContinue())) break;
+    // 入队、去重和前一渠道的网络等待期间均可能发生恢复、复发或停用。
+    if (options.canContinue && !(await options.canContinue())) break;
+    if (channel === "feishu") {
+      // 本次消息只发给原定机器人。配置变更时既不沿用旧凭据，也不转发到新群。
+      const current = readFeishuConfiguration();
+      if (current.source !== feishu.source || current.credentials?.url !== feishu.credentials?.url ||
+          current.credentials?.secret !== feishu.credentials?.secret) continue;
+    }
     const ts = nowSec();
     const attempt = previous && !previous.ok ? previous.attempt + 1 : 1;
     let error: string | null = null;
@@ -394,9 +399,9 @@ export async function sendTargetAlert(
   now = Math.floor(Date.now() / 1000),
 ): Promise<{ decision: ReturnType<typeof targetAlertDecision>; deliveries: AlertDeliveryResult[] }> {
   const escalation = msg.event?.action === "escalate";
-  const openId = escalation || msg.event?.action === "open" ? msg.event?.incidentId : undefined;
+  const resolved = msg.event?.action === "resolved";
   async function currentRecipient() {
-    const target = await currentCheckTarget(checked, kind, openId);
+    const target = await currentCheckTarget(checked, kind, msg.event?.incidentId, resolved ? "resolved" : "open");
     // 升级文案和去重键依赖生成时的阶梯。若已变更，不能用旧等级投递。
     if (escalation && (!target?.alertEscalationEnabled || target.alertEscalationSteps !== checked.alertEscalationSteps)) {
       return undefined;

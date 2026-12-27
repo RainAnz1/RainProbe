@@ -168,6 +168,57 @@ test("投递记录只关联发送当时最近的同键通知，保留无匹配�
   ]);
 });
 
+test("入队后、首个渠道发出前事件状态已变化，保留入队历史但停止发送", async (t) => {
+  const { db, schema } = await import("@/lib/db");
+  const { sendAlert } = await import("@/lib/alerts");
+  process.env.ALERT_WEBHOOK_URL = "https://webhook.example.invalid/notify";
+  t.after(() => { delete process.env.ALERT_WEBHOOK_URL; });
+  const sends = t.mock.method(globalThis, "fetch", async () => Response.json({}));
+  const key = "down:resolved:prior";
+  const result = await sendAlert({
+    title: "恢复", body: "已连通", dedupKey: key, dedupWindowSec: 0,
+    event: { kind: "down", action: "resolved", incidentId: 12 },
+  }, { canContinue: async () => false });
+  assert.deepEqual(result, []);
+  assert.equal(sends.mock.callCount(), 0);
+  const outbox = schema.notificationOutbox;
+  assert.equal((await db.select().from(outbox).where(eq(outbox.dedupKey, key))).length, 1);
+});
+
+test("等待 Webhook 期间清除或切换飞书配置，不向原群、环境变量群或新群转发本次通知", async (t) => {
+  const { sendAlert } = await import("@/lib/alerts");
+  const { saveFeishuSettings, clearFeishuSettings } = await import("@/lib/feishu-settings");
+  const webhook = "https://webhook.example.invalid/notify";
+  const url = "https://open.feishu.cn/open-apis/bot/v2/hook/";
+  process.env.ALERT_WEBHOOK_URL = webhook;
+  process.env.ALERT_FEISHU_WEBHOOK_URL = url + "fallback";
+  process.env.ALERT_BOT_URL = "https://bot.example.invalid/notify";
+  t.after(async () => {
+    delete process.env.ALERT_WEBHOOK_URL;
+    delete process.env.ALERT_FEISHU_WEBHOOK_URL;
+    delete process.env.ALERT_BOT_URL;
+    await clearFeishuSettings();
+  });
+  const urls: string[] = [];
+  t.mock.method(globalThis, "fetch", async (input: RequestInfo | URL) => {
+    urls.push(String(input));
+    if (input === webhook) {
+      if (urls.length === 1) await clearFeishuSettings();
+      else await saveFeishuSettings({ url: url + "new", secret: "" });
+    }
+    return Response.json({ code: 0 });
+  });
+  for (const action of ["clear", "replace"]) {
+    await saveFeishuSettings({ url: url + "original", secret: "" });
+    const deliveries = await sendAlert({
+      title: "连接异常", body: "timeout", dedupKey: `changed-feishu:${action}`, dedupWindowSec: 60,
+      event: { kind: "down", action: "open" },
+    });
+    assert.deepEqual(deliveries.map((item) => [item.channel, item.status]), [["webhook", "sent"], ["bot", "sent"]]);
+  }
+  assert.deepEqual(urls, [webhook, process.env.ALERT_BOT_URL, webhook, process.env.ALERT_BOT_URL]);
+});
+
 test("辅助可达性飞书卡片标明实际检查范围，事件流保留业务端口", async (t) => {
   const { db, schema } = await import("@/lib/db");
   const { sendAlert } = await import("@/lib/alerts");

@@ -83,23 +83,25 @@ export async function probeTarget(target: Target) {
   }
   const current = await currentCheckTarget(target, "down");
   if (!current) return null;
-  await db.insert(schema.probeResults).values({
+  const [inserted] = await db.insert(schema.probeResults).values({
     ...result,
     targetId: target.id,
     revision: target.probeRevision,
     ts,
     method: target.checkMethod,
-  });
-  await reconcileDownIncident(current);
+  }).returning({ id: schema.probeResults.id });
+  await reconcileDownIncident(current, inserted.id);
   return result;
 }
 
-export async function reconcileDownIncident(target: Target): Promise<void> {
+export async function reconcileDownIncident(target: Target, insertedId?: number): Promise<void> {
   if (!target.enabled) return;
   const now = Math.floor(Date.now() / 1000);
   const recent = await getRecentLocalProbes(target, target.recoveryThreshold, now);
   const latest = recent[0];
   if (!latest) return;
+  // 晚到的旧样本不能代替新探测重复发故障通知，但可能刚好补齐连续成功次数。
+  if (insertedId !== undefined && latest.id !== insertedId && !isCleanProbe(latest)) return;
 
   const open = await findOpenIncident(target, "down", latest.id);
   const icmp = target.checkMethod === "icmp";

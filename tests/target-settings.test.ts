@@ -328,6 +328,45 @@ test("首个渠道投递时事件已恢复，停止发送其余故障通知，�
   assert.deepEqual((await db.select().from(schema.alertsLog)).map((item) => item.channel), ["webhook"]);
 });
 
+for (const recoveredAgain of [false, true]) {
+  test(`首个渠道发送恢复时同秒复发${recoveredAgain ? "并再次恢复" : ""}，其余渠道不再收到旧恢复`, async (t) => {
+    const { db, schema, read } = await fixture(t);
+    const { openIncident, resolveIncident } = await import("@/lib/jobs/incidents");
+    const { sendTargetAlert } = await import("@/lib/alerts");
+    const { target } = await read();
+    const [incident] = await db.select().from(schema.incidents).orderBy(schema.incidents.id);
+    assert.ok(await resolveIncident(incident.id, now));
+    const webhook = "https://hook.example.invalid/alert";
+    process.env.ALERT_WEBHOOK_URL = webhook;
+    process.env.ALERT_FEISHU_WEBHOOK_URL = "https://feishu.example.invalid/notify";
+    t.after(() => {
+      delete process.env.ALERT_WEBHOOK_URL;
+      delete process.env.ALERT_FEISHU_WEBHOOK_URL;
+    });
+    const urls: string[] = [];
+    t.mock.method(globalThis, "fetch", async (url: RequestInfo | URL) => {
+      urls.push(String(url));
+      if (urls.length === 1) {
+        const next = await openIncident(target, "down", "再次异常", now);
+        assert.ok(next);
+        if (recoveredAgain) assert.ok(await resolveIncident(next.id, now));
+      }
+      return Response.json({ code: 0 });
+    });
+    const send = () => sendTargetAlert(target, "down", {
+      title: "恢复", body: "已连通", dedupKey: `down:resolved:${incident.id}`, dedupWindowSec: 0,
+      event: { kind: "down", action: "resolved", incidentId: incident.id },
+      feishu: { eventName: "已恢复", durationSec: 300, detail: "已连通" },
+    });
+    const first = await send();
+    assert.deepEqual(first.deliveries.map((item) => [item.channel, item.status]), [["webhook", "sent"]]);
+    assert.equal((await send()).decision.reason, "target_changed");
+    assert.deepEqual(urls, [webhook]);
+    const history = await db.select().from(schema.notificationOutbox);
+    assert.deepEqual(history.map((row) => [row.action, row.incidentId]), [["resolved", incident.id]]);
+  });
+}
+
 test("升级前事件已经关闭时不再发出持续故障通知", async (t) => {
   const { db, schema, read } = await fixture(t);
   const { resolveIncident } = await import("@/lib/jobs/incidents");

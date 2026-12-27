@@ -1,6 +1,8 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
+import { EventEmitter } from "node:events";
 import http from "node:http";
+import net from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -92,6 +94,46 @@ test("宕机事件：开启一次、不重复开启、恢复后关闭", async ()
   const afterUp = openIncidents(id);
   assert.equal(afterUp.length, 1);
   assert.ok(afterUp[0].resolvedAt !== null);
+});
+
+test("晚到的成功探测不重发较新的故障，补齐连续成功次数时当轮恢复", async (t) => {
+  const { probeTarget } = await import("@/lib/jobs/probe");
+  let now = 1_800_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const id = insertTarget(true, "overlap", 2);
+  const target = db.select().from(schema.targets).where(eq(schema.targets.id, id)).get()!;
+  const socket = Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {} });
+  t.mock.method(net, "connect", () => socket);
+  process.env.ALERT_FEISHU_WEBHOOK_URL = "https://feishu.example.invalid/hook";
+  t.after(() => { delete process.env.ALERT_FEISHU_WEBHOOK_URL; });
+  const first = probeTarget(target);
+  const messages: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
+    messages.push(String(init?.body));
+    if (messages.length === 1) {
+      // 较新的故障通知仍在发送，发送记录尚未写入。
+      socket.emit("connect");
+      await first;
+    }
+    return Response.json({ code: 0 });
+  });
+  now++;
+  insertProbe(id, now, false);
+  await reconcile(id);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /【告警】/);
+
+  now++;
+  const late = probeTarget(target);
+  now++;
+  insertProbe(id, now, true);
+  await reconcile(id);
+  assert.equal(openIncidents(id)[0].resolvedAt, null);
+  socket.emit("connect");
+  await late;
+  assert.equal(openIncidents(id)[0].resolvedAt, now);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1], /【恢复】/);
 });
 
 test("ICMP 异常和恢复均不把独立证书端口作为探测对象", async (t) => {
