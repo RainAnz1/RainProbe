@@ -5,7 +5,7 @@ import { Badge } from "@/components/ui";
 import { formatRelative } from "@/lib/format";
 import { getJobHealth, getMonitoringHealth, getWorkerHealth } from "@/lib/health";
 import { PROBE_ERROR_LABELS } from "@/lib/probes/probe-error";
-import { SSL_STATUS_LABELS } from "@/lib/probes/ssl";
+import { certificateAttentionLabel } from "@/lib/ssl-status";
 import { getTargetsWithStatus, summarize, type TargetWithStatus } from "@/lib/queries";
 import { readProbeSettings } from "@/lib/probe-settings";
 import { getTagsWithCount } from "@/lib/tags";
@@ -21,11 +21,8 @@ function attentionReasons(row: TargetWithStatus) {
   if (row.monitoringStatus === "recovering") {
     reasons.push(`恢复确认中 · 连续成功 ${row.recoveryCount}/${row.target.recoveryThreshold} 次`);
   }
-  if (row.target.sslMonitor && row.sslStatus && row.sslStatus !== "valid") {
-    reasons.push(SSL_STATUS_LABELS[row.sslStatus]);
-  } else if (row.target.sslMonitor && row.sslDaysLeft !== null && row.sslDaysLeft <= 30) {
-    reasons.push(`证书剩余 ${row.sslDaysLeft} 天`);
-  }
+  const certificate = certificateAttentionLabel(row);
+  if (certificate) reasons.push(certificate);
   if (row.gfwVerdict === "suspected_blocked") reasons.push("疑似被墙");
   if (!reasons.length && row.hasOpenIncident) reasons.push("仍有未关闭事件");
   return reasons;

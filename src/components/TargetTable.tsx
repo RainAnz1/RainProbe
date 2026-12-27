@@ -5,21 +5,12 @@ import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge, StatusBadge } from "@/components/ui";
 import { TargetExport, TargetImport } from "@/components/TargetTransfer";
-import type { MonitoringStatus, TargetWithStatus } from "@/lib/queries";
+import type { TargetWithStatus } from "@/lib/queries";
 import { formatDateTime, formatLatency, formatRelative, formatUptime } from "@/lib/format";
 import { GFW_VERDICT_LABEL, type GfwVerdict } from "@/lib/probes/classify";
 import { formatProbeAddress } from "@/lib/target-address";
-
-const SSL_STATUS_LABELS: Record<string, string> = {
-  valid: "证书有效",
-  expired: "证书已过期",
-  not_yet_valid: "证书尚未生效",
-  hostname_mismatch: "域名不匹配",
-  self_signed: "自签名证书",
-  untrusted_chain: "证书链不可信",
-  connection_error: "TLS 连接失败",
-  unknown: "证书状态未知",
-};
+import { targetFilter, type StatusFilter } from "@/lib/target-filter";
+import { certificateAttentionLabel, SSL_STATUS_LABELS } from "@/lib/ssl-status";
 
 interface TagOption {
   id: number;
@@ -27,7 +18,6 @@ interface TagOption {
   targetCount: number;
 }
 
-type StatusFilter = "all" | MonitoringStatus;
 type QualityOrder = "default" | "firstTry" | "uptime" | "latency";
 
 function LastProbe({ row, now }: { row: TargetWithStatus; now: number }) {
@@ -41,6 +31,44 @@ function LastProbe({ row, now }: { row: TargetWithStatus; now: number }) {
 
 function currentLatency(row: TargetWithStatus) {
   return row.monitoringStatus === "stale" || !row.target.enabled ? "—" : formatLatency(row.lastLatencyMs);
+}
+
+function MobileStatus({ row }: { row: TargetWithStatus }) {
+  const certificate = certificateAttentionLabel(row);
+  const blocked = row.target.enabled && row.gfwVerdict === "suspected_blocked";
+  if (!certificate && !blocked) return <StatusBadge status={row.monitoringStatus} />;
+  return (
+    <div className="flex shrink-0 flex-col items-end gap-1 text-xs">
+      <span className="flex items-center gap-1 text-zinc-400">
+        {row.target.checkMethod === "icmp" ? "ICMP 探测" : "业务连接"} <StatusBadge status={row.monitoringStatus} />
+      </span>
+      {certificate && (
+        <Link href={`/targets/${row.target.id}#certificate`} className="py-1 text-amber-400">
+          <span className="sr-only">查看证书详情，</span>{certificate} ↗
+        </Link>
+      )}
+      {blocked && (
+        <Link href={`/targets/${row.target.id}#reachability`} className="py-1 text-amber-400">
+          辅助检查异常 ↗
+        </Link>
+      )}
+    </div>
+  );
+}
+
+function CertificateCell({ row }: { row: TargetWithStatus }) {
+  const { target, sslStatus, sslDaysLeft } = row;
+  if (!target.enabled || !target.sslMonitor) return <span className="text-zinc-500">—</span>;
+  const issue = sslStatus && sslStatus !== "valid" ? SSL_STATUS_LABELS[sslStatus] ?? sslStatus : null;
+  if (!issue && sslDaysLeft === null) return <span className="text-zinc-600">—</span>;
+  const color = sslDaysLeft !== null && sslDaysLeft <= 7 ? "text-red-400"
+    : sslDaysLeft !== null && sslDaysLeft <= 30 ? "text-amber-400" : "text-zinc-300";
+  return (
+    <Link href={`/targets/${target.id}#certificate`} title="查看证书详情" className="hover:underline">
+      <span className="sr-only">{target.name} 的证书详情，</span>
+      {issue ? <Badge tone="red">{issue}</Badge> : <span className={`font-mono ${color}`}>{sslDaysLeft} 天</span>}
+    </Link>
+  );
 }
 
 function Quality24h({ row, order }: { row: TargetWithStatus; order: QualityOrder }) {
@@ -88,19 +116,7 @@ export function TargetTable({
   const [operationError, setOperationError] = useState("");
 
   const filtered = useMemo(() => {
-    const q = search.toLowerCase().trim();
-    const rows = targets.filter((r) => {
-      if (statusFilter !== "all" && r.monitoringStatus !== statusFilter) return false;
-      if (selectedTagIds.size > 0) {
-        const has = r.tags.some((t) => selectedTagIds.has(t.id));
-        if (!has) return false;
-      }
-      if (q) {
-        const haystack = `${r.target.name} ${r.target.host} ${r.tags.map((t) => t.name).join(" ")}`.toLowerCase();
-        if (!haystack.includes(q)) return false;
-      }
-      return true;
-    });
+    const rows = targets.filter(targetFilter(search, statusFilter, selectedTagIds));
     if (qualityOrder === "default") return rows;
     const metric = (row: TargetWithStatus) => qualityOrder === "firstTry"
       ? row.quality24h.firstTryPct
@@ -241,7 +257,7 @@ export function TargetTable({
           type="text"
           aria-label="搜索目标"
           className="input ml-2 max-w-xs !py-1.5 text-sm"
-          placeholder="搜索名称、主机、标签…"
+          placeholder="搜索名称、主机:端口、Host、标签…"
           value={search}
           onChange={(e) => { setSearch(e.target.value); clearSelection(); }}
         />
@@ -259,6 +275,7 @@ export function TargetTable({
           <option value="stale">数据过期</option>
           <option value="pending">待检测</option>
           <option value="disabled">已停用</option>
+          <option value="certificate">证书需关注</option>
         </select>
         <select
           className="input !w-auto max-w-full !py-1.5 text-sm"
@@ -439,16 +456,7 @@ export function TargetTable({
                 </span>
                 <LastProbe row={r} now={now} />
               </Link>
-              {r.target.enabled && r.gfwVerdict === "suspected_blocked" ? (
-                <div className="flex shrink-0 flex-col items-end gap-1">
-                  <span className="flex items-center gap-1 text-xs text-zinc-400">
-                    {r.target.checkMethod === "icmp" ? "ICMP 探测" : "业务连接"} <StatusBadge status={r.monitoringStatus} />
-                  </span>
-                  <Link href={`/targets/${r.target.id}#reachability`} className="py-1 text-xs text-amber-400">
-                    辅助检查异常 ↗
-                  </Link>
-                </div>
-              ) : <StatusBadge status={r.monitoringStatus} />}
+              <MobileStatus row={r} />
             </li>
           ))}</ul>
           <div className="hidden overflow-x-auto sm:block">
@@ -529,29 +537,7 @@ export function TargetTable({
                       <Quality24h row={r} order={qualityOrder} />
                     </Link>
                   </td>
-                  <td className="table-td">
-                    {!r.target.enabled || !r.target.sslMonitor ? (
-                      <span className="text-zinc-500">—</span>
-                    ) : r.sslStatus && r.sslStatus !== "valid" ? (
-                      <Badge tone="red">
-                        {SSL_STATUS_LABELS[r.sslStatus] ?? r.sslStatus}
-                      </Badge>
-                    ) : r.sslDaysLeft === null ? (
-                      <span className="text-zinc-600">&mdash;</span>
-                    ) : (
-                      <span
-                        className={`font-mono ${
-                          r.sslDaysLeft <= 7
-                            ? "text-red-400"
-                            : r.sslDaysLeft <= 30
-                              ? "text-amber-400"
-                              : "text-zinc-300"
-                        }`}
-                      >
-                        {r.sslDaysLeft} 天
-                      </span>
-                    )}
-                  </td>
+                  <td className="table-td"><CertificateCell row={r} /></td>
                   <td className="table-td">
                     {!r.target.enabled || r.gfwVerdict === null ? (
                       <span className="text-zinc-600">&mdash;</span>

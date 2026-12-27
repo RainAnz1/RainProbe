@@ -4,7 +4,7 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { httpSchemeForPort, parseTargetAddress, suggestSslMonitor, validHostHeader } from "@/lib/target-address";
-import { maintenanceInput, maintenanceTimestamp } from "@/lib/format";
+import { maintenanceInput, maintenanceTimestamp, minuteToTime } from "@/lib/format";
 
 export interface TargetFormValues {
   settingsRevision: number;
@@ -35,11 +35,6 @@ export interface TargetFormValues {
   alertEscalationSteps: string | null;
   enabled: boolean;
   sslMonitor: boolean;
-}
-
-function minuteToTime(value: number | null | undefined): string {
-  if (value === null || value === undefined) return "";
-  return `${String(Math.floor(value / 60)).padStart(2, "0")}:${String(value % 60).padStart(2, "0")}`;
 }
 
 function timeToMinute(value: string): number | null {
