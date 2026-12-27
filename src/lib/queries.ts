@@ -1,4 +1,5 @@
 import { and, asc, count, desc, eq, exists, gte, isNotNull, isNull, lte, sql } from "drizzle-orm";
+import type { TargetAlertKind } from "@/lib/alert-rules";
 import { db, dbReady, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import type { ProbeQuality } from "@/lib/probe-quality";
@@ -99,7 +100,8 @@ export async function getTargetById(id: number): Promise<Target | undefined> {
   return row;
 }
 
-function latestLocalProbeId(now: number) {
+/** 供包含 targets 的外层查询关联当前版本最新的本机探测。 */
+export function latestLocalProbeId(now: number) {
   const { targets: t, probeResults: p } = schema;
   return db.select({ id: p.id }).from(p).where(and(
     eq(p.targetId, t.id), eq(p.nodeId, LOCAL_PROBE_NODE_ID), eq(p.revision, t.probeRevision), lte(p.ts, now),
@@ -138,19 +140,23 @@ export async function getIncidentLists(now: number, intervalMinutes = readProbeS
   };
 }
 
+/** 关联外层 targets 行，SQLite 的 0/1 和 PostgreSQL 的布尔值统一为 boolean。 */
+export function hasOpenIncident(kind?: TargetAlertKind) {
+  const { incidents: i, targets: t } = schema;
+  return exists(db.select({ id: i.id }).from(i).where(and(
+    eq(i.targetId, t.id), isNull(i.resolvedAt), kind ? eq(i.kind, kind) : undefined,
+  ))).mapWith(Boolean);
+}
+
 /** 从每个目标的时间索引取最新行，不对全部历史做窗口排序。 */
 function latestChecks(now: number) {
-  const { targets: t, probeResults: p, sslChecks: s, gfwChecks: g, incidents: i } = schema;
+  const { targets: t, probeResults: p, sslChecks: s, gfwChecks: g } = schema;
   const latestSsl = db.select({ id: s.id }).from(s).where(and(
     eq(s.targetId, t.id), eq(s.revision, t.sslRevision), lte(s.ts, now),
   )).orderBy(desc(s.ts), desc(s.id)).limit(1);
   const latestGfw = db.select({ id: g.id }).from(g).where(and(
     eq(g.targetId, t.id), eq(g.nodeId, LOCAL_PROBE_NODE_ID), eq(g.revision, t.gfwRevision), lte(g.ts, now),
   )).orderBy(desc(g.ts), desc(g.id)).limit(1);
-  const hasIncident = (downOnly: boolean) => exists(db.select({ id: i.id }).from(i).where(and(
-    eq(i.targetId, t.id), isNull(i.resolvedAt), downOnly ? eq(i.kind, "down") : undefined,
-  ))).mapWith(Boolean);
-
   return db.select({
     target: t,
     last: { id: p.id, ts: p.ts, ok: p.ok, retryCount: p.retryCount, latencyMs: p.latencyMs, errorKind: p.errorKind, error: p.error },
@@ -158,8 +164,8 @@ function latestChecks(now: number) {
     sslNotAfter: s.notAfter,
     sslStatus: s.status,
     gfwVerdict: g.verdict,
-    hasOpenIncident: hasIncident(false),
-    hasOpenDownIncident: hasIncident(true),
+    hasOpenIncident: hasOpenIncident(),
+    hasOpenDownIncident: hasOpenIncident("down"),
   }).from(t)
     .leftJoin(p, eq(p.id, latestLocalProbeId(now)))
     .leftJoin(s, eq(s.id, latestSsl))

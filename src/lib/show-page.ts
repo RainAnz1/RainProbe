@@ -1,8 +1,8 @@
-import { and, asc, desc, eq, gt, gte, isNotNull, isNull, lte, sql, type SQL } from "drizzle-orm";
+import { and, asc, eq, gt, gte, isNotNull, lte, sql, type SQL } from "drizzle-orm";
 import { adminTokenConfigured, authEnabled } from "@/lib/admin-session";
 import { db, schema } from "@/lib/db";
 import { readProbeSettings } from "@/lib/probe-settings";
-import { LOCAL_PROBE_NODE_ID, probeSnapshot } from "@/lib/queries";
+import { hasOpenIncident, latestLocalProbeId, LOCAL_PROBE_NODE_ID, probeSnapshot } from "@/lib/queries";
 import { readShowSettings } from "@/lib/show-settings";
 
 const DAY = 86_400;
@@ -52,7 +52,7 @@ export async function publicServices(now = Math.floor(Date.now() / 1000)) {
   const settings = await readShowSettings();
   if (!settings.enabled) return null;
 
-  const { targets, showTargets, incidents } = schema;
+  const { targets, showTargets } = schema;
   const published = await db.select({
     id: targets.id,
     alias: showTargets.alias,
@@ -62,8 +62,12 @@ export async function publicServices(now = Math.floor(Date.now() / 1000)) {
       : sql<null>`null`,
     threshold: targets.recoveryThreshold,
     revision: targets.probeRevision,
+    latest: { ts: probes.ts, ok: probes.ok, retryCount: probes.retryCount },
+    latencyMs: settings.showLatency ? probes.latencyMs : sql<null>`null`,
+    hasOpenDownIncident: hasOpenIncident("down"),
   }).from(showTargets)
     .innerJoin(targets, eq(targets.id, showTargets.targetId))
+    .leftJoin(probes, eq(probes.id, latestLocalProbeId(now)))
     .where(and(eq(targets.enabled, true), eq(showTargets.published, true), gt(showTargets.alias, "")))
     .orderBy(asc(showTargets.alias), asc(targets.id));
 
@@ -71,18 +75,14 @@ export async function publicServices(now = Math.floor(Date.now() / 1000)) {
   const firstDayTs = firstDay * DAY - BEIJING;
   const { intervalMinutes } = readProbeSettings();
   const groups = new Map(settings.groups.map((group, index) => [group.id, { name: group.name, index }]));
-  const services = await Promise.all(published.map(async ({ id, alias, groupId, address, threshold, revision }) => {
-    const filter = and(eq(probes.targetId, id), eq(probes.nodeId, LOCAL_PROBE_NODE_ID), lte(probes.ts, now));
+  const services = await Promise.all(published.map(async (row) => {
+    const { id, alias, groupId, address, threshold, revision, latest, latencyMs, hasOpenDownIncident } = row;
     // 两类历史统计必须与本次读取的公开目标版本一致，不能提前展示刚换地址的样本。
-    const history = and(filter, gte(probes.ts, firstDayTs), lte(probes.revision, revision))!;
-    const [recent, open, days, latency] = await Promise.all([
-      db.select({
-        ts: probes.ts, ok: probes.ok, retryCount: probes.retryCount,
-        latencyMs: settings.showLatency ? probes.latencyMs : sql<null>`null`,
-      }).from(probes).where(and(filter, eq(probes.revision, revision)))
-        .orderBy(desc(probes.ts), desc(probes.id)).limit(threshold),
-      db.select({ id: incidents.id }).from(incidents)
-        .where(and(eq(incidents.targetId, id), eq(incidents.kind, "down"), isNull(incidents.resolvedAt))).limit(1),
+    const history = and(
+      eq(probes.targetId, id), eq(probes.nodeId, LOCAL_PROBE_NODE_ID), lte(probes.revision, revision),
+      gte(probes.ts, firstDayTs), lte(probes.ts, now),
+    )!;
+    const [days, latency] = await Promise.all([
       db.select({
         day: dateKey,
         total: sql<number>`count(*)`,
@@ -93,13 +93,10 @@ export async function publicServices(now = Math.floor(Date.now() / 1000)) {
     const samples = new Map(days.map((day) => [Number(day.day), day]));
     const total = days.reduce((sum, day) => sum + Number(day.total), 0);
     const good = days.reduce((sum, day) => sum + Number(day.good), 0);
-    const last = recent[0]?.ts ?? null;
     const group = groupId === null ? undefined : groups.get(groupId);
-    const { monitoringStatus: status } = probeSnapshot(recent, {
-      recoveryThreshold: threshold,
-      hasOpenDownIncident: open.length > 0,
-      now,
-      intervalMinutes,
+    // 公开页只展示当前状态。未关闭的连接事件遇到首试成功即为恢复确认中，无需计算连续次数。
+    const { monitoringStatus: status } = probeSnapshot(latest ? [latest] : [], {
+      recoveryThreshold: threshold, hasOpenDownIncident, now, intervalMinutes,
     });
     return {
       order: group?.index ?? groups.size,
@@ -107,7 +104,7 @@ export async function publicServices(now = Math.floor(Date.now() / 1000)) {
         alias,
         group: group?.name ?? null,
         address,
-        last,
+        last: latest?.ts ?? null,
         status,
         uptime: total ? (good / total) * 100 : null,
         firstDayTs,
@@ -115,7 +112,7 @@ export async function publicServices(now = Math.floor(Date.now() / 1000)) {
           const daily = samples.get(firstDay + index);
           return daily ? Number(daily.good) / Number(daily.total) : null;
         }),
-        lastLatency: status !== "stale" && recent[0]?.ok ? recent[0].latencyMs : null,
+        lastLatency: status !== "stale" && latest?.ok ? latencyMs : null,
         latencyDays: latency && Array.from({ length: 30 }, (_, index) => latency.get(firstDay + index) ?? null),
       },
     };
