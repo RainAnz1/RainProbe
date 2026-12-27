@@ -1,5 +1,5 @@
 import { and, desc, eq, gte, sql } from "drizzle-orm";
-import { db, schema } from "@/lib/db";
+import { db, dbReady, schema } from "@/lib/db";
 
 export type SecurityEventType =
   | "login_success"
@@ -51,6 +51,7 @@ export async function recordSecurityAudit(
   details?: Record<string, unknown>,
   ts = Math.floor(Date.now() / 1000),
 ): Promise<void> {
+  await dbReady;
   const pathname = (() => {
     try {
       return new URL(req.url).pathname;
@@ -88,6 +89,7 @@ export async function recordSecurityAudit(
 }
 
 export async function getLoginRateLimit(req: Request, now = Math.floor(Date.now() / 1000)): Promise<LoginRateLimit> {
+  await dbReady;
   const { limit, windowSeconds } = loginRateLimitConfig();
   const clientIp = getClientIp(req);
   const since = now - windowSeconds;
@@ -121,6 +123,7 @@ export async function getLoginRateLimit(req: Request, now = Math.floor(Date.now(
 }
 
 export async function listSecurityAudit(limit = 100) {
+  await dbReady;
   const safeLimit = Math.max(1, Math.min(500, Math.floor(limit)));
   return db
     .select()

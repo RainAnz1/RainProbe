@@ -20,13 +20,27 @@ export function formatDateTime(
   );
 }
 
+/** datetime-local 不含时区。维护窗口的输入与面板显示统一用北京时间。 */
+export function maintenanceInput(ts: number | null | undefined): string {
+  return ts ? new Date((ts + 8 * 3600) * 1000).toISOString().slice(0, 16) : "";
+}
+
+export function maintenanceTimestamp(input: string, original?: number | null): number | null {
+  if (!input) return null;
+  // 编辑其他字段时保留通过 API 设置的秒数。
+  if (original && maintenanceInput(original) === input) return original;
+  return Date.parse(input + "+08:00") / 1000;
+}
+
 export function formatLatency(ms: number | null | undefined): string {
   if (ms === null || ms === undefined) return "—";
   return `${ms} ms`;
 }
 
 export function formatUptime(pct: number | null | undefined): string {
-  if (pct === null || pct === undefined) return "—";
+  if (pct === null || pct === undefined || !Number.isFinite(pct)) return "—";
+  if (pct > 0 && pct < 0.05) return pct < 0.01 ? "<0.01%" : `${pct.toFixed(2)}%`;
+  if (pct >= 99.95 && pct < 100) return pct > 99.99 ? ">99.99%" : `${pct.toFixed(2)}%`;
   return `${pct.toFixed(1)}%`;
 }
 

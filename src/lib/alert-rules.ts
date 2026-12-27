@@ -1,7 +1,7 @@
 import type { Target } from "@/lib/db";
 
 export type TargetAlertKind = "down" | "ssl" | "gfw";
-export type AlertSuppressionReason = "alerts_disabled" | "kind_disabled" | "maintenance" | "quiet_hours";
+export type AlertSuppressionReason = "alerts_disabled" | "kind_disabled" | "maintenance" | "quiet_hours" | "target_changed";
 
 export interface AlertRuleDecision {
   allowed: boolean;
@@ -58,7 +58,7 @@ export function formatEscalationSteps(steps: number[]): string {
   return steps.join(",");
 }
 
-/** 全局默认阶梯；环境变量非法时回退到内置默认，不影响告警主流程。显式设为空串表示全局关闭升级。 */
+/** 环境变量非法时回退到内置默认。空串关闭默认升级，保留目标自定义阶梯。 */
 export function globalEscalationSteps(): number[] {
   const raw = process.env.ALERT_ESCALATION_STEPS;
   if (raw === undefined) return [...DEFAULT_ESCALATION_STEPS_MIN];
@@ -96,23 +96,21 @@ export function isMinuteInQuietHours(minute: number, start: number | null, end: 
   return start < end ? minute >= start && minute < end : minute >= start || minute < end;
 }
 
-export function minuteOfDay(ts: number, timeZone = process.env.TZ || "Asia/Shanghai"): number {
-  let parts: Intl.DateTimeFormatPart[];
+function quietHoursClock(timeZone = process.env.TZ || "Asia/Shanghai") {
+  const options: Intl.DateTimeFormatOptions = { hour: "2-digit", minute: "2-digit", hourCycle: "h23" };
   try {
-    parts = new Intl.DateTimeFormat("en-US", {
-      timeZone,
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(new Date(ts * 1000));
+    return new Intl.DateTimeFormat("en-US", { ...options, timeZone });
   } catch {
-    parts = new Intl.DateTimeFormat("en-US", {
-      timeZone: "Asia/Shanghai",
-      hour: "2-digit",
-      minute: "2-digit",
-      hourCycle: "h23",
-    }).formatToParts(new Date(ts * 1000));
+    return new Intl.DateTimeFormat("en-US", { ...options, timeZone: "Asia/Shanghai" });
   }
+}
+
+export function quietHoursTimeZone(): string {
+  return quietHoursClock().resolvedOptions().timeZone;
+}
+
+export function minuteOfDay(ts: number, timeZone?: string): number {
+  const parts = quietHoursClock(timeZone).formatToParts(new Date(ts * 1000));
   const hour = Number(parts.find((part) => part.type === "hour")?.value ?? 0);
   const minute = Number(parts.find((part) => part.type === "minute")?.value ?? 0);
   return hour * 60 + minute;

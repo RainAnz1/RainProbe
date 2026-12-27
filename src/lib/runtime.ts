@@ -1,5 +1,5 @@
 import packageInfo from "../../package.json";
-import { sqlite } from "@/lib/db";
+import { dbReady, sqlite } from "@/lib/db";
 import { getMigrationRecords } from "@/lib/db/migrate";
 import { PG_CURRENT_SCHEMA_VERSION } from "@/lib/db/migrate-pg";
 import { getJobHealth, getWorkerHealth } from "@/lib/health";
@@ -10,6 +10,7 @@ function runtimeCommit(): string {
 }
 
 export async function getRuntimeSnapshot(now = Math.floor(Date.now() / 1000)) {
+  await dbReady;
   // SQLite：从数据库查询实际已应用的迁移版本
   // PG：迁移在启动时已执行，使用代码定义的版本号
   const schemaVersion = sqlite

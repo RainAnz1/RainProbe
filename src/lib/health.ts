@@ -1,5 +1,5 @@
 import { eq, gt, sql } from "drizzle-orm";
-import { db, schema } from "@/lib/db";
+import { db, dbReady, schema } from "@/lib/db";
 import { readProbeSettings } from "@/lib/probe-settings";
 
 export const WORKER_STALE_AFTER_SECONDS = 150;
@@ -42,13 +42,25 @@ export interface JobHealth {
   lastError: string | null;
 }
 
+/** 心跳反映进程存活，任务状态反映探测和调度是否正常。 */
+export function getMonitoringHealth(
+  worker: Pick<WorkerHealth, "status" | "failingJobs">,
+  jobs: ReadonlyArray<Pick<JobHealth, "status">>,
+): "healthy" | "degraded" | "unhealthy" {
+  if (worker.status === "stale") return "unhealthy";
+  if (worker.status === "starting" || worker.failingJobs > 0) return "degraded";
+  return jobs.some((job) => job.status === "failing" || job.status === "overdue")
+    ? "degraded"
+    : "healthy";
+}
+
 function nowSec(): number {
   return Math.floor(Date.now() / 1000);
 }
 
-/** 验证数据库连接确实可读。 */
+/** 旧库即使能读取心跳，迁移尚未成功时也不能对外报告就绪。 */
 export async function assertDatabaseHealthy(): Promise<void> {
-  // 轻量级查询确认连接可读，兼容 SQLite 和 PG
+  await dbReady;
   await db.select().from(schema.serviceHeartbeats).limit(1);
 }
 
@@ -145,6 +157,7 @@ export function classifyJobStatus(
 }
 
 export async function getJobHealth(now = nowSec()): Promise<JobHealth[]> {
+  await dbReady;
   type JobStatusRow = typeof schema.jobStatuses.$inferSelect;
   const allRows: JobStatusRow[] = await db
     .select()
@@ -175,6 +188,7 @@ export async function getJobHealth(now = nowSec()): Promise<JobHealth[]> {
 }
 
 export async function getWorkerHealth(now = nowSec()): Promise<WorkerHealth> {
+  await dbReady;
   const [row] = await db
     .select({ ts: schema.serviceHeartbeats.ts })
     .from(schema.serviceHeartbeats)

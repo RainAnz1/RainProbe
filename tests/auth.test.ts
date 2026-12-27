@@ -4,6 +4,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-auth-"));
 
 type AuthModule = typeof import("@/lib/auth");
@@ -143,9 +144,14 @@ test("登录接口签发安全会话并在达到失败阈值后返回 429", asyn
       headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.70" },
       body: JSON.stringify({ token: "wrong" }),
     });
-  assert.equal((await POST(wrong())).status, 401);
-  assert.equal((await POST(wrong())).status, 401);
-  assert.equal((await POST(wrong())).status, 429);
+  for (const remainingAttempts of [1, 0]) {
+    const failed = await POST(wrong());
+    assert.equal(failed.status, 401);
+    assert.deepEqual(await failed.json(), { error: "账号或密码错误", remainingAttempts });
+  }
+  const blocked = await POST(wrong());
+  assert.equal(blocked.status, 429);
+  assert.ok(Number(blocked.headers.get("Retry-After")) > 0);
 
   const successRequest = new Request("https://localhost/api/auth/login", {
     method: "POST",

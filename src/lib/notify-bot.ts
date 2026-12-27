@@ -1,7 +1,7 @@
 import { createHmac, timingSafeEqual } from "node:crypto";
 import { and, asc, desc, eq, gt } from "drizzle-orm";
 import packageInfo from "../../package.json";
-import { db, schema } from "@/lib/db";
+import { db, dbReady, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 
 export const NOTIFICATION_PAYLOAD_VERSION = 1;
@@ -222,6 +222,7 @@ export async function listNotifications(
   sinceId = 0,
   limit = 50,
 ): Promise<{ notifications: NotificationListItem[]; nextCursor: number }> {
+  await dbReady;
   const bounded = Math.min(Math.max(Math.trunc(limit) || 0, 1), 200);
   const rows = await db
     .select({ id: schema.notificationOutbox.id, payload: schema.notificationOutbox.payload })
@@ -243,6 +244,7 @@ export async function listNotifications(
 }
 
 export async function latestNotificationId(): Promise<number> {
+  await dbReady;
   const [row] = await db
     .select({ id: schema.notificationOutbox.id })
     .from(schema.notificationOutbox)

@@ -59,16 +59,16 @@ export default function LoginPage() {
           next && /^\/(?:targets(?:\/\d+(?:\/edit)?|\/new)|incidents|alerts|tags|system|security)$/.test(next)
             ? next
             : "/";
-        window.location.assign(destination);
+        const hash = window.location.hash;
+        const section = /^\/targets\/\d+$/.test(destination) && (hash === "#reachability" || hash === "#quality");
+        window.location.assign(section ? destination + hash : destination);
         return;
       }
       setIsError(true);
-      setMessage(
-        data.error ??
-          (typeof data.remainingAttempts === "number"
-            ? `登录失败，还可尝试 ${data.remainingAttempts} 次`
-            : "登录失败"),
-      );
+      const reason = data.error ?? "登录失败";
+      setMessage(typeof data.remainingAttempts !== "number" ? reason
+        : data.remainingAttempts > 0 ? `${reason}，还可尝试 ${data.remainingAttempts} 次`
+        : `${reason}，已达到尝试上限，请稍后重试`);
     } catch {
       setIsError(true);
       setMessage("网络错误，请重试");
@@ -108,11 +108,14 @@ export default function LoginPage() {
         </div>
       ) : (
         <form onSubmit={onSubmit} className="mt-6 space-y-5">
+          <p className="text-sm text-zinc-400">默认账号为 admin，密码为部署时设置的 ADMIN_TOKEN。</p>
           <label className="block">
             账号
             <input
               className="input mt-1"
               autoComplete="username"
+              autoCapitalize="none"
+              spellCheck={false}
               required
               value={username}
               onChange={(e) => setUsername(e.target.value)}

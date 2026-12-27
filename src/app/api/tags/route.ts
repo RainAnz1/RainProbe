@@ -1,5 +1,5 @@
 import { authEnabled, getAuthState } from "@/lib/admin-session";
-import { db, schema } from "@/lib/db";
+import { db, dbReady, schema } from "@/lib/db";
 import { isAuthorizedMutation } from "@/lib/auth";
 import { getTagsWithCount, validateTagName } from "@/lib/tags";
 
@@ -17,6 +17,7 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => null)) as { name?: unknown } | null;
   const parsed = validateTagName(body?.name);
   if (!parsed.ok) return Response.json({ error: parsed.error }, { status: 400 });
+  await dbReady;
   const [row] = await db
     .insert(schema.tags)
     .values({ name: parsed.name, createdAt: Math.floor(Date.now() / 1000) })

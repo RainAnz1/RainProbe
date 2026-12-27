@@ -6,6 +6,14 @@ interface Migration {
   up: (sqlite: Database.Database) => void;
 }
 
+/** 旧版写标签中断后可能只剩主标签字段。仅补齐仍存在的标签，不改变其他关联。 */
+export const MISSING_PRIMARY_TAGS_SQL = `
+  SELECT t.id AS target_id, t.tag_id
+  FROM targets t JOIN tags g ON g.id = t.tag_id
+  WHERE NOT EXISTS (
+    SELECT 1 FROM target_tags tt WHERE tt.target_id = t.id AND tt.tag_id = t.tag_id
+  )`;
+
 const BASE_SCHEMA_SQL = `
   CREATE TABLE IF NOT EXISTS targets (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -501,8 +509,7 @@ const MIGRATIONS: Migration[] = [
         );
         CREATE INDEX IF NOT EXISTS idx_target_tags_tag ON target_tags (tag_id);
 
-        INSERT OR IGNORE INTO target_tags (target_id, tag_id)
-        SELECT id, tag_id FROM targets WHERE tag_id IS NOT NULL;
+        INSERT INTO target_tags (target_id, tag_id) ${MISSING_PRIMARY_TAGS_SQL};
       `);
     },
   },
@@ -536,6 +543,30 @@ const MIGRATIONS: Migration[] = [
         ["show_address", "INTEGER NOT NULL DEFAULT 0"],
         ["group_id", "TEXT"],
       ]);
+    },
+  },
+  {
+    version: 19,
+    name: "target_check_revisions",
+    up(sqlite) {
+      // 存量目标和样本同属版本 0，无需回填历史表。
+      addMissingColumns(sqlite, "targets", [
+        ["settings_revision", "INTEGER NOT NULL DEFAULT 0"],
+        ["probe_revision", "INTEGER NOT NULL DEFAULT 0"],
+        ["ssl_revision", "INTEGER NOT NULL DEFAULT 0"],
+        ["gfw_revision", "INTEGER NOT NULL DEFAULT 0"],
+      ]);
+      for (const table of ["probe_results", "ssl_checks", "gfw_checks"]) {
+        addMissingColumns(sqlite, table, [["revision", "INTEGER NOT NULL DEFAULT 0"]]);
+      }
+    },
+  },
+  {
+    version: 20,
+    name: "primary_tag_links_and_ssl_dates",
+    up(sqlite) {
+      // SQLite 的 INTEGER 已能保存 2038 年后的证书时间。
+      sqlite.exec(`INSERT INTO target_tags (target_id, tag_id) ${MISSING_PRIMARY_TAGS_SQL}`);
     },
   },
 ];

@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useRef, useState, useTransition } from "react";
-import type { readShowSettings, ShowGroup } from "@/lib/show-settings";
+import type { readShowSettings, ShowGroup, ShowTargetDisplay } from "@/lib/show-settings";
 
 type Settings = Awaited<ReturnType<typeof readShowSettings>>;
 type Row = {
@@ -16,8 +16,12 @@ type Row = {
   showAddress: boolean | null;
   groupId: string | null;
 };
-type TargetChange = { targetId: number; alias: string; published: boolean; showAddress: boolean; groupId: string | null };
-type Change = Partial<Settings> | TargetChange;
+type TargetChange = ShowTargetDisplay & {
+  targetId: number;
+  expectedHost: string;
+  expectedDisplay: ShowTargetDisplay | null;
+};
+type Change = Partial<Omit<Settings, "groups">> | { groups: ShowGroup[]; expectedGroups: ShowGroup[] } | TargetChange;
 
 function GroupEditor({ groups, busy, save }: {
   groups: ShowGroup[];
@@ -74,12 +78,16 @@ function TargetSettings({ row, groups, busy, save }: {
     <form className="space-y-2 rounded-md border border-zinc-800 p-3" onSubmit={(event) => {
       event.preventDefault();
       const data = new FormData(event.currentTarget);
+      const { alias, published, showAddress, groupId } = row;
       save({
         targetId: row.id,
         alias: String(data.get("alias") ?? ""),
         groupId: String(data.get("groupId") ?? "") || null,
         published: data.has("published"),
         showAddress: data.has("showAddress"),
+        expectedHost: row.host,
+        expectedDisplay: alias === null || published === null || showAddress === null
+          ? null : { alias, published, showAddress, groupId },
       });
     }}>
       <div>
@@ -91,7 +99,8 @@ function TargetSettings({ row, groups, busy, save }: {
           <input name="alias" className="input mt-1" defaultValue={row.alias ?? ""} maxLength={64} disabled={busy} />
         </label>
         <label className="text-sm">公开分组
-          <select name="groupId" className="input mt-1" defaultValue={row.groupId ?? ""} disabled={busy}>
+          <select name="groupId" className="input mt-1" disabled={busy}
+            defaultValue={groups.some((group) => group.id === row.groupId) ? row.groupId ?? "" : ""}>
             <option value="">未分组</option>
             {groups.map((group) => <option key={group.id} value={group.id}>{group.name}</option>)}
           </select>
@@ -115,11 +124,11 @@ export function ShowSettings({ settings, canPublish, rows }: { settings: Setting
   const router = useRouter();
   const [refreshing, startTransition] = useTransition();
   const [saving, setSaving] = useState(false);
-  const [message, setMessage] = useState("");
+  const [feedback, setFeedback] = useState<{ text: string; error?: boolean } | null>(null);
   const busy = saving || refreshing;
   async function save(change: Change) {
     setSaving(true);
-    setMessage("");
+    setFeedback(null);
     try {
       const res = await fetch("/api/admin/show", {
         method: "PUT",
@@ -128,16 +137,23 @@ export function ShowSettings({ settings, canPublish, rows }: { settings: Setting
       });
       if (!res.ok) {
         const issue = await res.json().catch(() => null);
+        if (res.status === 409 || res.status === 404) startTransition(() => router.refresh());
         throw new Error(issue?.error ?? "保存失败");
       }
-      setMessage("设置已保存");
+      setFeedback({ text: "设置已保存" });
       startTransition(() => router.refresh());
     } catch (error) {
-      setMessage(error instanceof Error ? error.message : "保存失败");
+      setFeedback({ text: error instanceof Error ? error.message : "保存失败", error: true });
     } finally {
       setSaving(false);
     }
   }
+
+  const message = feedback && (
+    <p role={feedback.error ? "alert" : "status"} className={feedback.error ? "text-sm text-red-400" : "text-sm text-emerald-400"}>
+      {feedback.text}
+    </p>
+  );
 
   return (
     <div className="space-y-4">
@@ -147,7 +163,7 @@ export function ShowSettings({ settings, canPublish, rows }: { settings: Setting
           {settings.enabled ? "关闭公开页" : "开启公开页"}
         </button>
         {canPublish && (
-          <button className="btn btn-ghost" type="button" onClick={() => { setMessage(""); dialog.current?.showModal(); }}>
+          <button className="btn btn-ghost" type="button" onClick={() => { setFeedback(null); dialog.current?.showModal(); }}>
             自定义分组与节点
           </button>
         )}
@@ -167,28 +183,27 @@ export function ShowSettings({ settings, canPublish, rows }: { settings: Setting
       ) : (
         <p className="text-sm text-zinc-400">发布服务需要 AUTH_ENABLED=true 和管理员密码。</p>
       )}
-      <p role="status" className="text-sm text-zinc-400">{message}</p>
+      {message}
 
       {canPublish && (
-        <dialog ref={dialog} aria-labelledby="show-settings-heading"
+        <dialog ref={dialog} aria-labelledby="show-settings-heading" onChange={() => setFeedback(null)}
           className="max-h-[85dvh] w-[calc(100%-2rem)] max-w-2xl overflow-y-auto rounded-xl border border-zinc-800 bg-zinc-900 p-4 text-zinc-100 shadow-xl backdrop:bg-zinc-950/70 sm:p-6">
           <div className="mb-5 flex items-center justify-between gap-4">
             <h2 id="show-settings-heading" className="font-semibold">自定义分组与节点</h2>
             <form method="dialog"><button className="btn btn-ghost">关闭</button></form>
           </div>
           <GroupEditor key={JSON.stringify(settings.groups)} groups={settings.groups} busy={busy}
-            save={(groups) => void save({ groups })} />
+            save={(groups) => void save({ groups, expectedGroups: settings.groups })} />
           <section className="mt-5 space-y-2 border-t border-zinc-800 pt-4">
             <h3 className="text-sm font-semibold">节点展示</h3>
             <p className="text-xs text-zinc-400">发布节点需要填写对外名称。域名 / IP 仅在此处和全局开关都开启时显示。</p>
             {rows.length === 0 && <p className="text-sm text-zinc-400">暂无监控目标。</p>}
             {rows.map((row) => (
-              <TargetSettings key={JSON.stringify(row)}
-                row={{ ...row, groupId: settings.groups.some((group) => group.id === row.groupId) ? row.groupId : null }}
+              <TargetSettings key={JSON.stringify(row)} row={row}
                 groups={settings.groups} busy={busy} save={(change) => void save(change)} />
             ))}
           </section>
-          <p role="status" className="mt-4 text-sm text-zinc-400">{message}</p>
+          {message && <div className="sticky bottom-0 mt-4 border-t border-zinc-800 bg-zinc-900 py-2">{message}</div>}
         </dialog>
       )}
     </div>

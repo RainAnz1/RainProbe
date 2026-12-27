@@ -1,12 +1,11 @@
 import type { Target } from "@/lib/db";
+import { httpSchemeForPort } from "@/lib/target-address";
 import { httpCheck } from "./http";
 import { icmpPing } from "./icmp";
 import { tcpPing } from "./tcp";
 import type { PingOutcome } from "./tcp";
 
-export function httpSchemeForPort(port: number): "http" | "https" {
-  return port === 443 || port === 8443 || port === 9443 ? "https" : "http";
-}
+export { httpSchemeForPort };
 
 export function buildHttpProbeUrl(
   host: string,

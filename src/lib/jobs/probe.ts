@@ -1,15 +1,16 @@
-import { and, eq, gte, isNull, sql } from "drizzle-orm";
+import { and, eq, gte, lte, sql } from "drizzle-orm";
 import { db, schema } from "@/lib/db";
 import type { Target } from "@/lib/db";
 import { mapWithConcurrency } from "@/lib/concurrency";
 import { errorText } from "@/lib/errors";
 import { runProbeForTarget } from "@/lib/probes/dispatch";
-import { getRecentLocalProbes, hasRecoveredFromProbes, isCleanProbe, LOCAL_PROBE_NODE_ID } from "@/lib/queries";
+import { getRecentLocalProbes, getTargetById, hasRecoveredFromProbes, isCleanProbe, LOCAL_PROBE_NODE_ID } from "@/lib/queries";
 import { classifyProbeError, PROBE_ERROR_LABELS, type ProbeErrorKind } from "@/lib/probes/probe-error";
 import type { PingOutcome } from "@/lib/probes/tcp";
 import { sendTargetAlert } from "@/lib/alerts";
 import { formatDuration } from "@/lib/format";
-import { resolveIncident } from "@/lib/jobs/incidents";
+import { formatProbeAddress } from "@/lib/target-address";
+import { currentCheckTarget, findOpenIncident, openIncident, resolveIncident } from "@/lib/jobs/incidents";
 import { escalateSustainedIncident } from "@/lib/jobs/escalation";
 
 const PROBE_CONCURRENCY = 8;
@@ -29,15 +30,17 @@ function probeFailureName(kind: ProbeErrorKind): string {
 }
 
 /** 仅在真正发出升级通知时调用，避免每轮都多一次统计查询。 */
-async function countFailedProbesSince(targetId: number, startedAt: number): Promise<number> {
+async function countFailedProbesSince(target: Target, startedAt: number): Promise<number> {
   const [row] = await db
     .select({ total: sql<number>`count(*)` })
     .from(schema.probeResults)
     .where(
       and(
-        eq(schema.probeResults.targetId, targetId),
+        eq(schema.probeResults.targetId, target.id),
+        eq(schema.probeResults.revision, target.probeRevision),
         eq(schema.probeResults.nodeId, LOCAL_PROBE_NODE_ID),
         gte(schema.probeResults.ts, startedAt),
+        lte(schema.probeResults.ts, Math.floor(Date.now() / 1000)),
         eq(schema.probeResults.ok, false),
       ),
     )
@@ -73,96 +76,89 @@ export async function probeTarget(target: Target) {
     errorKind: outcome.ok ? null : (outcome.errorKind ?? classifyProbeError(outcome.error)),
     retryCount: outcome.retryCount ?? 0,
   };
-  await db.insert(schema.probeResults).values({
+  // 已停用的目标仍允许手动诊断，不将手动结果混入监控记录。
+  if (!target.enabled) {
+    const latest = await getTargetById(target.id);
+    return latest?.settingsRevision === target.settingsRevision ? result : null;
+  }
+  const current = await currentCheckTarget(target, "down");
+  if (!current) return null;
+  const [inserted] = await db.insert(schema.probeResults).values({
     ...result,
     targetId: target.id,
+    revision: target.probeRevision,
     ts,
     method: target.checkMethod,
-  });
-  await reconcileDownIncident(target);
+  }).returning({ id: schema.probeResults.id });
+  await reconcileDownIncident(current, inserted.id);
   return result;
 }
 
-export async function reconcileDownIncident(target: Target): Promise<void> {
+export async function reconcileDownIncident(target: Target, insertedId?: number): Promise<void> {
   if (!target.enabled) return;
   const now = Math.floor(Date.now() / 1000);
-  const recent = await getRecentLocalProbes(target.id, target.recoveryThreshold);
+  const recent = await getRecentLocalProbes(target, target.recoveryThreshold, now);
   const latest = recent[0];
   if (!latest) return;
+  // 晚到的旧样本不能代替新探测重复发故障通知，但可能刚好补齐连续成功次数。
+  if (insertedId !== undefined && latest.id !== insertedId && !isCleanProbe(latest)) return;
 
-  const [open] = await db
-    .select()
-    .from(schema.incidents)
-    .where(
-      and(
-        eq(schema.incidents.targetId, target.id),
-        eq(schema.incidents.kind, "down"),
-        isNull(schema.incidents.resolvedAt),
-      ),
-    )
-    .limit(1);
+  const open = await findOpenIncident(target, "down", latest.id);
+  const icmp = target.checkMethod === "icmp";
 
   if (!isCleanProbe(latest)) {
     const unstable = latest.ok;
     const errorKind = latest.errorKind ?? classifyProbeError(latest.error);
-    const problem = unstable
-      ? "连接不稳定"
-      : errorKind === "timeout"
-        ? "连接超时"
-        : "不可用";
+    const problem = icmp ? (unstable ? "ICMP 响应不稳定" : "ICMP 探测失败")
+      : unstable ? "连接不稳定" : errorKind === "timeout" ? "连接超时" : "不可用";
     const detail = unstable
       ? `经过 ${latest.retryCount} 次重试后才连接成功`
       : (latest.error ?? "探测失败");
-    let incidentId = open?.id;
-    if (!incidentId) {
-      const [inserted] = await db
-        .insert(schema.incidents)
-        .values({ targetId: target.id, kind: "down", summary: detail, startedAt: now })
-        .onConflictDoNothing()
-        .returning({ id: schema.incidents.id });
-      if (!inserted) return;
-      incidentId = inserted.id;
-    }
-
-    const startedAt = open?.startedAt ?? now;
+    // 样本在发起探测时计时。若从超时返回后才开始统计，升级明细会漏掉首次失败。
+    const startedAt = open?.startedAt ?? latest.ts;
+    const incident = open ?? await openIncident(target, "down", detail, startedAt, latest.id);
+    if (!incident) return;
+    const incidentId = incident.id;
     const method = target.checkMethod.toUpperCase();
     const diagnosis = unstable
       ? `本轮 ${method} 探测经过 ${latest.retryCount} 次重试后才成功。`
       : `本轮 ${method} 探测失败（${PROBE_ERROR_LABELS[errorKind]}）：${detail}。`;
     await sendTargetAlert(target, "down", {
       title: `${unstable ? "🟠" : "🔴"} ${target.name} ${problem}`,
-      body: `${target.host}:${target.port} 本轮探测：${detail}`,
+      body: `${formatProbeAddress(target)} 本轮探测：${detail}`,
       dedupKey: unstable ? `down:unstable:${incidentId}` : `down:open:${incidentId}`,
       dedupWindowSec: 30 * 86_400,
       event: { kind: "down", action: "open", incidentId, severity: unstable ? "warning" : "critical" },
       feishu: {
-        eventName: unstable ? "连接不稳定" : probeFailureName(errorKind),
+        eventName: unstable || icmp ? problem : probeFailureName(errorKind),
         durationSec: now - startedAt,
         detail: diagnosis,
-        advice: unstable ? "检查网络丢包、服务负载和代理日志。" : PROBE_GUIDANCE[errorKind],
+        advice: icmp ? "检查监控主机的 ping 权限和目标的 ICMP 放行规则。业务端口需单独复测。"
+          : unstable ? "检查网络丢包、服务负载和代理日志。" : PROBE_GUIDANCE[errorKind],
       },
     }, now);
-    await escalateSustainedIncident(target, "down", { id: incidentId, startedAt }, now, async () =>
-      `事件期间探测失败 ${await countFailedProbesSince(target.id, startedAt)} 次，最近异常：${detail}`,
+    if (!open) return;
+    await escalateSustainedIncident(target, "down", open, Math.floor(Date.now() / 1000), async () =>
+      `事件期间探测失败 ${await countFailedProbesSince(target, startedAt)} 次，最近异常：${detail}`,
     );
   } else if (open && hasRecoveredFromProbes(recent, target.recoveryThreshold)) {
-    if (!(await resolveIncident(open.id, now))) return;
+    if (!(await resolveIncident(open.id, now, { target, probeId: latest.id }))) return;
     const durationSec = Math.max(0, now - open.startedAt);
     // 已有事件的摘要保存着首轮探测错误，或重试后连通的固定文案。
     const problem = /^经过 \d+ 次重试后才连接成功$/.test(open.summary)
       ? "连接不稳定"
       : probeFailureName(classifyProbeError(open.summary));
-    const eventName = `${problem}告警已恢复`;
+    const eventName = icmp ? "ICMP 探测已恢复" : `${problem}告警已恢复`;
     await sendTargetAlert(target, "down", {
       title: `🟢 ${target.name} ${eventName}`,
-      body: `${target.host}:${target.port} 已连续 ${target.recoveryThreshold} 次探测成功，本次异常持续 ${formatDuration(durationSec)}。`,
+      body: `${formatProbeAddress(target)} 已连续 ${target.recoveryThreshold} 次探测成功，本次异常持续 ${formatDuration(durationSec)}。`,
       dedupKey: `down:resolved:${open.id}`,
       dedupWindowSec: 3600,
       event: { kind: "down", action: "resolved", incidentId: open.id },
       feishu: {
         eventName,
         durationSec,
-        detail: `已连续 ${target.recoveryThreshold} 次探测直接成功，服务恢复可用。${latest.latencyMs == null ? "" : `本轮延迟 ${latest.latencyMs} ms。`}`,
+        detail: `已连续 ${target.recoveryThreshold} 次探测直接成功，${icmp ? "ICMP 已恢复响应" : "服务恢复可用"}。${latest.latencyMs == null ? "" : `本轮延迟 ${latest.latencyMs} ms。`}`,
       },
     }, now);
   }

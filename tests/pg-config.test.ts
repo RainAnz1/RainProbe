@@ -111,6 +111,20 @@ test("双 Schema 导出字段一致", async () => {
   }
 });
 
+test("检查版本列在 SQLite 和 PostgreSQL 中均为非空且默认值为 0", async () => {
+  const sqlite = await import("@/lib/db/schema.sqlite");
+  const pg = await import("@/lib/db/schema.pg");
+  for (const schema of [sqlite, pg]) {
+    for (const column of [
+      schema.targets.settingsRevision, schema.targets.probeRevision, schema.targets.sslRevision, schema.targets.gfwRevision,
+      schema.probeResults.revision, schema.sslChecks.revision, schema.gfwChecks.revision,
+    ]) {
+      assert.equal(column.notNull, true);
+      assert.equal(column.default, 0);
+    }
+  }
+});
+
 test("PG 迁移版本号与 SQLite 一致", async () => {
   const { CURRENT_SCHEMA_VERSION } = await import("@/lib/db/migrate");
   const { PG_CURRENT_SCHEMA_VERSION } = await import("@/lib/db/migrate-pg");
@@ -119,4 +133,29 @@ test("PG 迁移版本号与 SQLite 一致", async () => {
     CURRENT_SCHEMA_VERSION,
     `PG 版本 ${PG_CURRENT_SCHEMA_VERSION} 与 SQLite 版本 ${CURRENT_SCHEMA_VERSION} 不一致`,
   );
+});
+
+test("PG 维护窗口和证书日期支持 2038 年以后的时间并返回数值", async () => {
+  const { targets, sslChecks } = await import("@/lib/db/schema.pg");
+  for (const column of [targets.maintenanceUntil, sslChecks.notBefore, sslChecks.notAfter]) {
+    assert.equal(column.getSQLType(), "bigint");
+    assert.equal(column.mapFromDriverValue("4102444800"), 4_102_444_800);
+  }
+});
+
+test("PG 从 v19 升级时扩展证书日期并补齐主标签关联", async () => {
+  const { runPgMigrations } = await import("@/lib/db/migrate-pg");
+  const sql: string[] = [];
+  const tx = {
+    unsafe(query: string) {
+      if (query.includes("SELECT version FROM schema_migrations")) {
+        return [15, 16, 17, 18, 19].map((version) => ({ version }));
+      }
+      sql.push(query);
+    },
+  };
+  await runPgMigrations({ begin: (run: (client: typeof tx) => Promise<void>) => run(tx) });
+  const changes = sql.join("\n");
+  assert.match(changes, /ALTER TABLE ssl_checks\s+ALTER COLUMN not_before TYPE BIGINT,\s+ALTER COLUMN not_after TYPE BIGINT/i);
+  assert.match(changes, /INSERT INTO target_tags.*JOIN tags.*WHERE NOT EXISTS/is);
 });

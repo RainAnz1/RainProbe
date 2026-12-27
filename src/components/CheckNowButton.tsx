@@ -1,45 +1,63 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 
-export function CheckNowButton({ targetId }: { targetId: number }) {
+export function CheckNowButton({ targetId, settingsRevision }: { targetId: number; settingsRevision: number }) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
-  const [result, setResult] = useState<string | null>(null);
+  const [result, setResult] = useState<{ text: string; revision?: number } | null>(null);
+  const [unauthorized, setUnauthorized] = useState(false);
+
+  useEffect(() => {
+    if (!result) return;
+    const timeout = setTimeout(() => setResult(null), 10_000);
+    return () => clearTimeout(timeout);
+  }, [result]);
 
   async function onClick() {
     setBusy(true);
     setResult(null);
+    setUnauthorized(false);
     try {
-      const res = await fetch(`/api/targets/${targetId}/check`, { method: "POST" });
-      const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string; retryCount?: number };
+      const res = await fetch(`/api/targets/${targetId}/check?settingsRevision=${settingsRevision}`, { method: "POST" });
       if (res.status === 401) {
-        setResult("需要管理授权（/login）");
+        setUnauthorized(true);
         return;
       }
-      setResult(
-        res.ok && data.ok
+      const data = (await res.json()) as { ok?: boolean; latencyMs?: number | null; error?: string; retryCount?: number };
+      if (!res.ok) {
+        setResult({ text: data.error ?? "请求失败，请稍后重试" });
+        if (res.status === 409 || res.status === 404) router.refresh();
+        return;
+      }
+      setResult({
+        revision: settingsRevision,
+        text: data.ok
           ? data.retryCount
             ? `连接不稳定（重试 ${data.retryCount} 次后连通）`
             : data.latencyMs !== null && data.latencyMs !== undefined
               ? `延迟 ${data.latencyMs} ms`
               : "可达"
           : `失败：${data.error ?? "未知错误"}`,
-      );
+      });
       router.refresh();
     } catch {
-      setResult("请求失败");
+      setResult({ text: "请求失败" });
     } finally {
       setBusy(false);
     }
   }
 
   return (
-    <span className="flex items-center gap-2">
-      {result ? <span className="text-xs text-zinc-500">{result}</span> : null}
+    <span className="flex min-w-0 flex-wrap items-center gap-2">
+      {unauthorized && <Link href={`/login?next=/targets/${targetId}`} className="text-sm text-sky-400">请重新登录</Link>}
+      {result && (result.revision === undefined || result.revision === settingsRevision) && (
+        <span role="status" className="min-w-0 break-words text-xs text-zinc-400">本次探测 · {result.text}</span>
+      )}
       <button type="button" onClick={onClick} disabled={busy} className="btn btn-ghost">
-        {busy ? "检测中…" : "立即检测"}
+        {busy ? "探测中…" : "立即探测连通性"}
       </button>
     </span>
   );

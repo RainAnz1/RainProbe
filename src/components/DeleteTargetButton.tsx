@@ -3,7 +3,9 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-export function DeleteTargetButton({ targetId, name }: { targetId: number; name: string }) {
+export function DeleteTargetButton({ targetId, name, settingsRevision }: {
+  targetId: number; name: string; settingsRevision: number;
+}) {
   const router = useRouter();
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -13,20 +15,22 @@ export function DeleteTargetButton({ targetId, name }: { targetId: number; name:
     setBusy(true);
     setError(null);
     try {
-      const res = await fetch(`/api/targets/${targetId}`, { method: "DELETE" });
+      const res = await fetch(`/api/targets/${targetId}?settingsRevision=${settingsRevision}`, { method: "DELETE" });
       if (res.ok) {
-        router.push("/");
+        router.replace("/");
         router.refresh();
       } else {
         const data = (await res.json().catch(() => ({}))) as { error?: string };
+        if (res.status === 409 || res.status === 404) router.refresh();
         setError(
           res.status === 401
-            ? "需要管理授权：请先在 /login 页输入 ADMIN_TOKEN"
+            ? "需要管理员权限，请重新登录。"
             : (data.error ?? "删除失败"),
         );
       }
     } catch {
-      setError("网络错误，请重试");
+      setError("无法确认删除结果，请先核对目标列表。");
+      router.refresh();
     } finally {
       setBusy(false);
     }
@@ -34,7 +38,7 @@ export function DeleteTargetButton({ targetId, name }: { targetId: number; name:
 
   return (
     <span className="flex items-center gap-2">
-      {error ? <span className="text-xs text-red-400">{error}</span> : null}
+      {error ? <span role="alert" className="text-xs text-red-400">{error}</span> : null}
       <button type="button" onClick={onDelete} disabled={busy} className="btn btn-danger">
         删除
       </button>

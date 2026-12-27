@@ -311,3 +311,80 @@ test("公开页升级保留已发布目标和别名，新增地址开关默认�
     sqlite.close();
   }
 });
+
+test("v19 让存量目标和三类检查从版本 0 开始，重复迁移不重置版本或历史", () => {
+  const sqlite = new Database(":memory:");
+  try {
+    runMigrations(sqlite);
+    // 还原没有版本列的 v18 数据库，并在升级前写入真实样本字段。
+    sqlite.exec(`
+      ALTER TABLE targets DROP COLUMN settings_revision;
+      ALTER TABLE targets DROP COLUMN probe_revision;
+      ALTER TABLE targets DROP COLUMN ssl_revision;
+      ALTER TABLE targets DROP COLUMN gfw_revision;
+      ALTER TABLE probe_results DROP COLUMN revision;
+      ALTER TABLE ssl_checks DROP COLUMN revision;
+      ALTER TABLE gfw_checks DROP COLUMN revision;
+      DELETE FROM schema_migrations WHERE version >= 19;
+      INSERT INTO targets (id, name, host, created_at) VALUES (1, '旧站点', 'example.test', 100);
+      INSERT INTO probe_results (target_id, ts, method, ok, latency_ms) VALUES (1, 101, 'tcp', 1, 17);
+      INSERT INTO ssl_checks (target_id, ts, valid, status) VALUES (1, 102, 0, 'expired');
+      INSERT INTO gfw_checks (target_id, ts, verdict) VALUES (1, 103, 'ok');
+    `);
+    runMigrations(sqlite);
+    const versions = () => sqlite.prepare(
+      "SELECT settings_revision, probe_revision, ssl_revision, gfw_revision FROM targets WHERE id = 1",
+    ).get();
+    const history = () => sqlite.prepare(`
+      SELECT p.latency_ms, p.revision AS probe_revision, s.status, s.revision AS ssl_revision,
+             g.verdict, g.revision AS gfw_revision
+      FROM probe_results p
+      JOIN ssl_checks s USING (target_id)
+      JOIN gfw_checks g USING (target_id)
+      WHERE p.target_id = 1
+    `).all();
+    const initial = { probe_revision: 0, ssl_revision: 0, gfw_revision: 0 };
+    const samples = [{ ...initial, latency_ms: 17, status: "expired", verdict: "ok" }];
+    assert.deepEqual(versions(), { ...initial, settings_revision: 0 });
+    assert.deepEqual(history(), samples);
+
+    sqlite.exec(`
+      UPDATE targets SET settings_revision = 4, probe_revision = 3, ssl_revision = 2, gfw_revision = 1 WHERE id = 1;
+      DELETE FROM schema_migrations WHERE version = 19;
+    `);
+    runMigrations(sqlite);
+    runMigrations(sqlite);
+    assert.deepEqual(versions(), { settings_revision: 4, probe_revision: 3, ssl_revision: 2, gfw_revision: 1 });
+    assert.deepEqual(history(), samples);
+    assert.equal(getMigrationRecords(sqlite).filter((record) => record.version === 19).length, 1);
+  } finally {
+    sqlite.close();
+  }
+});
+
+test("v20 仅补齐缺失的有效主标签，保留已有关系、主分组和设置版本", (t) => {
+  const sqlite = new Database(":memory:");
+  t.after(() => { sqlite.close(); });
+  runMigrations(sqlite);
+  sqlite.exec(`
+    DELETE FROM schema_migrations WHERE version >= 20;
+    PRAGMA foreign_keys = OFF;
+    INSERT INTO tags (id, name, created_at) VALUES (1, 'Alpha', 1), (2, 'Zulu', 1);
+    INSERT INTO targets (id, name, host, created_at, tag_id, group_name, settings_revision) VALUES
+      (1, '缺主关联', 'a.example.test', 1, 2, 'Zulu', 3),
+      (2, '正常', 'b.example.test', 1, 2, 'Zulu', 4),
+      (3, '标签已丢失', 'c.example.test', 1, 99, '旧标签', 5),
+      (4, '未设主标签', 'd.example.test', 1, NULL, '', 6);
+    INSERT INTO target_tags (target_id, tag_id) VALUES (1, 1), (2, 1), (2, 2), (4, 1);
+    PRAGMA foreign_keys = ON;
+  `);
+  const settings = () => sqlite.prepare("SELECT tag_id, group_name, settings_revision FROM targets ORDER BY id").all();
+  const before = settings();
+  runMigrations(sqlite);
+  sqlite.exec("DELETE FROM schema_migrations WHERE version = 20");
+  runMigrations(sqlite);
+  assert.deepEqual(settings(), before);
+  assert.deepEqual(sqlite.prepare("SELECT target_id, tag_id FROM target_tags ORDER BY target_id, tag_id").raw().all(),
+    [[1, 1], [1, 2], [2, 1], [2, 2], [4, 1]]);
+  assert.equal(getMigrationRecords(sqlite).filter((row) => row.version === 20).length, 1);
+});

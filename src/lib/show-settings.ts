@@ -2,9 +2,20 @@ import { eq } from "drizzle-orm";
 import { db, dbReady, schema } from "@/lib/db";
 
 export type ShowGroup = { id: string; name: string };
+export type ShowTargetDisplay = Omit<typeof schema.showTargets.$inferSelect, "targetId">;
 
 export function isShowGroupId(value: unknown): value is string {
   return typeof value === "string" && /^[a-zA-Z0-9_-]{1,64}$/.test(value);
+}
+
+/** null 表示首次配置。已有记录即使未发布或别名为空，也要校验原开关。 */
+export function isExpectedDisplay(value: unknown): value is ShowTargetDisplay | null {
+  if (value === null) return true;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+  const row = value as Record<string, unknown>;
+  return typeof row.alias === "string" && row.alias.length <= 64
+    && typeof row.published === "boolean" && typeof row.showAddress === "boolean"
+    && (row.groupId === null || isShowGroupId(row.groupId));
 }
 
 export function parseShowGroups(value: unknown): ShowGroup[] | null {

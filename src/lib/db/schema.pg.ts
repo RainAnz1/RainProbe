@@ -1,4 +1,4 @@
-import { boolean, index, integer, pgTable, primaryKey, serial, text } from "drizzle-orm/pg-core";
+import { bigint, boolean, index, integer, pgTable, primaryKey, serial, text } from "drizzle-orm/pg-core";
 
 /** 可复用的目标标签。 */
 export const tags = pgTable("tags", {
@@ -42,6 +42,12 @@ export const targets = pgTable("targets", {
   timeoutMs: integer("timeout_ms").notNull().default(3000),
   retries: integer("retries").notNull().default(0),
   recoveryThreshold: integer("recovery_threshold").notNull().default(1),
+  /** 编辑版本与采样版本独立，修改告警策略或标签也能避免被旧表单覆盖。 */
+  settingsRevision: integer("settings_revision").notNull().default(0),
+  /** 三类检查独立记录配置版本，变更后仅使用对应版本的样本判定当前状态。 */
+  probeRevision: integer("probe_revision").notNull().default(0),
+  sslRevision: integer("ssl_revision").notNull().default(0),
+  gfwRevision: integer("gfw_revision").notNull().default(0),
   alertsEnabled: boolean("alerts_enabled").notNull().default(true),
   alertDownEnabled: boolean("alert_down_enabled").notNull().default(true),
   alertSslEnabled: boolean("alert_ssl_enabled").notNull().default(true),
@@ -50,7 +56,7 @@ export const targets = pgTable("targets", {
   quietStartMin: integer("quiet_start_min"),
   quietEndMin: integer("quiet_end_min"),
   /** 一次性维护窗口结束时间（Unix 秒）；窗口内继续探测和记录事件，但不发送目标告警。 */
-  maintenanceUntil: integer("maintenance_until"),
+  maintenanceUntil: bigint("maintenance_until", { mode: "number" }),
   /** 持续故障升级通知开关。 */
   alertEscalationEnabled: boolean("alert_escalation_enabled").notNull().default(true),
   /** 升级阶梯：逗号分隔的分钟数（如 `30,120,360`）；为空表示使用全局 ALERT_ESCALATION_STEPS。 */
@@ -70,6 +76,7 @@ export const probeResults = pgTable(
       .references(() => targets.id, { onDelete: "cascade" }),
     /** Unix 秒 */
     ts: integer("ts").notNull(),
+    revision: integer("revision").notNull().default(0),
     method: text("method").notNull(),
     ok: boolean("ok").notNull(),
     latencyMs: integer("latency_ms"),
@@ -93,10 +100,11 @@ export const sslChecks = pgTable(
       .notNull()
       .references(() => targets.id, { onDelete: "cascade" }),
     ts: integer("ts").notNull(),
+    revision: integer("revision").notNull().default(0),
     issuer: text("issuer"),
     subject: text("subject"),
-    notBefore: integer("not_before"),
-    notAfter: integer("not_after"),
+    notBefore: bigint("not_before", { mode: "number" }),
+    notAfter: bigint("not_after", { mode: "number" }),
     daysLeft: integer("days_left"),
     retrieved: boolean("retrieved").notNull().default(false),
     status: text("status").notNull().default("unknown"),
@@ -138,6 +146,7 @@ export const gfwChecks = pgTable(
       .notNull()
       .references(() => targets.id, { onDelete: "cascade" }),
     ts: integer("ts").notNull(),
+    revision: integer("revision").notNull().default(0),
     /** ok | server_down | suspected_blocked | unknown */
     verdict: text("verdict").notNull(),
     evidence: text("evidence"),

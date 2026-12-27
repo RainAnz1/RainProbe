@@ -5,8 +5,11 @@ import { tmpdir } from "node:os";
 import path from "node:path";
 import { and, eq, like } from "drizzle-orm";
 
-// 必须在动态导入 db 模块之前设置 DATA_DIR（模块初始化时读取一次）
-process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-escalation-"));
+// 动态导入前隔离数据库和通知渠道，避免继承部署环境中的 PostgreSQL 或真实机器人。
+const dataDir = mkdtempSync(path.join(tmpdir(), "server-ssl-escalation-"));
+process.env.DATABASE_TYPE = "sqlite";
+process.env.DATA_DIR = dataDir;
+for (const key of Object.keys(process.env)) if (key.startsWith("ALERT_")) delete process.env[key];
 
 import {
   DEFAULT_ESCALATION_STEPS_MIN,
@@ -75,10 +78,12 @@ describe("全局默认阶梯", () => {
     }
   });
 
-  test("显式留空表示全局关闭升级", () => {
+  test("显式留空关闭默认升级，保留目标自定义阶梯", () => {
     process.env.ALERT_ESCALATION_STEPS = "";
     try {
       assert.deepEqual(globalEscalationSteps(), []);
+      assert.deepEqual(resolveEscalationSteps({ alertEscalationEnabled: true, alertEscalationSteps: null }), []);
+      assert.deepEqual(resolveEscalationSteps({ alertEscalationEnabled: true, alertEscalationSteps: "60" }), [60]);
     } finally {
       restore();
     }
@@ -168,6 +173,7 @@ describe("持续故障升级通知落库", () => {
     process.env.ALERT_WEBHOOK_URL = "http://127.0.0.1:9/hook";
     delete process.env.ALERT_ESCALATION_STEPS;
     const dbMod = await import("@/lib/db");
+    assert.ok(dbMod.sqlite && path.dirname(dbMod.sqlite.name) === dataDir);
     db = dbMod.db;
     schema = dbMod.schema;
     reconcileDownIncident = (await import("@/lib/jobs/probe")).reconcileDownIncident;

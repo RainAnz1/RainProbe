@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import type { TargetStatus } from "@/lib/queries";
+import type { MonitoringStatus } from "@/lib/queries";
 
 export type Tone = "zinc" | "emerald" | "red" | "amber" | "sky";
 
@@ -19,31 +19,26 @@ export function Badge({ children, tone = "zinc" }: { children: ReactNode; tone?:
   );
 }
 
-const STATUS_DOT_CLS: Record<TargetStatus, string> = {
-  up: "bg-emerald-400",
-  down: "bg-red-500",
-  degraded: "bg-amber-400",
-  pending: "bg-zinc-600",
+const STATUS: Record<MonitoringStatus, { label: string; tone: Tone; dot: string }> = {
+  up: { label: "正常", tone: "emerald", dot: "bg-emerald-400" },
+  down: { label: "不可用", tone: "red", dot: "bg-red-500" },
+  degraded: { label: "不稳定", tone: "amber", dot: "bg-amber-400" },
+  recovering: { label: "恢复确认中", tone: "sky", dot: "bg-sky-500" },
+  pending: { label: "待检测", tone: "zinc", dot: "bg-zinc-600" },
+  stale: { label: "数据过期", tone: "amber", dot: "bg-amber-400" },
+  disabled: { label: "已停用", tone: "zinc", dot: "bg-zinc-600" },
 };
 
-const STATUS_LABEL: Record<TargetStatus, string> = {
-  up: "正常",
-  down: "宕机",
-  degraded: "不稳定",
-  pending: "待检测",
-};
-
-export function StatusDot({ status }: { status: TargetStatus }) {
-  return <span className={`inline-block size-2.5 shrink-0 rounded-full ${STATUS_DOT_CLS[status]}`} />;
+export function StatusDot({ status }: { status: MonitoringStatus }) {
+  return <span className={`inline-block size-2.5 shrink-0 rounded-full ${STATUS[status].dot}`} />;
 }
 
-export function StatusBadge({ status }: { status: TargetStatus }) {
-  const tone: Tone = status === "up" ? "emerald" : status === "down" ? "red" : status === "degraded" ? "amber" : "zinc";
+export function StatusBadge({ status }: { status: MonitoringStatus }) {
   return (
-    <Badge tone={tone}>
+    <Badge tone={STATUS[status].tone}>
       <span className="flex items-center gap-1.5">
         <StatusDot status={status} />
-        {STATUS_LABEL[status]}
+        {STATUS[status].label}
       </span>
     </Badge>
   );

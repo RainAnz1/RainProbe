@@ -19,17 +19,7 @@ let _db: any;
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
 let _schema: any = sqliteSchema;
 
-/**
- * PG 模式就绪 promise。SQLite 同步初始化完毕直接 resolve，
- * PG 需要等待异步迁移完成后才能安全执行查询。
- * worker、API handler 等入口在首次使用前 `await dbReady`。
- */
-let _dbReadyResolve: () => void;
-export const dbReady: Promise<void> = new Promise((resolve) => {
-  _dbReadyResolve = resolve;
-});
-
-function initPostgres() {
+function initPostgres(): Promise<void> {
   /* eslint-disable @typescript-eslint/no-require-imports, @typescript-eslint/no-explicit-any */
   const postgres = (require("postgres") as any).default ?? require("postgres");
   const { drizzle } = require("drizzle-orm/postgres-js") as any;
@@ -45,16 +35,13 @@ function initPostgres() {
   // PG 模式下 schema 导出使用 PG 定义，避免布尔值序列化不一致
   _schema = pgSchema;
 
-  // 异步执行迁移，完成后标记就绪
-  (runPgMigrations as (sql: unknown) => Promise<void>)(pgClient)
+  return (runPgMigrations as (sql: unknown) => Promise<void>)(pgClient)
     .then(() => {
       console.log("[db] PostgreSQL 迁移完成");
-      _dbReadyResolve();
     })
     .catch((err: unknown) => {
       console.error("[db] PostgreSQL 迁移失败:", err);
-      // 迁移失败仍然标记就绪，让后续查询暴露错误而不是永远挂起
-      _dbReadyResolve();
+      throw new Error("PostgreSQL 迁移失败");
     });
 }
 
@@ -77,14 +64,13 @@ function initSqlite() {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     _db.execute = (query: SQL) => Promise.resolve((_db as any).run(query));
   }
-  _dbReadyResolve();
+  return Promise.resolve();
 }
 
-if (dbType === "postgres") {
-  initPostgres();
-} else {
-  initSqlite();
-}
+/** SQLite 同步完成初始化，PG 必须等全部迁移成功后才能就绪。 */
+export const dbReady = dbType === "postgres" ? initPostgres() : initSqlite();
+// Web 可能在首次请求前就收到迁移失败。立即注册处理器，保留原 Promise 的拒绝状态供调用方检查。
+void dbReady.catch(() => undefined);
 
 /**
  * 数据库实例类型。以 SQLite schema 推导行类型（两者结构相同），

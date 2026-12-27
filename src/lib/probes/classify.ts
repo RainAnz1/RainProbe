@@ -37,7 +37,7 @@ export function parseIcmpLatencyMs(stdout: string): number | null {
 
 export const GFW_VERDICT_LABEL: Record<GfwVerdict, string> = {
   ok: "正常",
-  server_down: "服务无响应",
+  server_down: "连接被拒绝或重置",
   suspected_blocked: "疑似被墙",
   unknown: "未知",
 };

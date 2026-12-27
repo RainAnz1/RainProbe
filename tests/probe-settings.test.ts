@@ -6,6 +6,7 @@ import { after, test } from "node:test";
 
 const directory = mkdtempSync(join(tmpdir(), "server-ssl-probe-settings-"));
 const adminToken = "probe-settings-test-token";
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = directory;
 process.env.AUTH_ENABLED = "true";
 process.env.ADMIN_TOKEN = adminToken;

@@ -1,17 +1,19 @@
 "use client";
 
-import { useState } from "react";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
+import { httpSchemeForPort, parseTargetAddress, suggestSslMonitor, validHostHeader } from "@/lib/target-address";
+import { maintenanceInput, maintenanceTimestamp } from "@/lib/format";
 
 export interface TargetFormValues {
+  settingsRevision: number;
   name: string;
   host: string;
   port: number;
   groupName: string;
   tagId: number | null;
-  tagIds: number[];
+  tags: { id: number; name: string }[];
   checkMethod: "tcp" | "icmp" | "http";
   httpScheme: "auto" | "http" | "https";
   httpPath: string;
@@ -46,27 +48,28 @@ function timeToMinute(value: string): number | null {
   return hour * 60 + minute;
 }
 
-function timestampToLocalInput(value: number | null | undefined): string {
-  if (!value) return "";
-  const date = new Date(value * 1000);
-  return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16);
-}
-
 export function TargetForm({
   targetId,
   initial,
+  quietTimeZone,
+  escalationDefaults,
 }: {
   targetId?: number;
   initial?: Partial<TargetFormValues>;
+  quietTimeZone: string;
+  escalationDefaults: number[];
 }) {
   const router = useRouter();
+  const [settingsRevision] = useState(initial?.settingsRevision);
   const [name, setName] = useState(initial?.name ?? "");
   const [host, setHost] = useState(initial?.host ?? "");
   const [port, setPort] = useState(String(initial?.port ?? 443));
-  const [selectedTagIds, setSelectedTagIds] = useState<Set<number>>(
-    new Set(initial?.tagIds ?? (initial?.tagId ? [initial.tagId] : [])),
-  );
-  const [tags, setTags] = useState<Array<{ id: number; name: string }>>([]);
+  const [selectedTags, setSelectedTags] = useState(() =>
+    new Map((initial?.tags ?? []).map((tag) => [tag.id, tag.name] as const)));
+  const [versionConflict, setVersionConflict] = useState(false);
+  const [tags, setTags] = useState<Array<{ id: number; name: string }> | null>(null);
+  const [tagError, setTagError] = useState(false);
+  const [tagReload, setTagReload] = useState(0);
   const [checkMethod, setCheckMethod] = useState<TargetFormValues["checkMethod"]>(
     initial?.checkMethod ?? "tcp",
   );
@@ -96,7 +99,7 @@ export function TargetForm({
   const [quietStart, setQuietStart] = useState(minuteToTime(initial?.quietStartMin));
   const [quietEnd, setQuietEnd] = useState(minuteToTime(initial?.quietEndMin));
   const [maintenanceUntil, setMaintenanceUntil] = useState(
-    timestampToLocalInput(initial?.maintenanceUntil),
+    maintenanceInput(initial?.maintenanceUntil),
   );
   const [alertEscalationEnabled, setAlertEscalationEnabled] = useState(
     initial?.alertEscalationEnabled ?? true,
@@ -104,36 +107,85 @@ export function TargetForm({
   const [alertEscalationSteps, setAlertEscalationSteps] = useState(
     initial?.alertEscalationSteps ?? "",
   );
-  const [sslMonitor, setSslMonitor] = useState(initial?.sslMonitor ?? true);
-  const [sslTouched, setSslTouched] = useState(initial?.sslMonitor !== undefined);
+  // 已保存的配置和手动选择优先。新建 HTTP 目标时默认跟随实际请求协议。
+  const [sslOverride, setSslOverride] = useState(initial?.sslMonitor);
+  const autoScheme = httpSchemeForPort(Number(port));
+  const sslMonitor = sslOverride ?? suggestSslMonitor(checkMethod, Number(port), httpScheme);
   const [enabled, setEnabled] = useState(initial?.enabled ?? true);
   const [error, setError] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [savedId, setSavedId] = useState<number | null>(null);
 
   useEffect(() => {
-    fetch("/api/tags", { cache: "no-store" })
-      .then((response) => response.json())
-      .then((data: { tags?: Array<{ id: number; name: string }> }) => setTags(data.tags ?? []))
-      .catch(() => setTags([]));
-  }, []);
+    const controller = new AbortController();
+    fetch("/api/tags", { cache: "no-store", signal: controller.signal })
+      .then((response) => {
+        if (!response.ok) throw new Error();
+        return response.json();
+      })
+      .then(({ tags: nextTags }: { tags: unknown }) => {
+        if (!Array.isArray(nextTags) || !nextTags.every((tag) =>
+          Number.isSafeInteger(tag?.id) && tag.id > 0 && typeof tag.name === "string"
+        )) throw new Error();
+        if (!controller.signal.aborted) {
+          setTags(nextTags);
+          setTagError(false);
+        }
+      })
+      .catch(() => { if (!controller.signal.aborted) setTagError(true); });
+    return () => controller.abort();
+  }, [tagReload]);
 
-  /** 用户未手动改过 SSL 复选框时，跟随端口自动给默认值（仅 443/8443 默认开启） */
-  function onPortChange(v: string) {
-    setPort(v);
-    if (!sslTouched) setSslMonitor(Number(v) === 443 || Number(v) === 8443);
+  const availableSelection = [...selectedTags].filter(([id, name]) =>
+    !tags || tags.some((tag) => tag.id === id && tag.name === name));
+  const changedTagCount = selectedTags.size - availableSelection.length;
+  const staleTarget = versionConflict || initial?.settingsRevision !== settingsRevision;
+  const normalizedHost = host.trim().replace(/^\[|\]$/g, "");
+  const address = parseTargetAddress(host);
+  function applyAddress() {
+    if (!address || "error" in address) return;
+    setHost(address.host);
+    setPort(String(address.port));
+    if (address.scheme) {
+      setCheckMethod("http");
+      setHttpScheme(address.scheme);
+      setHttpPath(address.path);
+    }
+    setError(null);
   }
 
-  const normalizedHost = host.trim().replace(/^\[|\]$/g, "");
-  const hostHint = normalizedHost.includes(":")
-    ? "识别为 IPv6（支持裸地址或 [IPv6]）"
-    : /^[0-9.]+$/.test(normalizedHost)
-      ? "识别为 IPv4"
-    : host.trim()
-      ? "识别为域名"
-      : null;
+  const invalidHeader = (checkMethod === "http" || sslMonitor) && !validHostHeader(httpHostHeader.trim());
+  const hostHeaderField = (
+    <div>
+      <label className="label" htmlFor="tf-http-host">
+        {checkMethod === "http" ? "Host 请求头（可选）" : "证书校验域名（可选）"}
+      </label>
+      <input
+        id="tf-http-host"
+        className="input font-mono"
+        value={httpHostHeader}
+        aria-invalid={invalidHeader}
+        onChange={(e) => setHttpHostHeader(e.target.value)}
+        placeholder="app.example.com"
+        maxLength={255}
+      />
+      {invalidHeader ? (
+        <p className="mt-1 text-xs text-amber-400">请填主机名或 [IPv6]，可带端口。请移除协议、路径和账号。</p>
+      ) : sslMonitor && (
+        <p className="mt-1 text-xs text-zinc-400">
+          HTTP Host 与证书校验共用此处的域名。留空时使用目标主机。
+        </p>
+      )}
+    </div>
+  );
 
   async function onSubmit(e: React.FormEvent) {
     e.preventDefault();
+    if (saving || savedId || changedTagCount || staleTarget) return;
+    if (address || invalidHeader) {
+      document.getElementById(address ? "tf-host" : "tf-http-host")?.focus();
+      return;
+    }
     setSaving(true);
     setError(null);
     try {
@@ -141,10 +193,12 @@ export function TargetForm({
         method: targetId ? "PATCH" : "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
+          settingsRevision,
           name,
           host,
           port: Number(port),
-          tagIds: [...selectedTagIds],
+          tagIds: [...selectedTags.keys()],
+          expectedTagNames: [...selectedTags.values()],
           checkMethod,
           httpScheme,
           httpPath,
@@ -161,24 +215,27 @@ export function TargetForm({
           alertGfwEnabled,
           quietStartMin: timeToMinute(quietStart),
           quietEndMin: timeToMinute(quietEnd),
-          maintenanceUntil: maintenanceUntil
-            ? Math.floor(new Date(maintenanceUntil).getTime() / 1000)
-            : null,
+          maintenanceUntil: maintenanceTimestamp(maintenanceUntil, initial?.maintenanceUntil),
           alertEscalationEnabled,
           alertEscalationSteps: alertEscalationSteps.trim() || null,
           enabled,
           sslMonitor,
         }),
       });
-      const data = (await res.json()) as { id?: number; error?: string };
+      const data = (await res.json()) as { id?: number; error?: string; code?: string };
       if (!res.ok) {
-        setError(res.status === 401 ? "需要管理授权：请先在 /login 页输入 ADMIN_TOKEN" : (data.error ?? "保存失败"));
+        if (data.code === "STALE_TARGET") setVersionConflict(true);
+        if (data.code === "STALE_TAG") setTagReload((n) => n + 1);
+        setError(res.status === 401 ? "需要管理员权限，请重新登录。" : (data.error ?? "保存失败"));
         return;
       }
-      router.push(targetId ? `/targets/${targetId}` : `/targets/${data.id}`);
+      const id = targetId ?? data.id;
+      if (!id || !Number.isSafeInteger(id) || id < 1) throw new Error();
+      setSavedId(id);
+      router.replace(`/targets/${id}`);
       router.refresh();
     } catch {
-      setError("网络错误，请重试");
+      setError(targetId ? "网络错误，请重试" : "无法确认是否已创建，请先核对目标列表，避免重复添加。");
     } finally {
       setSaving(false);
     }
@@ -211,21 +268,47 @@ export function TargetForm({
             className="input font-mono"
             value={host}
             onChange={(e) => setHost(e.target.value)}
-            placeholder="example.com / 1.2.3.4 / 2001:db8::1"
+            placeholder="域名、IPv4、IPv6 或粘贴完整网址"
+            aria-describedby={address ? "tf-address-hint" : undefined}
+            autoCapitalize="none"
+            spellCheck={false}
             required
           />
-          {hostHint ? <p className="mt-1 text-xs text-zinc-500">{hostHint}</p> : null}
+          {address && (
+            <div id="tf-address-hint" className="mt-1 text-xs text-amber-400">
+              {"error" in address ? address.error : (
+                <>
+                  <button className="mr-2 py-1 text-sky-400 underline" type="button" onClick={applyAddress}>
+                    {address.scheme ? "按网址填写" : "拆分主机与端口"}
+                  </button>
+                  {address.scheme
+                    ? `使用 ${address.scheme.toUpperCase()} 探测，填入端口 ${address.port} 和请求路径。`
+                    : `使用端口 ${address.port}，保留检测方式。`}
+                  {address.scheme && address.path.includes("?") && "查询参数会一并保存，请移除敏感信息。"}
+                </>
+              )}
+            </div>
+          )}
+          {initial?.host && normalizedHost && normalizedHost.toLowerCase() !== initial.host.toLowerCase() && (
+            <p className="mt-2 text-xs text-amber-400">
+              更换主机后会结束旧事件并重新探测。历史记录保留，新地址默认不公开。
+              {httpHostHeader.trim() && (checkMethod === "http" || sslMonitor) && "请核对保留的自定义域名。"}
+            </p>
+          )}
         </div>
         <div>
           <label className="label" htmlFor="tf-port">
-            端口
+            {checkMethod === "icmp" ? "端口（仅 SSL 使用）" : "端口"}
           </label>
           <input
             id="tf-port"
             className="input font-mono"
             value={port}
-            onChange={(e) => onPortChange(e.target.value)}
+            onChange={(e) => setPort(e.target.value)}
             inputMode="numeric"
+            type="number"
+            min={1}
+            max={65535}
             required
           />
         </div>
@@ -249,31 +332,44 @@ export function TargetForm({
         </div>
         <div>
           <div className="flex items-center justify-between gap-2">
-            <label className="label">
-              标签（可多选）
-            </label>
-            <Link href="/tags" className="text-xs text-sky-400 hover:text-sky-300">
-              管理标签
-            </Link>
+            <span className="label">标签（已选 {selectedTags.size}/20）</span>
+            <div className="flex gap-3 text-xs text-sky-400">
+              <button type="button" onClick={() => setTagReload((n) => n + 1)}>刷新标签</button>
+              <Link href="/tags" target="_blank" rel="noopener noreferrer">管理标签 ↗</Link>
+            </div>
           </div>
+          {tagError && <p role="alert" className="text-xs text-amber-400">标签读取失败，已保留原选择。请刷新标签。</p>}
+          {changedTagCount > 0 && (
+            <p role="alert" className="text-xs text-amber-400">
+              已选标签中有 {changedTagCount} 个已改名或删除。{" "}
+              <button type="button" className="text-sky-400 hover:underline"
+                onClick={() => setSelectedTags(new Map(availableSelection))}>
+                移除失效标签
+              </button>
+            </p>
+          )}
           <div className="mt-1 flex flex-wrap gap-1.5">
-            {tags.length === 0 ? (
+            {!tags ? (
+              !tagError && <span className="text-xs text-zinc-500">正在读取标签…</span>
+            ) : tags.length === 0 ? (
               <span className="text-xs text-zinc-500">暂无标签</span>
             ) : (
               tags.map((tag) => (
                 <button
                   key={tag.id}
                   type="button"
+                  aria-pressed={selectedTags.get(tag.id) === tag.name}
+                  disabled={selectedTags.size >= 20 && !selectedTags.has(tag.id)}
                   onClick={() => {
-                    setSelectedTagIds((prev) => {
-                      const next = new Set(prev);
-                      if (next.has(tag.id)) next.delete(tag.id);
-                      else next.add(tag.id);
+                    setSelectedTags((prev) => {
+                      const next = new Map(prev);
+                      if (next.get(tag.id) === tag.name) next.delete(tag.id);
+                      else next.set(tag.id, tag.name);
                       return next;
                     });
                   }}
-                  className={`rounded-md border px-2 py-0.5 text-xs transition-colors ${
-                    selectedTagIds.has(tag.id)
+                  className={`rounded-md border px-2 py-0.5 text-xs transition-colors disabled:opacity-50 ${
+                    selectedTags.get(tag.id) === tag.name
                       ? "border-emerald-600 bg-emerald-900/40 text-emerald-300"
                       : "border-zinc-700 bg-zinc-800/60 text-zinc-400 hover:text-zinc-200"
                   }`}
@@ -299,7 +395,7 @@ export function TargetForm({
                 value={httpScheme}
                 onChange={(e) => setHttpScheme(e.target.value as TargetFormValues["httpScheme"])}
               >
-                <option value="auto">自动（按端口）</option>
+                <option value="auto">自动（{autoScheme.toUpperCase()}）</option>
                 <option value="http">HTTP</option>
                 <option value="https">HTTPS</option>
               </select>
@@ -364,19 +460,7 @@ export function TargetForm({
                 required
               />
             </div>
-            <div>
-              <label className="label" htmlFor="tf-http-host">
-                Host 请求头（可选）
-              </label>
-              <input
-                id="tf-http-host"
-                className="input font-mono"
-                value={httpHostHeader}
-                onChange={(e) => setHttpHostHeader(e.target.value)}
-                placeholder="app.example.com"
-                maxLength={255}
-              />
-            </div>
+            {hostHeaderField}
           </div>
         </div>
       ) : null}
@@ -396,9 +480,10 @@ export function TargetForm({
             type="number"
             min={500}
             max={30000}
-            step={100}
+            step={1}
             required
           />
+          {checkMethod === "icmp" && <p className="mt-1 text-xs text-zinc-400">Ping 等待时间向上取整到秒。</p>}
         </div>
         <div>
           <label className="label" htmlFor="tf-retries">
@@ -435,13 +520,19 @@ export function TargetForm({
 
       </details>
       <details className="rounded-lg border border-zinc-800 p-4">
-        <summary className="cursor-pointer font-medium">告警规则 <span className="text-xs text-zinc-400">{alertsEnabled ? [alertDownEnabled && "连接", alertSslEnabled && "证书", alertGfwEnabled && "可达性", quietStart && quietEnd && `静默 ${quietStart}–${quietEnd}`, maintenanceUntil && `维护至 ${maintenanceUntil.replace("T", " ")}`, alertEscalationEnabled && alertEscalationSteps && `升级 ${alertEscalationSteps} 分钟`].filter(Boolean).join(" · ") || "无启用类型" : "已关闭"}</span></summary>
+        <summary className="cursor-pointer font-medium">告警规则{" "}
+          <span className="text-xs text-zinc-400">
+            {alertsEnabled ? [
+              alertDownEnabled && "连接", alertSslEnabled && sslMonitor && "证书", alertGfwEnabled && "可达性",
+              quietStart && quietEnd && `每日静默 ${quietStart}–${quietEnd}（${quietTimeZone}）`,
+              maintenanceUntil && `维护至 ${maintenanceUntil.replace("T", " ")}（北京时间）`,
+              alertEscalationEnabled && alertEscalationSteps && `升级 ${alertEscalationSteps} 分钟`,
+            ].filter(Boolean).join(" · ") || "无启用类型" : "已关闭"}
+          </span>
+        </summary>
       <div className="mt-4 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-3">
-          <div>
-
-            <p className="mt-1 text-xs text-zinc-500">维护和静默期间仍执行探测、保存结果并生成事件，只抑制通知。</p>
-          </div>
+          <p className="mt-1 text-xs text-zinc-500">维护和静默期间仍执行探测、保存结果并生成事件，只抑制通知。</p>
           <label className="flex items-center gap-2 text-sm text-zinc-300">
             <input
               type="checkbox"
@@ -456,15 +547,15 @@ export function TargetForm({
         <div className="grid gap-2 sm:grid-cols-3">
           <label className="flex items-center gap-2 text-sm text-zinc-300">
             <input type="checkbox" checked={alertDownEnabled} disabled={!alertsEnabled} onChange={(e) => setAlertDownEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
-            宕机与恢复
+            探测异常与恢复
           </label>
           <label className="flex items-center gap-2 text-sm text-zinc-300">
-            <input type="checkbox" checked={alertSslEnabled} disabled={!alertsEnabled} onChange={(e) => setAlertSslEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
-            SSL 证书
+            <input type="checkbox" checked={sslMonitor && alertSslEnabled} disabled={!alertsEnabled || !sslMonitor} onChange={(e) => setAlertSslEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
+            {sslMonitor ? "SSL 证书" : "证书监控未开启"}
           </label>
           <label className="flex items-center gap-2 text-sm text-zinc-300">
             <input type="checkbox" checked={alertGfwEnabled} disabled={!alertsEnabled} onChange={(e) => setAlertGfwEnabled(e.target.checked)} className="size-4 accent-emerald-500" />
-            被墙辅助检查
+            辅助可达性
           </label>
         </div>
 
@@ -478,12 +569,13 @@ export function TargetForm({
             <input id="tf-quiet-end" className="input font-mono" type="time" value={quietEnd} disabled={!alertsEnabled} onChange={(e) => setQuietEnd(e.target.value)} />
           </div>
         </div>
-        <p className="text-xs text-zinc-600">按部署时区计算，允许跨午夜；不需要静默时请同时清空两个时间。</p>
+        <p className="text-xs text-zinc-400">每日静默按部署时区 {quietTimeZone} 计算，可跨午夜。清空两个时间即可关闭。</p>
 
         <div>
-          <label className="label" htmlFor="tf-maintenance-until">维护窗口结束时间（可选）</label>
-          <input id="tf-maintenance-until" className="input font-mono" type="datetime-local" value={maintenanceUntil} disabled={!alertsEnabled} onChange={(e) => setMaintenanceUntil(e.target.value)} />
-          <p className="mt-1 text-xs text-zinc-600">到期后自动恢复告警；清空表示当前没有维护窗口。</p>
+          <label className="label" htmlFor="tf-maintenance-until">维护截止时间（北京时间，可选）</label>
+          <input id="tf-maintenance-until" className="input font-mono" type="datetime-local"
+            min="1970-01-01T08:00" max="2100-01-01T08:00" value={maintenanceUntil} disabled={!alertsEnabled} onChange={(e) => setMaintenanceUntil(e.target.value)} />
+          <p className="mt-1 text-xs text-zinc-400">到期后自动恢复告警。清空可取消维护。</p>
         </div>
 
         <div className="border-t border-zinc-800 pt-4">
@@ -503,14 +595,14 @@ export function TargetForm({
               id="tf-escalation-steps"
               className="input font-mono"
               type="text"
-              inputMode="numeric"
-              placeholder="留空则使用全局默认"
+              placeholder={escalationDefaults.length ? `留空使用 ${escalationDefaults.join(",")}` : "留空不升级"}
               value={alertEscalationSteps}
               disabled={!alertsEnabled || !alertEscalationEnabled}
               onChange={(e) => setAlertEscalationSteps(e.target.value)}
             />
-            <p className="mt-1 text-xs text-zinc-600">
-              逗号分隔、严格递增，最多 5 级，例如 <span className="font-mono">30,120,360</span>。故障持续跨过某一级时，向全部已配置渠道发送一次升级通知；维护窗口和静默时段同样会抑制升级通知。
+            <p className="mt-1 text-xs text-zinc-400">
+              {escalationDefaults.length ? `默认在故障持续 ${escalationDefaults.join("、")} 分钟时升级。` : "默认不升级。"}
+              可填入本目标的阶梯，按递增顺序用逗号分隔，最多 5 级。维护和静默期间暂停通知。
             </p>
           </div>
         </div>
@@ -522,14 +614,12 @@ export function TargetForm({
           <input
             type="checkbox"
             checked={sslMonitor}
-            onChange={(e) => {
-              setSslMonitor(e.target.checked);
-              setSslTouched(true);
-            }}
+            onChange={(e) => setSslOverride(e.target.checked)}
             className="size-4 accent-emerald-500"
           />
-          监控 SSL 证书（每日检查 host:port 的证书到期时间，仅对 443/8443 等 TLS 端口有意义）
+          监控 SSL 证书（适用于 TLS 端口，新目标在下一轮 5 分钟扫描时首检）
         </label>
+        {checkMethod !== "http" && sslMonitor && hostHeaderField}
         <label className="flex items-center gap-2.5 text-sm text-zinc-300">
           <input
             type="checkbox"
@@ -539,12 +629,32 @@ export function TargetForm({
           />
           启用该监控目标
         </label>
+        {initial?.enabled && !enabled && (
+          <p className="text-xs text-amber-400">
+            保存后将停止自动探测，在公开页隐藏此目标，并结束进行中的事件，不发送恢复通知。
+          </p>
+        )}
       </div>
 
-      {error ? <p className="text-sm text-red-400">{error}</p> : null}
+      {staleTarget && targetId ? (
+        <p role="alert" className="text-sm text-amber-400">
+          目标设置已在其他页面变更。本页保留你的草稿，请对照最新配置后在新窗口保存。{" "}
+          <Link href={`/targets/${targetId}/edit`} target="_blank" rel="noopener noreferrer"
+            className="text-sky-400 hover:underline">打开最新编辑页 ↗</Link>
+        </p>
+      ) : error && (
+        <p role="alert" className="text-sm text-red-400">
+          {error}{" "}
+          <Link href={targetId ? `/targets/${targetId}` : "/"} target="_blank" rel="noopener noreferrer"
+            className="text-sky-400 hover:underline">
+            {targetId ? "核对目标配置" : "查看目标列表"} ↗
+          </Link>
+        </p>
+      )}
 
-      <button type="submit" disabled={saving} className="btn btn-primary w-full">
-        {saving ? "保存中…" : targetId ? "保存修改" : "添加监控"}
+      <button type="submit" disabled={saving || savedId !== null || changedTagCount > 0 || staleTarget} className="btn btn-primary w-full">
+        {savedId ? "已保存，正在打开目标…" : saving ? "保存中…" : staleTarget ? "当前配置已过期"
+          : changedTagCount ? "请先核对已变更的标签" : targetId ? "保存修改" : "添加监控"}
       </button>
     </form>
   );

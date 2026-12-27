@@ -1,13 +1,18 @@
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
+import { EventEmitter } from "node:events";
 import http from "node:http";
+import net from "node:net";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { eq } from "drizzle-orm";
 
 // 必须在动态导入 db 模块之前设置 DATA_DIR（模块初始化时读取一次）
+process.env.DATABASE_TYPE = "sqlite";
 process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "server-ssl-reconcile-"));
+process.env.AUTH_ENABLED = "false";
+for (const key of Object.keys(process.env)) if (key.startsWith("ALERT_")) delete process.env[key];
 
 type DbModule = typeof import("@/lib/db");
 type ProbeModule = typeof import("@/lib/jobs/probe");
@@ -91,6 +96,75 @@ test("宕机事件：开启一次、不重复开启、恢复后关闭", async ()
   assert.ok(afterUp[0].resolvedAt !== null);
 });
 
+test("晚到的成功探测不重发较新的故障，补齐连续成功次数时当轮恢复", async (t) => {
+  const { probeTarget } = await import("@/lib/jobs/probe");
+  let now = 1_800_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const id = insertTarget(true, "overlap", 2);
+  const target = db.select().from(schema.targets).where(eq(schema.targets.id, id)).get()!;
+  const socket = Object.assign(new EventEmitter(), { setTimeout() {}, destroy() {} });
+  t.mock.method(net, "connect", () => socket);
+  process.env.ALERT_FEISHU_WEBHOOK_URL = "https://feishu.example.invalid/hook";
+  t.after(() => { delete process.env.ALERT_FEISHU_WEBHOOK_URL; });
+  const first = probeTarget(target);
+  const messages: string[] = [];
+  t.mock.method(globalThis, "fetch", async (_url: RequestInfo | URL, init?: RequestInit) => {
+    messages.push(String(init?.body));
+    if (messages.length === 1) {
+      // 较新的故障通知仍在发送，发送记录尚未写入。
+      socket.emit("connect");
+      await first;
+    }
+    return Response.json({ code: 0 });
+  });
+  now++;
+  insertProbe(id, now, false);
+  await reconcile(id);
+  assert.equal(messages.length, 1);
+  assert.match(messages[0], /【告警】/);
+
+  now++;
+  const late = probeTarget(target);
+  now++;
+  insertProbe(id, now, true);
+  await reconcile(id);
+  assert.equal(openIncidents(id)[0].resolvedAt, null);
+  socket.emit("connect");
+  await late;
+  assert.equal(openIncidents(id)[0].resolvedAt, now);
+  assert.equal(messages.length, 2);
+  assert.match(messages[1], /【恢复】/);
+});
+
+test("ICMP 异常和恢复均不把独立证书端口作为探测对象", async (t) => {
+  let now = 1_800_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const id = insertTarget(true, "ICMP");
+  await db.update(schema.targets).set({ checkMethod: "icmp", alertEscalationSteps: "1" })
+    .where(eq(schema.targets.id, id));
+  const cards: string[] = [];
+  process.env.ALERT_FEISHU_WEBHOOK_URL = "https://feishu.example.invalid/hook";
+  t.after(() => { delete process.env.ALERT_FEISHU_WEBHOOK_URL; });
+  t.mock.method(globalThis, "fetch", async (_input: RequestInfo | URL, init?: RequestInit) => {
+    cards.push(String(init?.body));
+    return Response.json({ code: 0 });
+  });
+  for (const ok of [false, false, true]) {
+    await db.insert(schema.probeResults).values({ targetId: id, ts: now, method: "icmp", ok, error: ok ? null : "timeout" });
+    await reconcile(id);
+    now += 60;
+  }
+  const rows = await db.select().from(schema.notificationOutbox)
+    .where(eq(schema.notificationOutbox.targetId, id)).orderBy(schema.notificationOutbox.id);
+  assert.deepEqual(rows.map((row) => row.action), ["open", "escalate", "resolved"]);
+  assert.match(rows[0].title, /ICMP 探测失败/);
+  assert.equal(cards.length, 3);
+  for (const text of [...cards, ...rows.map((row) => row.body)]) {
+    assert.match(text, /ICMP/);
+    assert.doesNotMatch(text, /example\.com:443|服务恢复可用/);
+  }
+});
+
 test("飞书群内同一事件从首次超时、持续升级到恢复可关联", async (t) => {
   const now = Math.floor(Date.now() / 1000);
   t.mock.method(Date, "now", () => now * 1000);
@@ -153,8 +227,10 @@ test("飞书群内同一事件从首次超时、持续升级到恢复可关联",
   }
 });
 
-test("宕机事件达到目标连续成功阈值后才恢复", async () => {
+test("宕机事件达到目标连续成功阈值后才恢复，时间超前的样本不提前计入", async (t) => {
   const now = Math.floor(Date.now() / 1000);
+  let clock = now;
+  t.mock.method(Date, "now", () => clock * 1000);
   const id = insertTarget(true, "recovery-threshold", 3);
   insertProbe(id, now - 30, false);
   insertProbe(id, now - 20, false);
@@ -171,13 +247,102 @@ test("宕机事件达到目标连续成功阈值后才恢复", async () => {
 
   insertProbe(id, now + 2, true);
   await reconcile(id);
+  assert.equal(openIncidents(id)[0].resolvedAt, null);
+  clock = now + 2;
+  await reconcile(id);
   assert.ok(openIncidents(id)[0].resolvedAt !== null);
+});
+
+test("跨秒超时计入升级明细的失败次数，耗时超过一级阈值的首轮也不立即升级", async (t) => {
+  let now = 1_800_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const id = insertTarget(true, "slow-first-probe");
+  db.update(schema.targets).set({ alertEscalationSteps: "1" }).where(eq(schema.targets.id, id)).run();
+  insertProbe(id, now - 75, false);
+  await reconcile(id);
+  assert.equal(openIncidents(id)[0].startedAt, now - 75);
+  const messages = () => db.select().from(schema.notificationOutbox)
+    .where(eq(schema.notificationOutbox.targetId, id)).orderBy(schema.notificationOutbox.id).all();
+  assert.deepEqual(messages().map((row) => row.action), ["open"]);
+  now += 60;
+  insertProbe(id, now - 3, false);
+  await reconcile(id);
+  assert.deepEqual(messages().map((row) => row.action), ["open", "escalate"]);
+  assert.match(messages()[1].body, /事件期间探测失败 2 次/);
 });
 
 test("状态在恢复阈值满足前显示为不稳定", () => {
   assert.equal(statusFromRecentProbes([{ ok: true }, { ok: false }], 3, true), "degraded");
   assert.equal(statusFromRecentProbes([{ ok: true }, { ok: true }, { ok: true }], 3, true), "up");
   assert.equal(statusFromRecentProbes([{ ok: false }], 3, true), "down");
+});
+
+test("当前状态区分重试后连通、连续恢复、阈值调整和采样过期", async () => {
+  const { probeSnapshot } = await import("@/lib/queries");
+  const now = 1_800_000_000;
+  const options = { now, intervalMinutes: 2, recoveryThreshold: 3, hasOpenDownIncident: true };
+  const clean = { ts: now, ok: true };
+  const retried = { ts: now - 30, ok: true, retryCount: 1 };
+  const samples = [clean, { ...clean, ts: now - 10 }, retried, { ...clean, ts: now - 40 }];
+  assert.deepEqual(probeSnapshot(samples, options), {
+    status: "degraded", monitoringStatus: "recovering", recoveryCount: 2,
+  });
+  assert.deepEqual(probeSnapshot([retried, ...samples.slice(3)], options), {
+    status: "degraded", monitoringStatus: "degraded", recoveryCount: null,
+  });
+  assert.equal(probeSnapshot([], options).monitoringStatus, "pending");
+  assert.equal(probeSnapshot(samples, { ...options, hasOpenDownIncident: false }).monitoringStatus, "up");
+  assert.deepEqual(probeSnapshot(samples, { ...options, recoveryThreshold: 1 }), {
+    status: "up", monitoringStatus: "recovering", recoveryCount: 1,
+  });
+  assert.equal(probeSnapshot(samples, { ...options, now: now + 360 }).monitoringStatus, "recovering");
+  assert.deepEqual(probeSnapshot(samples, { ...options, now: now + 361 }), {
+    status: "degraded", monitoringStatus: "stale", recoveryCount: null,
+  });
+});
+
+test("总览仅按当前本机结果分类，停用和过期单列，不改变未关闭事件", async (t) => {
+  const { getTargetsWithStatus, summarize } = await import("@/lib/queries");
+  const now = 1_800_000_000;
+  t.mock.method(Date, "now", () => now * 1000);
+  const ids = ["up", "down", "degraded", "recovering", "stale", "disabled", "pending"]
+    .map((name) => insertTarget(name !== "disabled", name, 3));
+  const [up, down, degraded, recovering, stale, disabled] = ids;
+  insertProbe(up, now - 601, false);
+  insertProbe(up, now, true);
+  insertProbe(up, now + 1, false);
+  insertProbe(down, now, false);
+  insertProbe(degraded, now, true, 1);
+  insertProbe(recovering, now, false);
+  insertProbe(recovering, now, true); // 同秒后插入的探测优先。
+  insertProbe(stale, now - 901, true);
+  insertProbe(disabled, now, false);
+  await db.insert(schema.incidents).values([
+    { targetId: recovering, kind: "down", summary: "timeout", startedAt: now - 300 },
+    { targetId: stale, kind: "down", summary: "timeout", startedAt: now - 1200 },
+  ]);
+  await db.update(schema.targets).set({ sslMonitor: false }).where(eq(schema.targets.id, up));
+  await db.insert(schema.sslChecks).values([up, disabled, down].map((targetId) => ({
+    targetId, ts: now, daysLeft: 5, valid: true, status: "valid" as const,
+  })));
+  const rows = (await getTargetsWithStatus(now, 5)).filter((r) => ids.includes(r.target.id));
+  assert.deepEqual(summarize(rows), {
+    total: 7, up: 1, down: 1, degraded: 1, recovering: 1, stale: 1, disabled: 1,
+    pending: 1, sslExpiring: 1, gfwSuspected: 0,
+  });
+  for (const row of rows) assert.equal(row.monitoringStatus, row.target.name);
+  assert.equal(rows.find((r) => r.target.id === up)?.uptime24h, 50);
+  assert.equal(rows.find((r) => r.target.id === down)?.lastErrorKind, "timeout");
+  assert.equal(rows.find((r) => r.target.id === disabled)?.status, "down");
+  assert.equal(rows.find((r) => r.target.id === recovering)?.recoveryCount, 1);
+  assert.equal(openIncidents(stale)[0].resolvedAt, null);
+
+  const { GET } = await import("@/app/api/targets/[id]/probes/route");
+  const response = await GET(new Request(`http://test/api/targets/${up}/probes?range=24h`), {
+    params: Promise.resolve({ id: String(up) }),
+  });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).uptime, 50, "详情图表也要排除将来的样本");
 });
 
 test("已停用目标不参与事件判定", async () => {

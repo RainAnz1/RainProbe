@@ -1,36 +1,41 @@
-import { inArray } from "drizzle-orm";
-import { db, schema } from "@/lib/db";
 import { isAuthorizedMutation } from "@/lib/auth";
-import { syncTargetTags } from "@/lib/tags";
+import { deleteTargets, replaceTargetTags, setTargetsEnabled, StaleSelection } from "@/lib/target-settings";
+import { parseExpectedTagNames, parseIds } from "@/lib/validate";
+import { StaleTag } from "@/lib/tags";
 
 export const dynamic = "force-dynamic";
 
-type BatchAction =
-  | { action: "delete"; ids: number[] }
-  | { action: "enable"; ids: number[] }
-  | { action: "disable"; ids: number[] }
-  | { action: "setTags"; ids: number[]; tagIds: number[] };
+type BatchAction = { ids: number[]; selection?: ReadonlyMap<number, number> } & (
+  | { action: "delete" | "enable" | "disable" }
+  | { action: "setTags"; tagIds: number[]; expectedTagNames?: string[] }
+);
 
 function parseBatchBody(body: unknown): BatchAction | null {
   if (!body || typeof body !== "object") return null;
   const b = body as Record<string, unknown>;
   const action = b.action;
-  if (typeof action !== "string") return null;
-  if (!Array.isArray(b.ids) || b.ids.length === 0) return null;
-  const ids = b.ids.map(Number).filter((n) => Number.isInteger(n) && n > 0);
-  if (ids.length === 0) return null;
-  if (ids.length > 200) return null;
+  const ids = parseIds(b.ids, 200);
+  if (!ids?.length) return null;
+  const revisions = b.settingsRevisions;
+  let selection: Map<number, number> | undefined;
+  if (revisions !== undefined) {
+    if (!Array.isArray(b.ids) || ids.length !== b.ids.length ||
+        !Array.isArray(revisions) || revisions.length !== ids.length ||
+        !revisions.every((value) => Number.isSafeInteger(value) && value >= 0)) return null;
+    selection = new Map(ids.map((id, index) => [id, revisions[index]]));
+  }
 
   switch (action) {
     case "delete":
     case "enable":
     case "disable":
-      return { action, ids };
+      return { action, ids, selection };
     case "setTags": {
-      if (!Array.isArray(b.tagIds)) return null;
-      const tagIds = b.tagIds.map(Number).filter((n) => Number.isInteger(n) && n > 0);
-      if (tagIds.length > 20) return null;
-      return { action, ids, tagIds };
+      const tagIds = parseIds(b.tagIds, 20);
+      if (!tagIds) return null;
+      const expectedTagNames = parseExpectedTagNames(b.expectedTagNames, b.tagIds, tagIds.length);
+      if (expectedTagNames === null) return null;
+      return { action, ids, tagIds, selection, expectedTagNames };
     }
     default:
       return null;
@@ -47,37 +52,24 @@ export async function POST(req: Request) {
     return Response.json({ error: "无效的批量操作参数" }, { status: 400 });
   }
 
-  let affected = 0;
-
-  switch (parsed.action) {
-    case "delete":
-      await db.delete(schema.targetTags)
-        .where(inArray(schema.targetTags.targetId, parsed.ids));
-      affected = (await db.delete(schema.targets)
-        .where(inArray(schema.targets.id, parsed.ids))
-        .returning({ id: schema.targets.id })).length;
-      break;
-    case "enable":
-      affected = (await db
-        .update(schema.targets)
-        .set({ enabled: true })
-        .where(inArray(schema.targets.id, parsed.ids))
-        .returning({ id: schema.targets.id })).length;
-      break;
-    case "disable":
-      affected = (await db
-        .update(schema.targets)
-        .set({ enabled: false })
-        .where(inArray(schema.targets.id, parsed.ids))
-        .returning({ id: schema.targets.id })).length;
-      break;
-    case "setTags":
-      for (const id of parsed.ids) {
-        await syncTargetTags(id, parsed.tagIds);
-      }
-      affected = parsed.ids.length;
-      break;
+  const { action, ids, selection } = parsed;
+  try {
+    const affected = action === "delete"
+      ? await deleteTargets(ids, selection)
+      : action === "setTags"
+        ? await replaceTargetTags(ids, parsed.tagIds, selection, parsed.expectedTagNames)
+        : await setTargetsEnabled(ids, action === "enable", selection);
+    if (action === "setTags" && !affected) {
+      return Response.json({ error: "部分目标或标签已不存在，请刷新后重新选择" }, { status: 404 });
+    }
+    return Response.json({ ok: true, affected });
+  } catch (error) {
+    if (error instanceof StaleTag) {
+      return Response.json({ code: "STALE_TAG", error: "所选标签已改名或删除，本批未执行。请重新选择标签。" }, { status: 409 });
+    }
+    if (error instanceof StaleSelection) {
+      return Response.json({ error: "所选目标已变更，本批未执行，请核对后重新选择。" }, { status: 409 });
+    }
+    throw error;
   }
-
-  return Response.json({ ok: true, affected });
 }
