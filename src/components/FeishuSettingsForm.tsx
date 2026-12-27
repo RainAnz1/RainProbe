@@ -42,6 +42,7 @@ type Delivery = {
   attempt: number;
   nextRetryAt: number | null;
   incidentId: number | null;
+  incidentAvailable: boolean;
   targetId: number | null;
   action: string | null;
 };
@@ -338,13 +339,16 @@ export function FeishuSettingsForm() {
                   <div className="flex flex-wrap items-center gap-2">
                     <Badge tone={row.ok ? "emerald" : "red"}>{row.ok ? "飞书已接收" : "发送失败"}</Badge>
                     {row.title ?? "历史通知"}
-                    {row.incidentId != null && (row.targetId != null ? (
-                      <Link href={`/targets/${row.targetId}`} className="text-xs text-sky-400 hover:underline">
-                        事件 #{row.incidentId} · 查看目标诊断 ↗
+                    {row.incidentId != null && (row.incidentAvailable ? (
+                      <Link href={`/incidents?id=${row.incidentId}`} prefetch={false} className="text-xs text-sky-400 hover:underline">
+                        事件 #{row.incidentId} · 查看通知
                       </Link>
                     ) : (
                       <span className="text-xs text-zinc-400">事件 #{row.incidentId}</span>
                     ))}
+                    {row.incidentId != null && row.targetId != null && (
+                      <Link href={`/targets/${row.targetId}`} className="text-xs text-sky-400 hover:underline">查看目标诊断 ↗</Link>
+                    )}
                   </div>
                   <p className="text-xs text-zinc-400">
                     {formatDateTime(row.ts)}（北京时间） · {deliverySummary(row, rows.slice(0, index))}
