@@ -1,27 +1,37 @@
 import assert from "node:assert/strict";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { test } from "node:test";
+import { after, test } from "node:test";
+import type { ShowTargetDisplay } from "@/lib/show-settings";
 
 process.env.DATABASE_TYPE = "sqlite";
-process.env.DATA_DIR = mkdtempSync(path.join(tmpdir(), "rainprobe-show-test-"));
+const dir = mkdtempSync(path.join(tmpdir(), "rainprobe-show-test-"));
+process.env.DATA_DIR = dir;
+
+after(async () => {
+  const { sqlite } = await import("@/lib/db");
+  sqlite?.close();
+  rmSync(dir, { recursive: true, force: true });
+});
+
+async function put(body: object, authenticated = true) {
+  const { PUT } = await import("@/app/api/admin/show/route");
+  return PUT(new Request("http://test/api/admin/show", {
+    method: "PUT",
+    headers: {
+      "content-type": "application/json",
+      ...(authenticated ? { authorization: "Bearer show-test-password" } : {}),
+    },
+    body: JSON.stringify(body),
+  }));
+}
 
 test("公开页只发布管理员指定的别名与本机历史，停用、过期与关闭即时生效", async () => {
   process.env.AUTH_ENABLED = "true";
   process.env.ADMIN_TOKEN = "show-test-password";
   const { db, schema, sqlite } = await import("@/lib/db");
   const { publicServices } = await import("@/lib/show-page");
-  const { PUT } = await import("@/app/api/admin/show/route");
-  const request = (body: object, authenticated = true) =>
-    new Request("http://test/api/admin/show", {
-      method: "PUT",
-      headers: {
-        "content-type": "application/json",
-        ...(authenticated ? { authorization: "Bearer show-test-password" } : {}),
-      },
-      body: JSON.stringify(body),
-    });
   const now = Math.floor(Date.now() / 1000);
   const [target] = await db
     .insert(schema.targets)
@@ -31,10 +41,10 @@ test("公开页只发布管理员指定的别名与本机历史，停用、过�
     .prepare("update targets set public_enabled=1, public_name=? where id=?")
     .run("旧版公开名", target.id);
   assert.equal(await publicServices(), null);
-  assert.equal((await PUT(request({ enabled: true }, false))).status, 401);
-  assert.equal((await PUT(request({ enabled: true }))).status, 200);
+  assert.equal((await put({ enabled: true }, false)).status, 401);
+  assert.equal((await put({ enabled: true })).status, 200);
   assert.deepEqual(await publicServices(), []);
-  assert.equal((await PUT(request({ targetId: target.id, alias: "下载服务" }))).status, 200);
+  assert.equal((await put({ targetId: target.id, alias: "下载服务" })).status, 200);
   assert.equal((await publicServices())?.[0].status, "pending");
   await db.insert(schema.probeResults).values([
     { targetId: target.id, ts: now - 300, ok: false, method: "tcp", error: "私有错误文本" },
@@ -60,13 +70,13 @@ test("公开页只发布管理员指定的别名与本机历史，停用、过�
   sqlite!.prepare("update targets set enabled=0 where id=?").run(target.id);
   assert.deepEqual(await publicServices(), []);
   sqlite!.prepare("update targets set enabled=1 where id=?").run(target.id);
-  await PUT(request({ targetId: target.id, alias: "" }));
+  await put({ targetId: target.id, alias: "" });
   assert.deepEqual(await publicServices(), []);
   process.env.AUTH_ENABLED = "false";
   assert.equal(await publicServices(), null);
-  assert.equal((await PUT(request({ enabled: true }))).status, 409);
-  assert.equal((await PUT(request({ targetId: target.id, alias: "未登录预设" }))).status, 409);
-  assert.equal((await PUT(request({ enabled: false }))).status, 200);
+  assert.equal((await put({ enabled: true })).status, 409);
+  assert.equal((await put({ targetId: target.id, alias: "未登录预设" })).status, 409);
+  assert.equal((await put({ enabled: false })).status, 200);
   process.env.AUTH_ENABLED = "true";
   delete process.env.ADMIN_TOKEN;
   assert.equal(await publicServices(), null);
@@ -77,12 +87,6 @@ test("公开分组有独立顺序，显式发布控制地址与每日延迟", as
   process.env.ADMIN_TOKEN = "show-test-password";
   const { db, schema, sqlite } = await import("@/lib/db");
   const { publicServices } = await import("@/lib/show-page");
-  const { PUT } = await import("@/app/api/admin/show/route");
-  const put = (body: object, authenticated = true) => PUT(new Request("http://test/api/admin/show", {
-    method: "PUT",
-    headers: authenticated ? { authorization: "Bearer show-test-password" } : {},
-    body: JSON.stringify(body),
-  }));
   const now = Date.parse("2026-12-09T13:00:00+08:00") / 1000;
   const [first, second] = await db.insert(schema.targets).values([
     { name: "内部名称甲", host: "private-a.example.test", createdAt: now },
@@ -153,4 +157,53 @@ test("公开分组有独立顺序，显式发布控制地址与每日延迟", as
   assert.equal(after.days[29], 20 / 21);
   assert.equal((await put({ ...firstSettings, groupId: null, published: false })).status, 200);
   assert.deepEqual((await publicServices(now))?.map(({ alias }) => alias), ["乙"]);
+});
+
+test("旧公开设置不能恢复已撤下的节点或地址，也不能覆盖其他窗口的别名和分组", async () => {
+  process.env.AUTH_ENABLED = "true";
+  process.env.ADMIN_TOKEN = "show-test-password";
+  const { db, schema, sqlite } = await import("@/lib/db");
+  assert.ok(sqlite && path.dirname(sqlite.name) === dir);
+  const { readShowSettings } = await import("@/lib/show-settings");
+  const [target] = await db.insert(schema.targets).values({
+    name: "跨页编辑", host: "protected.example.test", createdAt: 1,
+  }).returning();
+  const groups = [{ id: "a", name: "公开服务" }];
+  await db.delete(schema.showSettings);
+  assert.equal((await put({ groups: [], expectedGroups: groups })).status, 409);
+  assert.equal((await put({ groups, expectedGroups: [] })).status, 200);
+  assert.equal((await put({ groups: [], expectedGroups: [] })).status, 409);
+  const base = { targetId: target.id, expectedHost: target.host };
+  const read = async () => (await db.select().from(schema.showTargets)).find((row) => row.targetId === target.id);
+  let current: ShowTargetDisplay = { alias: "站点", published: true, showAddress: true, groupId: "a" };
+  const save = (expectedDisplay: ShowTargetDisplay | null, change: ShowTargetDisplay) =>
+    put({ ...base, expectedDisplay, ...change });
+
+  assert.equal((await put({ ...base, ...current, expectedDisplay: {}, published: false })).status, 400);
+  assert.equal((await put({ ...base, alias: "", expectedDisplay: null })).status, 400);
+  assert.equal((await put({ ...base, ...current, expectedDisplay: null, expectedHost: "old.test" })).status, 409);
+  assert.equal((await save(null, current)).status, 200);
+  assert.equal((await save(null, { ...current, alias: "旧窗口" })).status, 409);
+  assert.equal((await put({ ...base, ...current, expectedDisplay: current, expectedHost: "old.test" })).status, 409);
+
+  for (const change of [{ showAddress: false }, { published: false }, { alias: "新名称" }, { groupId: null }]) {
+    const next: ShowTargetDisplay = { ...current, ...change };
+    assert.equal((await save(current, next)).status, 200);
+    assert.equal((await save(current, { ...current, alias: "旧窗口" })).status, 409);
+    assert.deepEqual(await read(), { targetId: target.id, ...next });
+    current = next;
+  }
+  const blank = { ...current, alias: "" };
+  assert.equal((await save(current, blank)).status, 200);
+  assert.equal((await save(null, current)).status, 409);
+  assert.equal((await save(blank, current)).status, 200);
+  // 兼容旧 API 的删除。旧页即使提交完整快照，也不能重新创建这条记录。
+  assert.equal((await put({ targetId: target.id, alias: "" })).status, 200);
+  assert.equal((await save(current, { ...current, published: true })).status, 409);
+  assert.equal(await read(), undefined);
+
+  assert.equal((await put({ groups: [], expectedGroups: groups })).status, 200);
+  assert.equal((await put({ groups, expectedGroups: groups })).status, 409);
+  assert.deepEqual((await readShowSettings()).groups, []);
+  assert.equal((await put({ groups, expectedGroups: null })).status, 400);
 });
